@@ -53,7 +53,7 @@ plan as prose ("Call `get_container_status`…") and asked to continue — did n
   the last step forces a tool-less text answer.
 
 ## Known rough edges (next iteration)
-- Occasional redundant double tool-call before concluding.
+- Occasional redundant double tool-call before concluding. Fixed 2026-12-05: after a repeat the next step has no tools (`tests/test_repeat_guard.py`).
 - ~~Huge tool outputs flood a small model's context~~ — head+tail trimming with an
   omitted-lines marker (2026-11); MCP gets larger caps since full Claude reads it.
 - `run_shell` read-only guard is still a denylist (now much wider), but read-only

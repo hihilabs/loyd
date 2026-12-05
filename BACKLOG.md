@@ -8,9 +8,6 @@ If an item turns out bigger than one PR, split it here and do the first piece.
 
 ## Agent-ready (top = next)
 
-- [ ] **Small-model double tool call** (FINDINGS rough edge): `loyd_core.LoydAgent` sometimes
-      repeats a near-identical call before concluding. After a repeat is detected, drop the
-      tools for the next step (force a text answer). Tests with a fake ollama server.
 - [ ] **Tests for `loyd_core`**: `_first_json_obj`, `_extract_call` (native vs text-JSON),
       the conclude-guard on the last step, confirm/decline path — using a stub `/api/chat`.
 - [ ] **Tests for `cli.py`**: `should_confirm`, `handle_slash` (`/tools`, `/model`, `/audit`),
@@ -51,6 +48,7 @@ If an item turns out bigger than one PR, split it here and do the first piece.
 
 ## Done
 
+- [x] Small-model double tool call: a repeated or near-identical call (`loyd_core._call_key`: whitespace, "50" vs 50, empty args) is served from cache and the next step gets no tools, so the model must answer; still calling a tool as text after that is not "final", so the router escalates — tests/test_repeat_guard.py
 - [x] hihilabs brain tools on the connector (`hihibrain.py`, `LOYD_BRAIN_CMD`): the nine brain tools passed through hihilabs' own door, so claude.ai sessions can read briefs and leave memories and handoffs — tests; **needs on panel:** pull to main, add `LOYD_BRAIN_CMD` to `/etc/loyd/tokyo7.env`, restart `loyd-mcp-tokyo7`
 - [x] GPU modes 3/3: CLI suggests `/gpu offline` when Claude is unreachable (and `/gpu online` when it is back) once per change, only if `gpu_mode` is configured; `/gpu` = dry run then y/N; never auto-flips — tests/test_gpu_offline_hook.py
 - [x] GPU modes 2/3: operator-only `gpu_mode` tool (`gpumode.py`; dry run first, apply only after y/N and a passing dry run; on with `LOYD_GPU_MODE_CONFIG`) + local brain sends the recorded `keep_alive` in `online` (`LOYD_GPU_MODE_STATE`) — tests/test_gpumode_tool.py
