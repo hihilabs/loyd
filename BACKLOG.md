@@ -12,9 +12,6 @@ If an item turns out bigger than one PR, split it here and do the first piece.
       runs a DSPy version of `brain.py`'s YES/NO router on exported rated traces and reports its
       accuracy next to the current prompt. Optional deps in `requirements-dspy.txt`; local models
       only; tests must not need DSPy installed. Needs enough rated traces first.
-- [ ] **Pocket Loyd 2/n: profiles** — `LOYD_PROFILE` loads `profiles/<name>.json` (kits, brain
-      policy, model, `max_tools`); ship a `pocket` profile (local-only, read-only, trimmed tools).
-      Env vars still win. No host names or paths in core.
 - [ ] **Pocket Loyd 3/n: no-model mode** — the CLI works with no model at all: a menu of kit
       commands that prompts for parameters, plus `search_kb`. Same gates and audit log.
 ## Needs a human
@@ -40,6 +37,7 @@ If an item turns out bigger than one PR, split it here and do the first piece.
 
 ## Done
 
+- [x] Pocket Loyd 2/n: profiles — `LOYD_PROFILE` loads `profiles/<name>.json` as env defaults (`profiles.py`; hand-set variables win), `LOYD_TOOLS` / `LOYD_MAX_TOOLS` trim and cap the tool menu (off-menu tools are refused), new `local-only` brain policy, shipped `pocket` profile — tests/test_profiles.py. First eval scores recorded in `kb/pocket-loyd.md`.
 - [x] Pocket Loyd 1/n: tool-choice eval — `evals/<kit>.jsonl` (task, expected tool, must-have args, accepted alternatives) and `scripts/eval_tools.py --model M` (one question per task, scores tool and tool+args per kit, runs no tools; `--no-core`, `--max-tools`, `--json`); first sets: `ops` (16), `netdiag` (18) — tests/test_eval_tools.py. Not yet run against a real model.
 - [x] Tests for `cli.py`: `should_confirm` (write tools, destructive shell only in operator mode), `/tools` `/model` `/audit` `/help` and usage lines, `self_update` refusing a detached HEAD without pulling — tests/test_cli.py (gpu_mode confirm rule and `/good` `/bad` were already covered)
 - [x] Tests for `loyd_core`: `_first_json_obj`, `_extract_call` (native, string args, text-JSON shapes, none), confirm and decline paths, text-JSON observations — tests/test_loyd_core.py (conclude-guard already covered by test_brain.py `test_outcome_step_limit`)

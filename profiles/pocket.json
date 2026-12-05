@@ -1,0 +1,8 @@
+{
+  "description": "Small device, no cloud: the local model only, read-only, a short tool menu.",
+  "brain_policy": "local-only",
+  "mode": "readonly",
+  "kits": ["ops", "netdiag"],
+  "tools": ["search_kb", "read_kb", "read_file"],
+  "max_tools": 20
+}

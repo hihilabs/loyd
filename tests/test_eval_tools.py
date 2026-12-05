@@ -198,3 +198,15 @@ def test_main_says_so_when_the_model_server_is_unreachable(capsys):
     assert ev.main(["--model", "m", "--url", "http://127.0.0.1:9", "--kits", "ops", "--timeout", "2"]) == 3
     cap = capsys.readouterr()
     assert "no answer from m at http://127.0.0.1:9" in cap.err and cap.out == ""
+
+
+def test_render_names_an_accepted_alternative(stub, tmp_path):
+    d = tmp_path / "evals"
+    d.mkdir()
+    (d / "ops.jsonl").write_text(json.dumps({"id": "a", "task": "image of web?", "tool": "ops_containers",
+                                             "accept": ["get_container_status"]}) + "\n")
+    s = stub(lambda body: {"content": "", "tool_calls": [{"function": {"name": "get_container_status", "arguments": {"name": "web"}}}]})
+    r = ev.run("m", s.url, ["ops"], eval_dir=str(d))
+    assert (r["kits"]["ops"]["tool_ok"], r["kits"]["ops"]["args_ok"]) == (1, 0)
+    text = ev.render(r)
+    assert "~ a accepted alternative: get_container_status (wanted ops_containers)" in text and "✗" not in text

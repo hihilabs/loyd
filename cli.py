@@ -32,6 +32,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import profiles                                    # noqa: E402
+PROFILE = profiles.apply()                         # before anything below reads the environment
 from loyd_core import LoydAgent, build_system     # noqa: E402
 from claude_backend import ClaudeAgent, ClaudeUnavailable, DEFAULT_MODEL, online_status   # noqa: E402
 from tools import TOOL_SCHEMAS, execute_tool, WRITE_TOOLS, where, mode, is_destructive, needs_confirm  # noqa: E402
@@ -162,7 +164,9 @@ class Session:
         path, why = brain.plan(pol, q, self._classify_chat)
         if pol != "claude-first":
             print(f"{DIM}⇄ {path} ({why}){RST}", file=sys.stderr)
-        if path == "local-first":
+        if path == "local-only":
+            self.ask_local(q)                    # never the cloud, so nothing to escalate to
+        elif path == "local-first":
             self.ask_local_first(q)
         else:
             self.ask_claude_first(q)
@@ -286,7 +290,10 @@ def handle_slash(q, sess):
         else:
             print(f"{DIM}usage: /local <question>{RST}")
     elif cmd == "/claude":
-        if rest:
+        if brain.policy()[0] == "local-only":
+            print(f"{DIM}this profile is local-only: the cloud is never used "
+                  f"(LOYD_BRAIN_POLICY=local-only){RST}")
+        elif rest:
             sess.ask_claude(rest)
         else:
             print(f"{DIM}usage: /claude <question>{RST}")
@@ -330,18 +337,22 @@ def main():
 
     sess = Session(args.model, args.url, args.claude_model, args.max_iters)
 
-    online, why = online_status() if os.getenv("ANTHROPIC_API_KEY") else (True, "")
-    key = ("claude ready" if os.getenv("ANTHROPIC_API_KEY") and online
+    local_only = brain.policy()[0] == "local-only"
+    online, why = online_status() if os.getenv("ANTHROPIC_API_KEY") and not local_only else (True, "")
+    key = (f"local only — {args.model} answers every turn, the cloud is never tried" if local_only
+           else "claude ready" if os.getenv("ANTHROPIC_API_KEY") and online
            else f"{YEL}OFFLINE ({why}) — local brain {args.model} answers{RST}{DIM}"
            if os.getenv("ANTHROPIC_API_KEY")
            else f"{RED}no ANTHROPIC_API_KEY — every turn falls back to {args.model}{RST}{DIM}")
     m = mode()
     mtag = f"{RED}OPERATOR{RST}{DIM}" if m == "operator" else "read-only"
-    print(f"{DIM}Loyd · {args.claude_model} · fallback brain={args.model} @ {args.url} · "
+    shown = {s["function"]["name"] for s in TOOL_SCHEMAS}
+    print(f"{DIM}Loyd · {(f'profile={PROFILE} · ' if PROFILE else '')}{args.claude_model} · "
+          f"fallback brain={args.model} @ {args.url} · "
           f"acts={where()} · mode={mtag} · brain={brain.policy()[0]} · "
-          f"{len(TOOL_SCHEMAS)} tools ({len(WRITE_TOOLS)} write, confirm-gated) · {key}{RST}",
+          f"{len(TOOL_SCHEMAS)} tools ({len(WRITE_TOOLS & shown)} write, confirm-gated) · {key}{RST}",
           file=sys.stderr)
-    if os.getenv("ANTHROPIC_API_KEY"):
+    if os.getenv("ANTHROPIC_API_KEY") and not local_only:
         sess.gpu_hint(online)
 
     if args.question:

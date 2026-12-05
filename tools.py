@@ -560,6 +560,15 @@ import gpumode as _gpumode                            # noqa: E402
 _gpumode.install(TOOL_SCHEMAS, _IMPL, OPERATOR_TOOLS, _exec, _cap)   # only with LOYD_GPU_MODE_CONFIG
 
 
+import profiles as _profiles                          # noqa: E402
+try:                                                  # LOYD_TOOLS / LOYD_MAX_TOOLS (set by hand or by a profile)
+    _menu, _hidden = _profiles.trim_menu(TOOL_SCHEMAS, set(KITS))
+except _profiles.ProfileError as _e:
+    raise SystemExit(f"Loyd tool menu: {_e}")
+TOOL_SCHEMAS[:] = _menu                               # in place: importers hold this list
+HIDDEN_TOOLS = set(_hidden)                           # off the menu: not offered and not runnable
+
+
 def needs_confirm(name: str, args: dict) -> bool:
     """Tool calls that always need the operator's y/N: write tools, and a gpu_mode apply."""
     return name in WRITE_TOOLS or _gpumode.needs_confirm(name, args)
@@ -573,6 +582,8 @@ def execute_tool(name: str, args: dict, actor: str = "local", readonly: bool = F
     fn = _IMPL.get(name)
     if not fn:
         result = f"ERROR: unknown tool '{name}'. Available: {', '.join(_IMPL)}"
+    elif name in HIDDEN_TOOLS:
+        result = f"DENIED: '{name}' is not on this profile's tool menu (LOYD_TOOLS)."
     elif not isinstance(args, dict):
         result = f"ERROR: tool arguments must be an object, got {type(args).__name__}"
     elif readonly and name in WRITE_TOOLS:
