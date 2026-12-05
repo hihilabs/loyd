@@ -210,3 +210,27 @@ def test_render_names_an_accepted_alternative(stub, tmp_path):
     assert (r["kits"]["ops"]["tool_ok"], r["kits"]["ops"]["args_ok"]) == (1, 0)
     text = ev.render(r)
     assert "~ a accepted alternative: get_container_status (wanted ops_containers)" in text and "✗" not in text
+
+
+def test_a_trimmed_menu_drops_alternatives_it_does_not_have(stub, tmp_path, menu):
+    d = tmp_path / "evals"
+    d.mkdir()
+    line = {"id": "a", "task": "image of web?", "tool": "ops_containers", "accept": ["get_container_status"]}
+    (d / "ops.jsonl").write_text(json.dumps(line) + "\n")
+    kit_only = ev.kit_schemas(["ops"])                                   # a menu without get_container_status
+    with pytest.raises(ev.EvalError, match="unknown tool get_container_status"):
+        ev.load_evals(str(d / "ops.jsonl"), kit_only)                    # the strict repo check still catches typos
+    assert ev.load_evals(str(d / "ops.jsonl"), kit_only, strict_accept=False)[0]["accept"] == []
+    with pytest.raises(ev.EvalError, match="unknown tool ops_nope"):     # the expected tool is never optional
+        (d / "x.jsonl").write_text(json.dumps({"id": "b", "task": "t", "tool": "ops_nope"}) + "\n")
+        ev.load_evals(str(d / "x.jsonl"), kit_only, strict_accept=False)
+
+
+def test_the_pocket_profile_menu_can_be_scored(stub, monkeypatch):
+    """What failed on Tokyo7: evals/ops.jsonl accepts a core tool the pocket menu doesn't show."""
+    full = ev.core_schemas()
+    monkeypatch.setattr(ev, "core_schemas", lambda: [s for s in full
+                                                     if s["function"]["name"] in ("search_kb", "read_kb", "read_file")])
+    s = stub(lambda body: _native("ops_memory"))
+    r = ev.run("m", s.url, ["ops", "netdiag"])
+    assert r["tools_in_menu"] == 19 and r["total"]["n"] == 34
