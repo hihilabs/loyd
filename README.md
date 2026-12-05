@@ -24,6 +24,7 @@ loyd "is plex up and how full is /mnt/user?"
 loyd                             # interactive; /help, /audit, /local, /update
 ```
 
+- **One-page map: what you can ask for, which way to run it, where things live:** [MAP.md](MAP.md)
 - **MCP server, connectors, OAuth, security model:** [MCP.md](MCP.md)
 - **Design decisions + model testing:** [FINDINGS.md](FINDINGS.md)
 - **What's next:** [BACKLOG.md](BACKLOG.md)

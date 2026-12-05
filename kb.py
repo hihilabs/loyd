@@ -17,7 +17,7 @@ import re
 from collections import Counter
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-REPO_DOCS = ["README.md", "MCP.md", "FINDINGS.md", "BACKLOG.md", "audits/README.md"]
+REPO_DOCS = ["README.md", "MAP.md", "MCP.md", "FINDINGS.md", "BACKLOG.md", "audits/README.md"]
 _WORD = re.compile(r"[a-z0-9][a-z0-9_.-]*[a-z0-9]|[a-z0-9]")
 _STOP = set("the a an and or of to in on for is are be it this that with as at by from "
             "how what when where why do does i you we our your".split())

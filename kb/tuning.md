@@ -1,0 +1,115 @@
+<!-- source: claude -->
+# Tuning Loyd's local model (started 2026-12-05)
+
+How we measure the local brain, what the numbers say so far, and the order to improve
+it in. The rule throughout: **measure, change one thing, measure again.** Nothing here
+changes what Loyd may do; the gates stay the same whatever the model.
+
+## What "better" means
+Loyd's local model has three jobs, from easiest to hardest:
+1. **Pick the right tool** with the right details for a plain ask.
+2. **Know when not to use a tool** (a chat question, a thank-you).
+3. **Carry a task through**: call, read the result, call again or answer; then say
+   something correct about what it found.
+
+Job 1 is close to solved on today's models (see `kb/pocket-loyd.md`). Jobs 2 and 3 are
+where models differ, and that is what `evals/hard.jsonl` measures.
+
+## How to measure
+```
+python3 scripts/eval_tools.py --model <ollama model>                 # every set
+python3 scripts/eval_tools.py --model <m> --sets hard                # the hard set only
+python3 scripts/eval_tools.py --model <m> --max-tools 8              # a smaller menu
+LOYD_PROFILE=pocket python3 scripts/eval_tools.py --model <m>        # a profile's real menu
+```
+It runs no tools (multi-step tasks get canned results), so it is safe anywhere an ollama
+answers. Three scores: **tool** (right call, or correctly none), **tool+args** (and the
+right details), **answer** (finished with text that contains the expected facts).
+
+| Set | Tasks | What it asks |
+|---|---|---|
+| `evals/ops.jsonl` | 16 | one obvious tool per task, `ops` kit |
+| `evals/netdiag.jsonl` | 18 | one obvious tool per task, `netdiag` kit |
+| `evals/hard.jsonl` | 22 | 6 no-tool, 9 ambiguous or negated, 7 multi-step with canned output |
+
+Adding a case: one JSON line (formats in `scripts/eval_tools.py`); the tests check every
+set against the kits. Use generic hosts only (`example.com`, `192.168.1.x`), so sets stay
+shareable. When a real answer goes wrong in use, turn it into a case: that is how the
+sets get honest.
+
+## Scores on the hard set
+First run: Tokyo7, GPU1 ollama, full 28-tool menu, 2026-12-05. 22 tasks; 11 of them
+check the final answer.
+
+| model | size on disk | tool | tool+args | answer | time |
+|---|---|---|---|---|---|
+| gemma4:e4b | 9.6 GB | 22/22 | 19/22 | 10/11 | 128 s |
+| gemma4:e2b | 4.6 GB | 21/22 | 19/22 | 10/11 | 124 s* |
+| qwen3.5:4b | 3.3 GB | 21/22 | 19/22 | 9/11 | 78 s |
+| loyd-agent (qwen3.5:9b) | 6.6 GB | 22/22 | 20/22 | 7/11 | 97 s |
+| qwen2.5-coder:7b (the CLI's default local model) | 4.7 GB | 17/22 | 14/22 | 6/11 | 18 s |
+| llama3.1:8b | 4.9 GB | 13/22 | 10/22 | 4/11 | 37 s |
+
+\* includes loading the model. Times are for the whole set on a 16 GB GPU, not a phone.
+
+## The tuning ladder (cheapest first)
+Each rung is tried only after the one before it has been measured.
+
+1. **Trim the menu.** Fewer tools, fewer wrong picks and no made-up tools. Free; done
+   through a profile (`LOYD_TOOLS`, `LOYD_MAX_TOOLS`). Measured: see `kb/pocket-loyd.md`.
+2. **Fix the words.** Tool descriptions and the system prompt (`loyd_core.build_system`).
+   The shared misses point at wording: when to pass an optional argument, when not to
+   call a tool at all. Cheap, and it helps every model at once.
+3. **Guard in code.** What a model keeps getting wrong, the loop can catch: the repeat
+   guard (after a repeated call the next step has no tools) is the first example.
+   Candidates: refuse an unknown tool name with a "did you mean" hint; stop after an
+   answer-shaped reply.
+4. **Few-shot examples, chosen by measurement** (DSPy, `kb/dspy.md`): pick the examples
+   and instructions that score best on the eval sets instead of guessing them.
+5. **A LoRA per kit** (BACKLOG "Needs a human"): train on our own rated traces only
+   (`loydtrace.py`, `/good` `/bad`, `scripts/export_training.py`; Claude's answers are
+   never training data). Keep an adapter only if it beats the untuned model on the same
+   eval set, and record that score with it.
+6. **Change the model.** Last, because everything above carries over to a new one.
+
+## Where the training data comes from
+- **Rated traces**: set `LOYD_TRACE_DIR`, use Loyd, rate answers with `/good` and `/bad`.
+  Only local-model answers rated good are exported. This is the slow part: it needs real
+  use. Nothing has been exported yet.
+- **Eval failures**: every ✗ in a report is a task the model gets wrong today; the fixed
+  version is a training example and the case stays in the set as a regression check.
+- **Never**: Claude's output, client data, secrets. The export script re-checks the first.
+
+## What we have learned so far
+- **Newer beats bigger.** The two older models are the two worst, whatever their size:
+  llama3.1:8b called a tool for every one of the six chat questions (it tried to
+  `write_file` a poem; the read-only gate would have refused it), and qwen2.5-coder:7b
+  did so for three. The Qwen 3.5 and Gemma 4 models, down to 3–5 GB, got those right.
+- **The big model has not earned its place on these tasks.** loyd-agent (9B) picks tools
+  perfectly but scores lowest of the modern four on answers, and qwen3.5:4b at half the
+  size is within one task of it everywhere. Nothing here shows what the 9B buys.
+- **The default local model is the weak one.** qwen2.5-coder:7b is what `cli.py` falls
+  back to when Claude is unreachable. It is 4–5x faster than the others and fine on plain
+  asks, but it is the model most likely to run a tool when it should just answer.
+- **Most "answer" misses are one extra call.** The usual failure after the right calls is
+  calling another tool (often the same one again) instead of answering. In real use the
+  repeat guard catches an exact repeat and forces the answer, and the eval does not model
+  that, so the answer column is a strict lower bound, hardest on loyd-agent (four of its
+  four misses are this).
+- **Shared misses point at wording** (rung 2): three models left `type: MX` off a
+  "where does their mail go" lookup, and nearly every model kept digging after the logs
+  already named the cause (hard-step-01).
+- **Speed is the price.** The models that judge best here take 4–7x longer than
+  qwen2.5-coder:7b on the same GPU.
+
+What to do with this (Andrew decides; nothing on Tokyo7 has been changed):
+1. Do not drop the 9B yet, and do not promote a small model yet: first score them through
+   Loyd's real loop, where the repeat guard and the step limit apply (BACKLOG item).
+2. Fix the two wording misses and re-run: it is free and helps every model.
+3. Then choose the fallback model on score *and* speed. On today's numbers the candidates
+   to replace qwen2.5-coder:7b as the default are qwen3.5:4b and gemma4:e2b.
+
+## Open
+- A phone has not been tried: speed and heat there are unknown.
+- The hard set is 22 cases written in one sitting. It needs cases from real use.
+- No trace has been rated yet, so rungs 4 and 5 have no data.
