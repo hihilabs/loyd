@@ -113,6 +113,19 @@ def _extract_call(msg):
     return None, None, "none"
 
 
+def _call_key(name, args):
+    """Identity of a tool call for repeat detection. Near-identical calls share a key:
+    string args are compared with whitespace collapsed, numbers as text ("50" == 50),
+    and empty/None args are ignored. Case is kept (commands and paths are case-sensitive)."""
+    norm = {}
+    for k, v in (args or {}).items():
+        if v is None or v == "":
+            continue
+        norm[str(k)] = " ".join(v.split()) if isinstance(v, str) else (
+            str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
+    return name + "|" + json.dumps(norm, sort_keys=True, default=str)
+
+
 class LoydAgent:
     def __init__(self, model="qwen2.5-coder:7b",
                  ollama_url="http://localhost:11434",
@@ -159,8 +172,9 @@ class LoydAgent:
         """Run the agent loop for one user turn. Returns the final text answer."""
         messages = [{"role": "system", "content": self.system},
                     {"role": "user", "content": user_message}]
-        seen = {}   # key -> result, so identical repeat calls are cached, not re-run
+        seen = {}   # key -> result, so repeat calls are cached, not re-run
         self.last_outcome = None
+        conclude = False   # set after a repeated call: the next step gets no tools
         for step in range(self.max_iters):
             # On the last allowed step, force a text answer (no tools) so the model
             # concludes instead of spiralling through more exploratory calls.
@@ -170,6 +184,10 @@ class LoydAgent:
                     messages.append({"role": "user", "content":
                                      "Stop calling tools. Give your best final answer now "
                                      "using what you've already found."})
+                    msg, dt = self._chat(messages, tools=[])
+                elif conclude:
+                    # The model just repeated a call (small models do this before
+                    # concluding): take the tools away so this step must be the answer.
                     msg, dt = self._chat(messages, tools=[])
                 else:
                     msg, dt = self._chat(messages)
@@ -181,14 +199,19 @@ class LoydAgent:
                 self.on_event("error", {"text": err})
                 self.last_outcome = "error"
                 return err
-            name, args, source = (None, None, "none") if last else _extract_call(msg)
+            forced = last or conclude
+            name, args, source = (None, None, "none") if forced else _extract_call(msg)
 
             if name is None:
                 answer = (msg.get("content") or "").strip()
                 self.on_event("final", {"text": answer, "dt": dt})
                 # A conclusion forced by the last-step guard (after tool steps) is
-                # the step limit in disguise; an empty answer is no answer.
-                self.last_outcome = ("step_limit" if last and step > 0
+                # the step limit in disguise; an empty answer is no answer. After a
+                # repeat, a real text answer is final, but a reply that is still a
+                # tool call (written as text) means the model is stuck: not final,
+                # so the brain router escalates.
+                stuck = conclude and not last and _extract_call(msg)[0] is not None
+                self.last_outcome = ("step_limit" if (last and step > 0) or stuck
                                      else "empty" if not answer else "final")
                 return answer
 
@@ -203,7 +226,7 @@ class LoydAgent:
                           "Continue without it, or give your final answer.")
                 self.on_event("tool_declined", {"name": name, "args": args})
             else:
-                key = name + "|" + json.dumps(args, sort_keys=True, default=str)
+                key = _call_key(name, args)
                 repeat = key in seen
                 result = seen[key] if repeat else self.execute(name, args)
                 seen[key] = result
@@ -215,7 +238,8 @@ class LoydAgent:
                              **({"tool_calls": msg["tool_calls"]} if source == "native" else {})})
             obs = result
             if repeat:
-                obs += ("\n\n[You have ALREADY run this exact call — do not call it again. "
+                conclude = True
+                obs += ("\n\n[You have ALREADY run this call — do not call it again. "
                         "Use the results you now have and give your final answer.]")
             if source == "native":
                 messages.append({"role": "tool", "name": name, "content": obs})
