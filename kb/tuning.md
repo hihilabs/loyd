@@ -38,7 +38,19 @@ shareable. When a real answer goes wrong in use, turn it into a case: that is ho
 sets get honest.
 
 ## Scores on the hard set
-(first run in progress on 2026-12-05; table to follow)
+First run: Tokyo7, GPU1 ollama, full 28-tool menu, 2026-12-05. 22 tasks; 11 of them
+check the final answer.
+
+| model | size on disk | tool | tool+args | answer | time |
+|---|---|---|---|---|---|
+| gemma4:e4b | 9.6 GB | 22/22 | 19/22 | 10/11 | 128 s |
+| gemma4:e2b | 4.6 GB | 21/22 | 19/22 | 10/11 | 124 s* |
+| qwen3.5:4b | 3.3 GB | 21/22 | 19/22 | 9/11 | 78 s |
+| loyd-agent (qwen3.5:9b) | 6.6 GB | 22/22 | 20/22 | 7/11 | 97 s |
+| qwen2.5-coder:7b (the CLI's default local model) | 4.7 GB | 17/22 | 14/22 | 6/11 | 18 s |
+| llama3.1:8b | 4.9 GB | 13/22 | 10/22 | 4/11 | 37 s |
+
+\* includes loading the model. Times are for the whole set on a 16 GB GPU, not a phone.
 
 ## The tuning ladder (cheapest first)
 Each rung is tried only after the one before it has been measured.
@@ -69,7 +81,33 @@ Each rung is tried only after the one before it has been measured.
 - **Never**: Claude's output, client data, secrets. The export script re-checks the first.
 
 ## What we have learned so far
-(to follow with the first hard-set scores)
+- **Newer beats bigger.** The two older models are the two worst, whatever their size:
+  llama3.1:8b called a tool for every one of the six chat questions (it tried to
+  `write_file` a poem; the read-only gate would have refused it), and qwen2.5-coder:7b
+  did so for three. The Qwen 3.5 and Gemma 4 models, down to 3–5 GB, got those right.
+- **The big model has not earned its place on these tasks.** loyd-agent (9B) picks tools
+  perfectly but scores lowest of the modern four on answers, and qwen3.5:4b at half the
+  size is within one task of it everywhere. Nothing here shows what the 9B buys.
+- **The default local model is the weak one.** qwen2.5-coder:7b is what `cli.py` falls
+  back to when Claude is unreachable. It is 4–5x faster than the others and fine on plain
+  asks, but it is the model most likely to run a tool when it should just answer.
+- **Most "answer" misses are one extra call.** The usual failure after the right calls is
+  calling another tool (often the same one again) instead of answering. In real use the
+  repeat guard catches an exact repeat and forces the answer, and the eval does not model
+  that, so the answer column is a strict lower bound, hardest on loyd-agent (four of its
+  four misses are this).
+- **Shared misses point at wording** (rung 2): three models left `type: MX` off a
+  "where does their mail go" lookup, and nearly every model kept digging after the logs
+  already named the cause (hard-step-01).
+- **Speed is the price.** The models that judge best here take 4–7x longer than
+  qwen2.5-coder:7b on the same GPU.
+
+What to do with this (Andrew decides; nothing on Tokyo7 has been changed):
+1. Do not drop the 9B yet, and do not promote a small model yet: first score them through
+   Loyd's real loop, where the repeat guard and the step limit apply (BACKLOG item).
+2. Fix the two wording misses and re-run: it is free and helps every model.
+3. Then choose the fallback model on score *and* speed. On today's numbers the candidates
+   to replace qwen2.5-coder:7b as the default are qwen3.5:4b and gemma4:e2b.
 
 ## Open
 - A phone has not been tried: speed and heat there are unknown.
