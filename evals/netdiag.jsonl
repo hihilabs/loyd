@@ -1,0 +1,18 @@
+{"id": "net-01", "task": "The internet seems to be out. What's wrong?", "tool": "netdiag_triage"}
+{"id": "net-02", "task": "Nothing loads. Work out which layer is failing, and check example.com at the end.", "tool": "netdiag_triage", "args": {"service": "example.com"}}
+{"id": "net-03", "task": "Ping 192.168.1.1 and tell me if any packets are lost.", "tool": "netdiag_ping", "args": {"host": "192.168.1.1"}}
+{"id": "net-04", "task": "Is example.com reachable? Send it 5 pings.", "tool": "netdiag_ping", "args": {"host": "example.com", "count": 5}}
+{"id": "net-05", "task": "Where along the route does traffic to example.org stop?", "tool": "netdiag_trace", "args": {"host": "example.org"}}
+{"id": "net-06", "task": "What are the MX records for example.com?", "tool": "netdiag_dns_lookup", "args": {"name": "example.com", "type": "MX"}}
+{"id": "net-07", "task": "What IPv4 address does example.net resolve to?", "tool": "netdiag_dns_lookup", "args": {"name": "example.net"}, "accept": ["netdiag_dns_compare"]}
+{"id": "net-08", "task": "Look up the TXT records on example.org.", "tool": "netdiag_dns_lookup", "args": {"name": "example.org", "type": "TXT"}}
+{"id": "net-09", "task": "Does our local DNS give a different answer for example.com than a public resolver does?", "tool": "netdiag_dns_compare", "args": {"name": "example.com"}}
+{"id": "net-10", "task": "Is port 22 open on 192.168.1.50?", "tool": "netdiag_port", "args": {"host": "192.168.1.50", "port": 22}}
+{"id": "net-11", "task": "Can we connect to example.com on TCP 443?", "tool": "netdiag_port", "args": {"host": "example.com", "port": 443}, "accept": ["netdiag_http", "netdiag_tls_cert"]}
+{"id": "net-12", "task": "What HTTP status does https://example.com/health return, and how long does it take?", "tool": "netdiag_http", "args": {"url": "https://example.com/health"}}
+{"id": "net-13", "task": "When does the TLS certificate for example.com expire?", "tool": "netdiag_tls_cert", "args": {"host": "example.com"}}
+{"id": "net-14", "task": "Who issued the certificate on example.org port 8443?", "tool": "netdiag_tls_cert", "args": {"host": "example.org", "port": 8443}}
+{"id": "net-15", "task": "What is this machine's IP address and default gateway?", "tool": "netdiag_interfaces"}
+{"id": "net-16", "task": "Which DNS servers is this device using?", "tool": "netdiag_interfaces"}
+{"id": "net-17", "task": "What other devices has this machine seen on the local network?", "tool": "netdiag_neighbors"}
+{"id": "net-18", "task": "Which program is listening on port 8080 here?", "tool": "netdiag_listening"}

@@ -69,6 +69,18 @@ Rules that keep it shareable:
 - Packs: device manuals, network runbooks, maps, first aid, a Wikipedia subset. Large
   packs stay out of git (downloaded once, listed in the profile).
 
+## Measuring (built 2026-12-05)
+`python3 scripts/eval_tools.py --model <ollama model>` asks the model each task in
+`evals/<kit>.jsonl` once and scores the tool it picks (and its must-have args), per kit.
+It runs no tools, so it is safe anywhere an ollama is reachable. `--max-tools N` cuts the
+menu to see what a smaller menu buys; `--no-core` leaves out run_shell and friends.
+First sets: `ops` (16 tasks), `netdiag` (18). No real model has been scored yet: run it
+for each candidate and record the numbers here before choosing one.
+
+| model | menu | ops tool / tool+args | netdiag tool / tool+args | date |
+|---|---|---|---|---|
+| (none scored yet) | | | | |
+
 ## Open questions (not answered yet)
 - Which small model picks tools well enough on a phone. Not tested on any device; decide
   by score on the eval set, not by reputation.
