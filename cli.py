@@ -41,6 +41,7 @@ import audit                                       # noqa: E402
 import brain                                       # noqa: E402
 import gpumode                                     # noqa: E402
 import loydtrace as _trace                             # noqa: E402
+import nomodel                                     # noqa: E402
 
 try:
     _ACTOR = f"cli:{getpass.getuser()}"
@@ -74,6 +75,33 @@ def confirm_write(name, args):
         print()
         return False
     return ans in ("y", "yes")
+
+
+def _ask(prompt):
+    """input() for the no-model prompts; Ctrl-C / Ctrl-D cancels the tool, not Loyd."""
+    try:
+        return input(prompt)
+    except (EOFError, KeyboardInterrupt):
+        print()
+        raise nomodel.Cancelled("cancelled")
+
+
+def no_model(line):
+    """Run one no-model line (a tool, or a notes search) through the usual gates."""
+    try:
+        return nomodel.handle(line, TOOL_SCHEMAS, _ask, run_tool, should_confirm, confirm_write)
+    except nomodel.Cancelled as e:
+        return f"cancelled: {e}"
+
+
+def run_by_hand(line):
+    """/run <tool or number> [name=value ...]: always a tool, never a notes search."""
+    words = line.split()
+    try:
+        return nomodel.run_tool(TOOL_SCHEMAS, words[0], _ask, run_tool, should_confirm, confirm_write,
+                                nomodel.parse_kv(words[1:]))
+    except nomodel.Cancelled as e:
+        return f"cancelled: {e}"
 
 
 def make_printer():
@@ -271,6 +299,7 @@ def handle_slash(q, sess):
               f"/audit [n]    show the last n tool calls from the audit log\n"
               f"/good, /bad   rate the last answer (traces: LOYD_TRACE_DIR)\n"
               f"/tools        list callable tools\n"
+              f"/menu         numbered tool menu; /run <tool or number> [name=value ...] runs one, no model needed\n"
               f"/gpu [status|online|offline]  GPU mode: dry run, then y/N to apply\n"
               f"/exit         quit{RST}")
     elif cmd == "/tools":
@@ -278,6 +307,14 @@ def handle_slash(q, sess):
             f = s["function"]
             tag = f" {RED}(write, confirm-gated){RST}" if f["name"] in WRITE_TOOLS else ""
             print(f"{CYAN}{f['name']}{RST}{tag} {DIM}{f['description'].split('.')[0]}{RST}")
+    elif cmd == "/menu":
+        print(nomodel.menu_text(TOOL_SCHEMAS, WRITE_TOOLS))
+        print(f"{DIM}/run <number or name> [name=value ...] — runs it without a model{RST}")
+    elif cmd == "/run":
+        if rest:
+            print(run_by_hand(rest))
+        else:
+            print(f"{DIM}usage: /run <tool or number> [name=value ...]{RST}")
     elif cmd == "/model":
         if rest:
             sess.agent.model = rest
@@ -326,6 +363,44 @@ def handle_slash(q, sess):
     return None
 
 
+def no_model_main(args):
+    """`loyd --no-model`: tools and notes, driven by hand. No model is contacted."""
+    m = mode()
+    shown = {s["function"]["name"] for s in TOOL_SCHEMAS}
+    print(f"{DIM}Loyd · {(f'profile={PROFILE} · ' if PROFILE else '')}NO MODEL · acts={where()} · "
+          f"mode={'OPERATOR' if m == 'operator' else 'read-only'} · {len(TOOL_SCHEMAS)} tools "
+          f"({len(WRITE_TOOLS & shown)} ask y/N){RST}", file=sys.stderr)
+    if args.question:
+        print(no_model(" ".join(args.question)))
+        return
+    print(nomodel.menu_text(TOOL_SCHEMAS, WRITE_TOOLS))
+    print(f"{DIM}A number or tool name runs it (add name=value to skip the questions); "
+          f"any other text searches the notes. /menu shows this again, exit quits.{RST}", file=sys.stderr)
+    while True:
+        try:
+            q = input(f"{YEL}loyd (no model)> {RST}").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not q:
+            continue
+        if q.lower() in ("exit", "quit", ":q", "/exit", "/quit", "/q"):
+            break
+        if q in ("/menu", "/tools", "/help", "/?"):
+            print(nomodel.menu_text(TOOL_SCHEMAS, WRITE_TOOLS))
+            continue
+        if q.startswith("/audit"):
+            handle_slash(q, None)
+            continue
+        if q.startswith("/run "):
+            print(run_by_hand(q[5:].strip()))
+            continue
+        if q.startswith("/"):
+            print(f"{DIM}{q.split()[0]} needs a model; here: a tool number or name, text to search notes, /menu, /audit, exit{RST}")
+            continue
+        print(no_model(q))
+
+
 def main():
     ap = argparse.ArgumentParser(description="Loyd — local dev/ops assistant")
     ap.add_argument("question", nargs="*", help="one-shot question (omit for interactive)")
@@ -333,7 +408,11 @@ def main():
     ap.add_argument("--url", default=os.getenv("OLLAMA_URL", "http://localhost:11434"))
     ap.add_argument("--claude-model", default=os.getenv("LOYD_CLAUDE_MODEL", DEFAULT_MODEL))
     ap.add_argument("--max-iters", type=int, default=8)
+    ap.add_argument("--no-model", action="store_true", default=os.getenv("LOYD_NO_MODEL", "") == "1",
+                    help="no model at all: pick tools from a menu, search the notes (also LOYD_NO_MODEL=1)")
     args = ap.parse_args()
+    if args.no_model:
+        return no_model_main(args)
 
     sess = Session(args.model, args.url, args.claude_model, args.max_iters)
 

@@ -17,7 +17,8 @@ that would also be a fair answer]}.  Scores per kit:
 The menu is the evaluated kits' tools plus Loyd's core tools (run_shell, read_file, ...),
 because that is the menu Loyd really shows; --no-core measures the kits alone, and
 --max-tools N cuts the menu to N (the expected tool is always kept) to see what a smaller
-menu buys a small model. Stdlib only.
+menu buys a small model. LOYD_PROFILE is honoured, so `LOYD_PROFILE=pocket ...` scores
+the menu that profile really shows. Stdlib only.
 """
 import argparse
 import json
@@ -27,6 +28,9 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+
+import profiles  # noqa: E402
+profiles.apply()   # LOYD_PROFILE=pocket scores the menu that profile really shows
 
 import kits  # noqa: E402
 from loyd_core import _extract_call, build_system  # noqa: E402
@@ -51,8 +55,11 @@ def core_schemas():
     return [s for s in tools.TOOL_SCHEMAS if s["function"]["name"] not in tools.KITS]
 
 
-def load_evals(path, schemas):
-    """Read and validate one eval file against the tool menu. Returns the list of cases."""
+def load_evals(path, schemas, strict_accept=True):
+    """Read and validate one eval file against the tool menu. Returns the list of cases.
+    The expected tool must exist. An `accept` alternative must too when strict_accept is
+    on (the repo's own check); a run on a trimmed menu turns that off and just drops the
+    alternatives that menu doesn't have, since the model can't pick them anyway."""
     by_name = {s["function"]["name"]: s["function"] for s in schemas}
     cases, seen = [], set()
     with open(path) as f:
@@ -70,9 +77,13 @@ def load_evals(path, schemas):
             if c["id"] in seen:
                 raise EvalError(f"{where}: duplicate id {c['id']}")
             seen.add(c["id"])
-            for t in [c["tool"], *c.get("accept", [])]:
-                if t not in by_name:
-                    raise EvalError(f"{where}: unknown tool {t}")
+            if c["tool"] not in by_name:
+                raise EvalError(f"{where}: unknown tool {c['tool']}")
+            missing = [t for t in c.get("accept", []) if t not in by_name]
+            if missing and strict_accept:
+                raise EvalError(f"{where}: unknown tool {missing[0]}")
+            if missing:
+                c["accept"] = [t for t in c["accept"] if t in by_name]
             params = by_name[c["tool"]].get("parameters", {}).get("properties", {})
             for a in c.get("args", {}):
                 if a not in params:
@@ -121,7 +132,7 @@ def run(model, url, kit_names, core=True, max_tools=0, eval_dir=EVAL_DIR, kits_d
     system = build_system()
     report = {"model": model, "tools_in_menu": len(schemas), "max_tools": max_tools, "kits": {}}
     for kit in kit_names:
-        cases = load_evals(os.path.join(eval_dir, f"{kit}.jsonl"), known)
+        cases = load_evals(os.path.join(eval_dir, f"{kit}.jsonl"), known, strict_accept=False)
         rows = []
         for c in cases:
             try:

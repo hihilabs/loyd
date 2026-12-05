@@ -82,6 +82,15 @@ First sets: `ops` (16 tasks), `netdiag` (18). Scores so far (Tokyo7, GPU1 ollama
 | qwen2.5-coder:7b | cut to 8 | 16/16 · 16/16 | 18/18 · 17/18 | 20 s | 2026-12-05 |
 | loyd-agent (qwen3.5:9b) | all 28 tools | 16/16 · 16/16 | 18/18 · 17/18 | 110 s | 2026-12-05 |
 | loyd-agent (qwen3.5:9b) | cut to 8 | 16/16 · 16/16 | 18/18 · 17/18 | 80 s | 2026-12-05 |
+| qwen2.5-coder:7b | pocket profile (19) | 16/16 · 16/16 | 17/18 · 16/18 | 18 s | 2026-12-05 |
+| **qwen3.5:4b** (3.3 GB) | all 28 tools | 16/16 · 16/16 | 17/18 · 17/18 | 83 s | 2026-12-05 |
+| **qwen3.5:4b** | cut to 8 | 16/16 · 16/16 | 18/18 · 17/18 | 65 s | 2026-12-05 |
+| **qwen3.5:4b** | pocket profile (19) | 16/16 · 16/16 | 18/18 · 17/18 | 67 s | 2026-12-05 |
+| **gemma4:e2b** (4.6 GB) | all 28 tools | 15/16 · 15/16 | 18/18 · 15/18 | 166 s* | 2026-12-05 |
+| **gemma4:e2b** | cut to 8 | 16/16 · 16/16 | 18/18 · 15/18 | 57 s | 2026-12-05 |
+| **gemma4:e2b** | pocket profile (19) | 16/16 · 16/16 | 18/18 · 15/18 | 75 s | 2026-12-05 |
+
+\* includes loading the model for the first time.
 
 What these do and don't show:
 - Both current local models pick the right tool almost every time, so the kits work as a
@@ -91,8 +100,22 @@ What these do and don't show:
   mistakes", not proof.
 - Every run missed the same task (net-02): `netdiag_triage` called without its optional
   `service`. Optional arguments are a weak spot; the tool description could say when to pass it.
-- These are 7–9B models on a 16 GB GPU, not pocket-sized ones. No 1–4B text model is on
-  Tokyo7 yet; scoring one means pulling it first.
+- **Small models hold up.** qwen3.5:4b (3.3 GB) matches the 7–9B models: 33–34 of 34 on
+  every menu, and its only misses are the shared net-02 and one triage-for-trace mix-up.
+  It is the first candidate for the pocket model. gemma4:e2b picks the right tool as
+  often but drops details: it left the record type off both "MX" and "TXT" lookups on
+  every menu (31/34 tool+args at best).
+- **A short menu also stops made-up tools.** On the pocket menu qwen2.5-coder:7b called
+  `ops_listening`, a tool that does not exist (it wanted `netdiag_listening`). Loyd refuses
+  unknown tools, so nothing ran, but it is a miss.
+- **Speed is the other axis.** qwen2.5-coder:7b answers the 34 tasks in about 18 s;
+  qwen3.5:4b and loyd-agent (both "thinking" models) take 65–110 s on the same GPU. On a
+  phone that gap will be larger and matters as much as the score. Not measured on a phone.
+- **Side question for the big model (Andrew, 2026-12-05):** loyd-agent (qwen3.5:9b, 6.6 GB)
+  scores no better here than qwen3.5:4b at half the size, and is slower than
+  qwen2.5-coder:7b. These easy tasks cannot show what the bigger model buys (multi-step
+  work, reading long output, writing); that needs a harder eval set before changing what
+  Tokyo7 pins.
 - The sets are easy: one tool per task, phrased close to the tool descriptions. Harder
   sets (ambiguous asks, "no tool needed", multi-step) are needed before trusting a 100%.
 - `--max-tools` keeps the expected tool and the first tools in menu order, which are kit
@@ -107,6 +130,15 @@ tools always stay) and `max_tools` (Loyd refuses to start above it). A tool left
 menu is also refused if called. `brain_policy: local-only` (new) never tries the cloud.
 Shipped: `pocket` = local-only, read-only, `ops` + `netdiag` + notes, 19 tools, no shell.
 It names no model on purpose: that waits for scores from small models.
+
+## No-model mode (built 2026-12-05)
+`loyd --no-model` (or `LOYD_NO_MODEL=1`) shows the tool menu as a numbered list
+(`nomodel.py`). A number, a tool name or a fragment that matches one tool runs it: it asks
+for each parameter, or takes them as `name=value` words. Any other text searches the
+notes. `/menu` and `/run <tool> [name=value ...]` do the same inside a normal session.
+Runs go through the usual executor, so the read-only rules, the y/N on writes and the
+audit log all apply, and only tools on the current menu can be picked. With
+`LOYD_PROFILE=pocket` that is 19 read-only tools and the notes, with no model contacted.
 
 ## Open questions (not answered yet)
 - Which small model picks tools well enough on a phone. Not tested on any device; decide
