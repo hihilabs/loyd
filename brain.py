@@ -12,11 +12,15 @@ Brain router — which brain answers a turn.
                                    claude-first. Any doubt (unparseable answer, local
                                    model down) routes to Claude.
 
+  LOYD_BRAIN_POLICY=local-only     the local brain answers every turn and Claude is
+                                   never tried (no cloud at all: pocket devices, or
+                                   an intranet with no way out).
+
 Stdlib only; the CLI imports it.
 """
 import os
 
-POLICIES = ("claude-first", "local-first", "auto")
+POLICIES = ("claude-first", "local-first", "auto", "local-only")
 DEFAULT_POLICY = "claude-first"
 
 ROUTINE, RESEARCH = "routine", "research"
@@ -68,7 +72,10 @@ def classify(question, chat):
 
 
 def plan(pol, question, chat):
-    """Which path a turn takes under policy `pol`: ('claude-first'|'local-first', why)."""
+    """Which path a turn takes under policy `pol`:
+    ('claude-first'|'local-first'|'local-only', why)."""
+    if pol == "local-only":
+        return "local-only", "policy local-only"
     if pol == "local-first":
         return "local-first", "policy local-first"
     if pol == "auto":

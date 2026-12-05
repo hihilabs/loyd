@@ -161,6 +161,8 @@ def render(report):
                 got = r.get("error") or (f"{r['got']}({json.dumps(r['got_args'] or {})})" if r["got"] else "no tool call")
                 why = "wrong args" if r["tool_ok"] else "wrong tool"
                 out.append(f"  ✗ {r['id']} {why}: wanted {r['expected']}, got {got}")
+            elif r["got"] != r["expected"]:              # a fair alternative: counts for tool, not tool+args
+                out.append(f"  ~ {r['id']} accepted alternative: {r['got']} (wanted {r['expected']})")
     t = report["total"]
     out.append(f"{'total':<10} tool {t['tool_ok']}/{t['n']} ({t['tool_acc']:.0%})   "
                f"tool+args {t['args_ok']}/{t['n']} ({t['args_acc']:.0%})"

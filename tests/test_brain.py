@@ -20,7 +20,8 @@ from loyd_core import LoydAgent
     ("claude-first", "claude-first", False),
     ("LOCAL-FIRST ", "local-first", False),
     ("auto", "auto", False),
-    ("local-only", "claude-first", True),
+    ("local-only", "local-only", False),
+    ("cloud-only", "claude-first", True),          # unknown: fall back, and say so
 ])
 def test_policy(raw, want, warns):
     env = {} if raw is None else {"LOYD_BRAIN_POLICY": raw}

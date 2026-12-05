@@ -64,6 +64,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # for — raise the trim limits unless the operator pinned them.
 os.environ.setdefault("LOYD_MAX_OUTPUT_CHARS", "20000")
 os.environ.setdefault("LOYD_MAX_OUTPUT_LINES", "400")
+import profiles                                    # noqa: E402
+profiles.apply()                                   # LOYD_PROFILE defaults, before tools reads the environment
 from tools import OPERATOR_TOOLS, TOOL_SCHEMAS, WRITE_TOOLS, execute_tool, where  # noqa: E402
 import audit                                                       # noqa: E402
 

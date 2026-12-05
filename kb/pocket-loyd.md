@@ -74,12 +74,39 @@ Rules that keep it shareable:
 `evals/<kit>.jsonl` once and scores the tool it picks (and its must-have args), per kit.
 It runs no tools, so it is safe anywhere an ollama is reachable. `--max-tools N` cuts the
 menu to see what a smaller menu buys; `--no-core` leaves out run_shell and friends.
-First sets: `ops` (16 tasks), `netdiag` (18). No real model has been scored yet: run it
-for each candidate and record the numbers here before choosing one.
+First sets: `ops` (16 tasks), `netdiag` (18). Scores so far (Tokyo7, GPU1 ollama, 34 tasks):
 
-| model | menu | ops tool / tool+args | netdiag tool / tool+args | date |
-|---|---|---|---|---|
-| (none scored yet) | | | | |
+| model | menu | ops tool / tool+args | netdiag tool / tool+args | time | date |
+|---|---|---|---|---|---|
+| qwen2.5-coder:7b | all 28 tools | 16/16 · 15/16 | 17/18 · 16/18 | 19 s | 2026-12-05 |
+| qwen2.5-coder:7b | cut to 8 | 16/16 · 16/16 | 18/18 · 17/18 | 20 s | 2026-12-05 |
+| loyd-agent (qwen3.5:9b) | all 28 tools | 16/16 · 16/16 | 18/18 · 17/18 | 110 s | 2026-12-05 |
+| loyd-agent (qwen3.5:9b) | cut to 8 | 16/16 · 16/16 | 18/18 · 17/18 | 80 s | 2026-12-05 |
+
+What these do and don't show:
+- Both current local models pick the right tool almost every time, so the kits work as a
+  menu. With the full menu qwen2.5-coder made two slips (a port check instead of
+  `netdiag_listening`; `get_container_status`, an accepted alternative, for an image
+  question); with 8 tools it made none. That is one data point for "smaller menu, fewer
+  mistakes", not proof.
+- Every run missed the same task (net-02): `netdiag_triage` called without its optional
+  `service`. Optional arguments are a weak spot; the tool description could say when to pass it.
+- These are 7–9B models on a 16 GB GPU, not pocket-sized ones. No 1–4B text model is on
+  Tokyo7 yet; scoring one means pulling it first.
+- The sets are easy: one tool per task, phrased close to the tool descriptions. Harder
+  sets (ambiguous asks, "no tool needed", multi-step) are needed before trusting a 100%.
+- `--max-tools` keeps the expected tool and the first tools in menu order, which are kit
+  tools, so `run_shell` is not in an 8-tool cut. Treat the cut scores as a best case.
+- loyd-agent is about 5x slower per task than qwen2.5-coder for the same score here.
+
+## Profiles (built 2026-12-05)
+`LOYD_PROFILE=<name>` loads `profiles/<name>.json` (`profiles.py`). Each key is the default
+for an env var Loyd already reads, so a variable set by hand still wins: `kits`,
+`brain_policy`, `mode`, `model`, `ollama_url`, `tools` (core tools the model may see; kit
+tools always stay) and `max_tools` (Loyd refuses to start above it). A tool left off the
+menu is also refused if called. `brain_policy: local-only` (new) never tries the cloud.
+Shipped: `pocket` = local-only, read-only, `ops` + `netdiag` + notes, 19 tools, no shell.
+It names no model on purpose: that waits for scores from small models.
 
 ## Open questions (not answered yet)
 - Which small model picks tools well enough on a phone. Not tested on any device; decide
