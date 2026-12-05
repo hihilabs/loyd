@@ -12,10 +12,6 @@ If an item turns out bigger than one PR, split it here and do the first piece.
       runs a DSPy version of `brain.py`'s YES/NO router on exported rated traces and reports its
       accuracy next to the current prompt. Optional deps in `requirements-dspy.txt`; local models
       only; tests must not need DSPy installed. Needs enough rated traces first.
-- [ ] **Pocket Loyd 1/n: tool-choice eval** (see `kb/pocket-loyd.md`): an eval-set format
-      (`evals/<kit>.jsonl`: task, expected tool, expected args) and `scripts/eval_tools.py`, which
-      scores any ollama model on "picked the right tool" and prints accuracy per kit. First sets
-      for `netdiag` and `ops` (about 15 tasks each). Tests use a stub `/api/chat`; stdlib only.
 - [ ] **Pocket Loyd 2/n: profiles** — `LOYD_PROFILE` loads `profiles/<name>.json` (kits, brain
       policy, model, `max_tools`); ship a `pocket` profile (local-only, read-only, trimmed tools).
       Env vars still win. No host names or paths in core.
@@ -44,6 +40,7 @@ If an item turns out bigger than one PR, split it here and do the first piece.
 
 ## Done
 
+- [x] Pocket Loyd 1/n: tool-choice eval — `evals/<kit>.jsonl` (task, expected tool, must-have args, accepted alternatives) and `scripts/eval_tools.py --model M` (one question per task, scores tool and tool+args per kit, runs no tools; `--no-core`, `--max-tools`, `--json`); first sets: `ops` (16), `netdiag` (18) — tests/test_eval_tools.py. Not yet run against a real model.
 - [x] Tests for `cli.py`: `should_confirm` (write tools, destructive shell only in operator mode), `/tools` `/model` `/audit` `/help` and usage lines, `self_update` refusing a detached HEAD without pulling — tests/test_cli.py (gpu_mode confirm rule and `/good` `/bad` were already covered)
 - [x] Tests for `loyd_core`: `_first_json_obj`, `_extract_call` (native, string args, text-JSON shapes, none), confirm and decline paths, text-JSON observations — tests/test_loyd_core.py (conclude-guard already covered by test_brain.py `test_outcome_step_limit`)
 - [x] Small-model double tool call: a repeated or near-identical call (`loyd_core._call_key`: whitespace, "50" vs 50, empty args) is served from cache and the next step gets no tools, so the model must answer; still calling a tool as text after that is not "final", so the router escalates — tests/test_repeat_guard.py

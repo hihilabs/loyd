@@ -1,0 +1,200 @@
+"""scripts/eval_tools.py: the shipped eval sets stay valid against the kits, scoring
+rules, and a full run against a stub /api/chat (no tool is ever executed)."""
+import json
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+import eval_tools as ev  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def menu():
+    return ev.kit_schemas(["ops", "netdiag"]) + ev.core_schemas()
+
+
+def test_every_kit_with_an_eval_set_validates(menu):
+    assert ev.available_kits() == ["netdiag", "ops"]
+    for kit in ev.available_kits():
+        cases = ev.load_evals(os.path.join(ev.EVAL_DIR, f"{kit}.jsonl"), menu)
+        assert len(cases) >= 15
+        assert all(c["tool"].startswith(kit + "_") for c in cases)
+
+
+def test_every_verified_kit_command_has_at_least_one_case(menu):
+    for kit in ("ops", "netdiag"):
+        cases = ev.load_evals(os.path.join(ev.EVAL_DIR, f"{kit}.jsonl"), menu)
+        covered = {c["tool"] for c in cases}
+        for s in ev.kit_schemas([kit]):
+            assert s["function"]["name"] in covered, s["function"]["name"]
+
+
+def test_eval_sets_carry_no_deployment_identity():
+    text = "".join(open(os.path.join(ev.EVAL_DIR, f)).read().lower() for f in os.listdir(ev.EVAL_DIR))
+    for word in ("tokyo7", "hihilabs", "hihi", "camagent", "plex", "andrew", "loyd."):
+        assert word not in text, word
+
+
+@pytest.mark.parametrize("line,msg", [
+    ("{not json", "not JSON"),
+    ('{"id": "a", "task": "t"}', "'tool' is required"),
+    ('{"id": "a", "task": "t", "tool": "ops_nope"}', "unknown tool ops_nope"),
+    ('{"id": "a", "task": "t", "tool": "ops_memory", "accept": ["nope"]}', "unknown tool nope"),
+    ('{"id": "a", "task": "t", "tool": "ops_disk_usage", "args": {"dir": "/"}}', "no parameter 'dir'"),
+    ('{"id": "a", "task": "t", "tool": "ops_memory"}\n{"id": "a", "task": "u", "tool": "ops_memory"}', "duplicate id a"),
+])
+def test_load_evals_rejects_bad_lines(tmp_path, menu, line, msg):
+    p = tmp_path / "x.jsonl"
+    p.write_text(line + "\n")
+    with pytest.raises(ev.EvalError, match=msg):
+        ev.load_evals(str(p), menu)
+
+
+def test_score():
+    c = {"tool": "netdiag_ping", "args": {"host": "Example.com", "count": 5}, "accept": ["netdiag_triage"]}
+    assert ev.score(c, "netdiag_ping", {"host": "example.com", "count": "5", "extra": 1}) == (True, True)
+    assert ev.score(c, "netdiag_ping", {"host": " example.com "}) == (True, False)       # missing count
+    assert ev.score(c, "netdiag_ping", {"host": "example.org", "count": 5}) == (True, False)
+    assert ev.score(c, "netdiag_triage", {}) == (True, False)                            # accepted: tool only
+    assert ev.score(c, "run_shell", {"command": "ping example.com"}) == (False, False)
+    assert ev.score(c, None, None) == (False, False)
+    assert ev.score({"tool": "ops_memory"}, "ops_memory", None) == (True, True)          # no must-have args
+
+
+def test_menu_cut_keeps_the_expected_tool(menu):
+    c = {"tool": menu[-1]["function"]["name"]}
+    cut = ev.menu_for(c, menu, 5)
+    assert len(cut) == 5 and cut[0]["function"]["name"] == c["tool"]
+    assert ev.menu_for(c, menu, 0) is menu and ev.menu_for(c, menu, 999) is menu
+
+
+class StubOllama:
+    """Answers /api/chat from a function of the request; records every request."""
+
+    def __init__(self, answer):
+        self.requests = []
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append(body)
+                msg = answer(body)
+                if msg is None:
+                    self.send_response(500)
+                    self.end_headers()
+                    return
+                out = json.dumps({"message": {"role": "assistant", **msg}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_port}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+@pytest.fixture
+def stub():
+    made = []
+
+    def make(answer):
+        made.append(StubOllama(answer))
+        return made[-1]
+    yield make
+    for s in made:
+        s.close()
+
+
+@pytest.fixture
+def small(tmp_path):
+    """A 4-case eval set for the real ops kit."""
+    d = tmp_path / "evals"
+    d.mkdir()
+    (d / "ops.jsonl").write_text("\n".join(json.dumps(c) for c in [
+        {"id": "1", "task": "ram?", "tool": "ops_memory"},
+        {"id": "2", "task": "disk on /data?", "tool": "ops_disk_usage", "args": {"path": "/data"}},
+        {"id": "3", "task": "logs of web", "tool": "ops_container_logs", "args": {"name": "web"}},
+        {"id": "4", "task": "gpus?", "tool": "ops_gpu_status"},
+    ]) + "\n")
+    return str(d)
+
+
+def _native(name, **args):
+    return {"content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+
+
+def test_run_scores_right_wrong_args_text_json_and_no_call(stub, small):
+    replies = {"ram?": _native("ops_memory"),
+               "disk on /data?": _native("ops_disk_usage", path="/"),                    # right tool, wrong arg
+               "logs of web": {"content": '{"name": "ops_container_logs", "arguments": {"name": "web"}}'},
+               "gpus?": {"content": "I think the GPUs are fine."}}                       # no call at all
+    s = stub(lambda body: replies[body["messages"][-1]["content"]])
+    r = ev.run("stub-model", s.url, ["ops"], core=False, eval_dir=small)
+    k = r["kits"]["ops"]
+    assert (k["n"], k["tool_ok"], k["args_ok"]) == (4, 3, 2)
+    assert (k["tool_acc"], k["args_acc"]) == (0.75, 0.5)
+    assert r["total"]["n"] == 4 and "cases" not in r["total"]
+    assert len(s.requests) == 4                                                          # one question per case
+    names = [t["function"]["name"] for t in s.requests[0]["tools"]]
+    assert names and all(n.startswith("ops_") for n in names)                            # --no-core menu
+    assert s.requests[0]["options"]["temperature"] == 0
+    text = ev.render(r)
+    assert "ops        tool 3/4 (75%)   tool+args 2/4 (50%)" in text
+    assert "✗ 2 wrong args: wanted ops_disk_usage" in text
+    assert "✗ 4 wrong tool: wanted ops_gpu_status, got no tool call" in text
+    assert "✗ 1" not in text and "✗ 3" not in text
+
+
+def test_core_tools_are_in_the_menu_by_default_and_max_tools_cuts_it(stub, small):
+    s = stub(lambda body: _native("run_shell", command="free -m"))
+    r = ev.run("m", s.url, ["ops"], eval_dir=small)
+    names = [t["function"]["name"] for t in s.requests[0]["tools"]]
+    assert "run_shell" in names and "ops_memory" in names
+    assert r["kits"]["ops"]["tool_ok"] == 0                                              # the tempting wrong answer
+    s2 = stub(lambda body: _native("ops_memory"))
+    ev.run("m", s2.url, ["ops"], eval_dir=small, max_tools=3)
+    for req, want in zip(s2.requests, ["ops_memory", "ops_disk_usage", "ops_container_logs", "ops_gpu_status"]):
+        menu = [t["function"]["name"] for t in req["tools"]]
+        assert len(menu) == 3 and want in menu
+
+
+def test_a_failed_call_is_a_miss_not_a_crash(stub, small):
+    s = stub(lambda body: None)                                                          # HTTP 500 every time
+    r = ev.run("m", s.url, ["ops"], core=False, eval_dir=small, timeout=5)
+    assert r["kits"]["ops"]["tool_ok"] == 0 and r["total"]["errors"] == 4
+    assert "4 call(s) failed" in ev.render(r)
+
+
+def test_main_prints_a_report_and_json(stub, capsys):
+    s = stub(lambda body: _native("ops_memory"))
+    assert ev.main(["--model", "m", "--url", s.url, "--kits", "ops", "--no-core"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("model m ·") and "total" in out
+    assert ev.main(["--model", "m", "--url", s.url, "--kits", "ops", "--no-core", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["kits"]["ops"]["n"] >= 15
+
+
+def test_main_reports_a_missing_eval_set(capsys):
+    assert ev.main(["--model", "m", "--url", "http://127.0.0.1:9", "--kits", "hihilabs"]) == 2
+    assert "eval_tools:" in capsys.readouterr().err
+
+
+def test_main_says_so_when_the_model_server_is_unreachable(capsys):
+    assert ev.main(["--model", "m", "--url", "http://127.0.0.1:9", "--kits", "ops", "--timeout", "2"]) == 3
+    cap = capsys.readouterr()
+    assert "no answer from m at http://127.0.0.1:9" in cap.err and cap.out == ""

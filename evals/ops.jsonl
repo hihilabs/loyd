@@ -1,0 +1,16 @@
+{"id": "ops-01", "task": "How much disk space is left on /mnt/user?", "tool": "ops_disk_usage", "args": {"path": "/mnt/user"}}
+{"id": "ops-02", "task": "Is the root filesystem filling up?", "tool": "ops_disk_usage", "args": {"path": "/"}}
+{"id": "ops-03", "task": "Check free space under /var/log.", "tool": "ops_disk_usage", "args": {"path": "/var/log"}}
+{"id": "ops-04", "task": "How much RAM is free right now?", "tool": "ops_memory"}
+{"id": "ops-05", "task": "What's the load average on this box?", "tool": "ops_memory"}
+{"id": "ops-06", "task": "How long has the server been up?", "tool": "ops_memory"}
+{"id": "ops-07", "task": "Is the machine swapping?", "tool": "ops_memory"}
+{"id": "ops-08", "task": "Which process is holding GPU memory?", "tool": "ops_gpu_status"}
+{"id": "ops-09", "task": "How hot are the graphics cards running?", "tool": "ops_gpu_status"}
+{"id": "ops-10", "task": "How much VRAM is in use on each card?", "tool": "ops_gpu_status"}
+{"id": "ops-11", "task": "Which containers are stopped?", "tool": "ops_containers"}
+{"id": "ops-12", "task": "List everything docker is running.", "tool": "ops_containers"}
+{"id": "ops-13", "task": "What image is the web container using?", "tool": "ops_containers", "accept": ["get_container_status"]}
+{"id": "ops-14", "task": "Show me the last 100 log lines from the container named web.", "tool": "ops_container_logs", "args": {"name": "web", "lines": 100}}
+{"id": "ops-15", "task": "Why did the container called worker crash? Look at its logs.", "tool": "ops_container_logs", "args": {"name": "worker"}}
+{"id": "ops-16", "task": "Tail the logs of the redis container, 20 lines is enough.", "tool": "ops_container_logs", "args": {"name": "redis", "lines": 20}}
