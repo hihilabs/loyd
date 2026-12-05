@@ -19,6 +19,15 @@ If an item turns out bigger than one PR, split it here and do the first piece.
       runs a DSPy version of `brain.py`'s YES/NO router on exported rated traces and reports its
       accuracy next to the current prompt. Optional deps in `requirements-dspy.txt`; local models
       only; tests must not need DSPy installed. Needs enough rated traces first.
+- [ ] **Pocket Loyd 1/n: tool-choice eval** (see `kb/pocket-loyd.md`): an eval-set format
+      (`evals/<kit>.jsonl`: task, expected tool, expected args) and `scripts/eval_tools.py`, which
+      scores any ollama model on "picked the right tool" and prints accuracy per kit. First sets
+      for `netdiag` and `ops` (about 15 tasks each). Tests use a stub `/api/chat`; stdlib only.
+- [ ] **Pocket Loyd 2/n: profiles** — `LOYD_PROFILE` loads `profiles/<name>.json` (kits, brain
+      policy, model, `max_tools`); ship a `pocket` profile (local-only, read-only, trimmed tools).
+      Env vars still win. No host names or paths in core.
+- [ ] **Pocket Loyd 3/n: no-model mode** — the CLI works with no model at all: a menu of kit
+      commands that prompts for parameters, plus `search_kb`. Same gates and audit log.
 ## Needs a human
 
 - [ ] camagent: decide on agreement-gated auto-accept (both models agree → accept, else review) and Qwen + valid-list snap for refrigerant (36% → 86%). See `kb/vision-accuracy.md`.
