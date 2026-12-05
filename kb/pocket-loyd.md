@@ -108,6 +108,15 @@ menu is also refused if called. `brain_policy: local-only` (new) never tries the
 Shipped: `pocket` = local-only, read-only, `ops` + `netdiag` + notes, 19 tools, no shell.
 It names no model on purpose: that waits for scores from small models.
 
+## No-model mode (built 2026-12-05)
+`loyd --no-model` (or `LOYD_NO_MODEL=1`) shows the tool menu as a numbered list
+(`nomodel.py`). A number, a tool name or a fragment that matches one tool runs it: it asks
+for each parameter, or takes them as `name=value` words. Any other text searches the
+notes. `/menu` and `/run <tool> [name=value ...]` do the same inside a normal session.
+Runs go through the usual executor, so the read-only rules, the y/N on writes and the
+audit log all apply, and only tools on the current menu can be picked. With
+`LOYD_PROFILE=pocket` that is 19 read-only tools and the notes, with no model contacted.
+
 ## Open questions (not answered yet)
 - Which small model picks tools well enough on a phone. Not tested on any device; decide
   by score on the eval set, not by reputation.

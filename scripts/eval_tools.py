@@ -17,7 +17,8 @@ that would also be a fair answer]}.  Scores per kit:
 The menu is the evaluated kits' tools plus Loyd's core tools (run_shell, read_file, ...),
 because that is the menu Loyd really shows; --no-core measures the kits alone, and
 --max-tools N cuts the menu to N (the expected tool is always kept) to see what a smaller
-menu buys a small model. Stdlib only.
+menu buys a small model. LOYD_PROFILE is honoured, so `LOYD_PROFILE=pocket ...` scores
+the menu that profile really shows. Stdlib only.
 """
 import argparse
 import json
@@ -27,6 +28,9 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+
+import profiles  # noqa: E402
+profiles.apply()   # LOYD_PROFILE=pocket scores the menu that profile really shows
 
 import kits  # noqa: E402
 from loyd_core import _extract_call, build_system  # noqa: E402
