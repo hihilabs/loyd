@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for hihilabs' brain door: newline JSON-RPC on stdio, three tools (one not allowed)."""
+"""A stand-in for hihilabs' brain door: newline JSON-RPC on stdio, five tools (two not allowed)."""
 import json
 import os
 import sys
@@ -8,6 +8,8 @@ TOOLS = [{"name": "project_brief", "description": "One project's memory.",
           "inputSchema": {"type": "object", "properties": {"project_id": {"type": "integer"}}, "required": ["project_id"]}},
          {"name": "create_project_memory", "description": "Save a memory.", "inputSchema": {"type": "object", "properties": {}}},
          {"name": "log_handoff", "description": "Leave a handoff.", "inputSchema": {"type": "object", "properties": {}}},
+         {"name": "create_task", "description": "File a task.", "inputSchema": {"type": "object", "properties": {}}},
+         {"name": "update_task", "description": "Change a task.", "inputSchema": {"type": "object", "properties": {}}},
          {"name": "arm_paid_api", "description": "Not for the door.", "inputSchema": {"type": "object", "properties": {}}}]
 if os.environ.get("SSH_ORIGINAL_COMMAND") != "mcp":
     print(json.dumps({"error": "unknown verb"})); sys.exit(2)
