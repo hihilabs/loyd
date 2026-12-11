@@ -6,7 +6,7 @@ write hihilabs: no project brief, no "save this decision", no handoff. A plan
 written in a claude.ai session on 2026-11-18 sat outside hihi for two days.
 
 This passes hihilabs' own brain tools through, unchanged: project_brief,
-create_project_memory, create_project_note, list_projects, get_project,
+create_project_memory, create_project_note, create_task, list_projects, get_project,
 task_brief, log_handoff, list_open_gaps, search_history. Nothing is redefined
 here. The tool list and schemas are read from hihilabs at start-up, and every
 call is handed to the same door the VS Code sessions use (hihilabs
@@ -32,7 +32,11 @@ import shlex
 import subprocess
 import threading
 
-ALLOWED = ("project_brief", "create_project_memory", "create_project_note", "list_projects",
+# create_task (2026-12-11, hihilabs task #905): Andrew said "task it" in a phone chat
+# and the chat could only leave a memory asking someone else to file it. A task is
+# note-class like a memory: it records work, it runs nothing, so read-only tokens
+# get it too. Changing other tasks (update_task) stays off the door.
+ALLOWED = ("project_brief", "create_project_memory", "create_project_note", "create_task", "list_projects",
            "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history")
 _PROTOCOL = "2024-11-05"
 
