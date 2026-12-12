@@ -21,7 +21,7 @@ In the Unraid terminal:
 
 ```bash
 mkdir -p /boot/config/plugins/compose.manager/projects/LOYD
-cd /mnt/user/appdata && git clone -b ccr-2df37df4-nk6ydn https://github.com/hihilabs/loyd.git loyd-src
+cd /mnt/user/appdata && git clone https://github.com/hihilabs/loyd.git loyd-src
 cd loyd-src/deploy/box
 ```
 
