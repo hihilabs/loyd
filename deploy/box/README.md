@@ -21,7 +21,7 @@ In the Unraid terminal:
 
 ```bash
 mkdir -p /boot/config/plugins/compose.manager/projects/LOYD
-cd /mnt/user/appdata && git clone https://github.com/hihilabs/loyd.git loyd-src
+cd /mnt/user/appdata && git clone -b ccr-2df37df4-nk6ydn https://github.com/hihilabs/loyd.git loyd-src
 cd loyd-src/deploy/box
 ```
 
@@ -69,7 +69,7 @@ Put that address in `box.env` as `LOYD_MCP_PUBLIC_URL`, then
 ## 6. Connect your Claude (2 min)
 
 On claude.ai: **Settings → Connectors → Add custom connector**, address
-`https://<box>.<tailnet>.ts.net/mcp`. Claude opens Loyd's sign-in page: paste
+`https://<box>.<tailnet>.ts.net/mcp/` (keep the last slash). Claude opens Loyd's sign-in page: paste
 your token from step 3 and click **Authorize**. The Claude app on your phone
 picks it up from your account.
 
