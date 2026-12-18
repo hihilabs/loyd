@@ -1,0 +1,36 @@
+{"id": "kb-01", "q": "which port is the second GPU's ollama on", "note": "kb/tokyo7.md", "heading": "GPUs and Ollama"}
+{"id": "kb-02", "q": "internet is fine but names won't resolve at home", "note": "kb/runbooks/outage.md", "heading": "STOP at 3", "accept": [["kb/tokyo7.md", "DNS"]]}
+{"id": "kb-03", "q": "how do I undo a bad Loyd MCP deploy", "note": "kb/runbooks/deploy-loyd-mcp.md", "heading": "Rollback by hand", "accept": [["kb/runbooks/deploy-loyd-mcp.md", "3. Switch"]]}
+{"id": "kb-04", "q": "why does Plex stop during the nightly backup", "note": "kb/tokyo7.md", "heading": "Appdata backup and Plex"}
+{"id": "kb-05", "q": "how accurate is the serial number reading", "note": "kb/vision-accuracy.md", "heading": "Exact match per field", "accept": [["kb/vision-accuracy.md", "What the numbers say"]]}
+{"id": "kb-06", "q": "what should happen first when moving repos to Forgejo", "note": "kb/leave-github.md", "heading": "Order"}
+{"id": "kb-07", "q": "can a read-only token run write commands", "note": "MCP.md", "heading": "Read-only callers", "accept": [["MCP.md", "Security model"]]}
+{"id": "kb-08", "q": "where is the audit log kept", "note": "MCP.md", "heading": "Audit log"}
+{"id": "kb-09", "q": "running a long build that takes more than 30 seconds", "note": "MCP.md", "heading": "Long jobs and tmux"}
+{"id": "kb-10", "q": "which local model was chosen as the default brain and why", "note": "FINDINGS.md", "heading": "Decisions", "accept": [["FINDINGS.md", "Tool-calling test results"]]}
+{"id": "kb-11", "q": "use loyd with no model at all", "note": "kb/pocket-loyd.md", "heading": "No-model mode", "accept": [["README.md", "Loyd"]]}
+{"id": "kb-12", "q": "what does the pocket profile include", "note": "kb/pocket-loyd.md", "heading": "Profiles"}
+{"id": "kb-13", "q": "router is not responding", "note": "kb/runbooks/outage.md", "heading": "STOP at 2"}
+{"id": "kb-14", "q": "is mtr installed on tokyo7", "note": "kb/tokyo7.md", "heading": "Tools on Tokyo7"}
+{"id": "kb-15", "q": "TV audio is too quiet or too loud between episodes", "note": "kb/tokyo7.md", "heading": "Tdarr"}
+{"id": "kb-16", "q": "how many tool calls per minute is a user allowed", "note": "MCP.md", "heading": "Rate limit"}
+{"id": "kb-17", "q": "what is a DSPy signature", "note": "kb/dspy.md", "heading": "What DSPy is"}
+{"id": "kb-18", "q": "limits on using paid APIs for DSPy optimization", "note": "kb/dspy.md", "heading": "Constraints"}
+{"id": "kb-19", "q": "connect the claude.ai phone app to loyd", "note": "MCP.md", "heading": "Exposure", "accept": [["MCP.md", "Per-client connect"]]}
+{"id": "kb-20", "q": "how do access tokens get refreshed in OAuth", "note": "MCP.md", "heading": "OAuth"}
+{"id": "kb-21", "q": "smoke test new MCP code before switching", "note": "kb/runbooks/deploy-loyd-mcp.md", "heading": "2. Smoke test", "accept": [["MCP.md", "Deploying updates"]]}
+{"id": "kb-22", "q": "an app is broken but the network is fine", "note": "kb/runbooks/outage.md", "heading": "Everything up but an app is broken"}
+{"id": "kb-23", "q": "how much GPU memory is free while the camera workers run", "note": "FINDINGS.md", "heading": "Hardware constraint"}
+{"id": "kb-24", "q": "what do I need before running a client network audit", "note": "audits/README.md", "heading": "Audit scopes"}
+{"id": "kb-25", "q": "which fields does the HVAC plate reader extract", "note": "kb/tokyo7.md", "heading": "Vision pipeline"}
+{"id": "kb-26", "q": "what is next on the backlog for the agent", "note": "BACKLOG.md", "heading": "Agent-ready", "accept": [["BACKLOG.md", "Loyd backlog"]]}
+{"id": "kb-27", "q": "save a decision to hihilabs from the connector", "note": "MCP.md", "heading": "hihilabs brain tools", "accept": [["MCP.md", "What to paste"]]}
+{"id": "kb-28", "q": "three fallback brains when there is no internet", "note": "kb/pocket-loyd.md", "heading": "Three brains"}
+{"id": "kb-29", "q": "which repos still live on GitHub", "note": "kb/leave-github.md", "heading": "What still depends on GitHub"}
+{"id": "kb-30", "q": "small model kept exploring and never gave an answer", "note": "FINDINGS.md", "heading": "Harness bugs", "accept": [["FINDINGS.md", "Known rough edges"]]}
+{"id": "kb-31", "q": "what should the first DSPy script be", "note": "kb/dspy.md", "heading": "Suggested first step"}
+{"id": "kb-32", "q": "does swapping look-alike characters like O and 0 help the vision results", "note": "kb/vision-accuracy.md", "heading": "What the numbers say"}
+{"id": "kb-33", "q": "keep a GitHub mirror for some repos", "note": "kb/leave-github.md", "heading": "Optional middle path"}
+{"id": "kb-34", "q": "our hostnames resolve to Cloudflare inside the house", "note": "kb/tokyo7.md", "heading": "DNS", "accept": [["kb/runbooks/outage.md", "Step 5"]]}
+{"id": "kb-35", "q": "how do I add a new kit of commands", "note": "MCP.md", "heading": "Kits", "accept": [["kb/pocket-loyd.md", "Modules"], ["README.md", "Loyd"]]}
+{"id": "kb-36", "q": "what order do we build pocket loyd in", "note": "kb/pocket-loyd.md", "heading": "Order of work"}
