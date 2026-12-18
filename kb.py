@@ -207,6 +207,22 @@ def read_kb(name):
         return f.read()
 
 
+NO_MATCH = "no match"
+
+
+def crumb_of_search(args, result):
+    """The audit breadcrumb for a search_kb call: where the answer was found (the first three
+    paths, best first), or 'no match'. Paths and headings only, never note text."""
+    if result.startswith("No notes match"):
+        return NO_MATCH
+    paths = [re.sub(r"\s+\(score [0-9.]+\)$", "", line[3:]) for line in result.splitlines()
+             if line.startswith("## ")]
+    return " | ".join(paths[:3]) or None
+
+
+CRUMBS = {"search_kb": crumb_of_search}
+
+
 def _shelf_hint():
     names = list(shelves())
     return f" One of: {', '.join(names)}." if names else ""

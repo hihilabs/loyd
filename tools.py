@@ -436,7 +436,8 @@ def audit_tail(lines: int = 20, actor: str = "", outcome: str = "") -> str:
         if len(args) > 160:
             args = args[:160] + "…"
         ro = " [ro]" if r.get("readonly") else ""
-        out.append(f"{r.get('ts')}  {r.get('actor')}{ro}  {r.get('tool')}({args})  -> {r.get('outcome')}")
+        found = f"  ~ {r['crumb']}" if r.get("crumb") else ""
+        out.append(f"{r.get('ts')}  {r.get('actor')}{ro}  {r.get('tool')}({args})  -> {r.get('outcome')}{found}")
     return _cap("\n".join(out))
 
 
@@ -536,6 +537,9 @@ def _run_kit_command(line: str, timeout: int) -> str:
 import kb as _kb                                      # noqa: E402
 TOOL_SCHEMAS.extend(_kb.TOOL_SCHEMAS)                 # read-only notes search, local to Loyd
 _IMPL.update(_kb.IMPL)
+# Breadcrumbs: tool -> fn(args, result) -> a short label of what the call found, written to
+# the audit line. Only for tools that can name what they found without quoting the result.
+_CRUMBS = dict(_kb.CRUMBS)
 
 import hihibrain as _hihibrain                        # noqa: E402
 # hihilabs' own brain tools (project_brief, create_project_memory, log_handoff …),
@@ -595,6 +599,12 @@ def execute_tool(name: str, args: dict, actor: str = "local", readonly: bool = F
             result = fn(args, bool(readonly))
         except Exception as e:
             result = f"ERROR in tool {name}: {type(e).__name__}: {e}"
+    crumb = None
+    if name in _CRUMBS:
+        try:
+            crumb = _CRUMBS[name](args, result)
+        except Exception:
+            crumb = None        # a label must never break a tool call
     audit.record(actor, name, args if isinstance(args, dict) else {"_raw": repr(args)},
-                 audit.outcome_of(result), len(result), time.time() - t0, readonly)
+                 audit.outcome_of(result), len(result), time.time() - t0, readonly, crumb)
     return result
