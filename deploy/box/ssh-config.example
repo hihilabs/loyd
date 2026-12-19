@@ -1,0 +1,7 @@
+# Copy to ssh/config. Loyd's container reaches its own host with this key only.
+Host host.docker.internal
+  User root
+  IdentityFile /root/.ssh/loyd_box
+  IdentitiesOnly yes
+  StrictHostKeyChecking accept-new
+  UserKnownHostsFile /root/.loyd/known_hosts

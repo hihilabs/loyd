@@ -1,0 +1,25 @@
+# Loyd for one box (Unraid compose.manager: /boot/config/plugins/compose.manager/projects/LOYD/).
+# Setup and the security model: deploy/box/README.md.
+name: loyd
+services:
+  loyd:
+    build: ../..
+    image: loyd:box
+    container_name: loyd-mcp
+    restart: unless-stopped
+    env_file: box.env
+    # Only this box can reach it; Tailscale Funnel (or a tunnel) is the one way in from outside.
+    ports:
+      - "127.0.0.1:8848:8848"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./ssh:/root/.ssh:ro          # config + the key Loyd uses to reach this host (README step 2)
+      - ./data:/root/.loyd           # audit log, known_hosts
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
