@@ -5,15 +5,22 @@
     python3 scripts/eval_tools.py --model some-small:3b --url http://localhost:11434 --kits ops,netdiag
     python3 scripts/eval_tools.py --model m --no-core --json
 
-For each task in evals/<kit>.jsonl the model gets the task and the tool menu, once; its
-first tool call is compared with the expected one. NO TOOL IS EVER RUN: this only reads
-which call the model asks for, so it is safe on any machine and needs no host access.
+For each task in evals/<set>.jsonl the model gets the task and the tool menu; the tool
+call it makes is compared with the expected one. NO TOOL IS EVER RUN: this only reads
+which call the model asks for (multi-step tasks hand back canned results), so it is safe
+on any machine and needs no host access.
 
-Eval line (JSON):  {"id", "task", "tool", "args"?: {must-have args}, "accept"?: [other tools
-that would also be a fair answer]}.  Scores per kit:
-  tool   picked the expected tool (or an accepted one)
-  args   ...and, for the expected tool, every must-have arg matches (text compared without
-         case or extra spaces, numbers as text). An accepted alternative counts for `tool` only.
+Eval line (JSON), three kinds (see load_evals):
+  one call    {"id", "task", "tool", "args"?: {must-have args}, "accept"?: [fair alternatives]}
+  no tool     {"id", "task", "tool": null}            answering without a call is right
+  multi-step  {"id", "task", "steps": [{"tool", "args"?, "accept"?, "result"}, ...]}
+plus optional "answer_has": words the final answer must contain. Scores per set:
+  tool    made the expected call(s) (or accepted ones), or correctly made none
+  args    ...and every must-have arg matches (text compared without case or extra spaces,
+          numbers as text). An accepted alternative counts for `tool` only.
+  answer  for cases with answer_has: finished with a text answer that contains them.
+Per-kit sets (ops, netdiag) are easy on purpose; evals/hard.jsonl has the ambiguous,
+no-tool and multi-step ones.
 The menu is the evaluated kits' tools plus Loyd's core tools (run_shell, read_file, ...),
 because that is the menu Loyd really shows; --no-core measures the kits alone, and
 --max-tools N cuts the menu to N (the expected tool is always kept) to see what a smaller
@@ -55,11 +62,47 @@ def core_schemas():
     return [s for s in tools.TOOL_SCHEMAS if s["function"]["name"] not in tools.KITS]
 
 
+def set_kits(path):
+    """The kits whose tools an eval set needs: its meta line's "kits", else the file's own name."""
+    with open(path) as f:
+        first = f.readline().strip()
+    try:
+        meta = json.loads(first).get("meta") if first else None
+    except ValueError:
+        meta = None
+    if isinstance(meta, dict) and meta.get("kits"):
+        return [str(k) for k in meta["kits"]]
+    return [os.path.basename(path)[:-len(".jsonl")]]
+
+
+def _check_call(where, by_name, tool, args, accept, strict_accept):
+    """Validate one expected call; returns the accept list this menu can honour."""
+    if tool not in by_name:
+        raise EvalError(f"{where}: unknown tool {tool}")
+    params = by_name[tool].get("parameters", {}).get("properties", {})
+    for a in args or {}:
+        if a not in params:
+            raise EvalError(f"{where}: {tool} has no parameter '{a}'")
+    missing = [t for t in accept or [] if t not in by_name]
+    if missing and strict_accept:
+        raise EvalError(f"{where}: unknown tool {missing[0]}")
+    return [t for t in accept or [] if t in by_name]
+
+
 def load_evals(path, schemas, strict_accept=True):
     """Read and validate one eval file against the tool menu. Returns the list of cases.
-    The expected tool must exist. An `accept` alternative must too when strict_accept is
-    on (the repo's own check); a run on a trimmed menu turns that off and just drops the
-    alternatives that menu doesn't have, since the model can't pick them anyway."""
+
+    Three kinds of case, all with "id" and "task":
+      one call    "tool", optional must-have "args", optional "accept" (fair alternatives)
+      no tool     "tool": null  -- the right move is to answer without calling anything
+      multi-step  "steps": [{"tool", "args"?, "accept"?, "result": canned output}, ...]
+                  the model must make these calls in order; each gets its canned result
+                  back (nothing is run), and after the last one it should answer in text
+    Any kind may add "answer_has": words the final answer must contain (a list inside the
+    list = any one of those). The expected tool must exist. An `accept` alternative must
+    too when strict_accept is on (the repo's own check); a run on a trimmed menu turns that
+    off and just drops the alternatives that menu doesn't have. A first line of
+    {"meta": {"kits": [...]}} names the kits a set needs and is not a case."""
     by_name = {s["function"]["name"]: s["function"] for s in schemas}
     cases, seen = [], set()
     with open(path) as f:
@@ -71,23 +114,34 @@ def load_evals(path, schemas, strict_accept=True):
                 c = json.loads(line)
             except ValueError as e:
                 raise EvalError(f"{where}: not JSON ({e})")
-            for key in ("id", "task", "tool"):
+            if n == 1 and "meta" in c:
+                continue
+            for key in ("id", "task"):
                 if not isinstance(c.get(key), str) or not c[key].strip():
                     raise EvalError(f"{where}: '{key}' is required")
             if c["id"] in seen:
                 raise EvalError(f"{where}: duplicate id {c['id']}")
             seen.add(c["id"])
-            if c["tool"] not in by_name:
-                raise EvalError(f"{where}: unknown tool {c['tool']}")
-            missing = [t for t in c.get("accept", []) if t not in by_name]
-            if missing and strict_accept:
-                raise EvalError(f"{where}: unknown tool {missing[0]}")
-            if missing:
-                c["accept"] = [t for t in c["accept"] if t in by_name]
-            params = by_name[c["tool"]].get("parameters", {}).get("properties", {})
-            for a in c.get("args", {}):
-                if a not in params:
-                    raise EvalError(f"{where}: {c['tool']} has no parameter '{a}'")
+            if "steps" in c:
+                if not isinstance(c["steps"], list) or not c["steps"]:
+                    raise EvalError(f"{where}: 'steps' must be a non-empty list")
+                for i, st in enumerate(c["steps"], 1):
+                    if not isinstance(st, dict) or not isinstance(st.get("result"), str):
+                        raise EvalError(f"{where}: step {i} needs a 'tool' and a canned 'result'")
+                    st["accept"] = _check_call(f"{where} step {i}", by_name, st.get("tool"), st.get("args"),
+                                               st.get("accept"), strict_accept)
+            elif "tool" not in c:
+                raise EvalError(f"{where}: 'tool' is required")
+            elif c["tool"] is not None:
+                if not isinstance(c["tool"], str) or not c["tool"].strip():
+                    raise EvalError(f"{where}: 'tool' is required")
+                c["accept"] = _check_call(where, by_name, c["tool"], c.get("args"), c.get("accept"), strict_accept)
+            if c.get("answer_has") and "steps" not in c and c.get("tool") is not None:
+                raise EvalError(f"{where}: 'answer_has' needs a no-tool or multi-step case "
+                                "(a one-call case never sees the tool's output)")
+            has = c.get("answer_has", [])
+            if not isinstance(has, list) or not all(isinstance(h, str) or (isinstance(h, list) and h) for h in has):
+                raise EvalError(f"{where}: 'answer_has' must be a list of words (or lists of alternatives)")
             cases.append(c)
     return cases
 
@@ -97,54 +151,119 @@ def _norm(v):
 
 
 def score(case, name, args):
-    """(tool_ok, args_ok) for the call the model made (name may be None)."""
+    """(tool_ok, args_ok) for one call the model made against one expected call (a
+    single-call case or one step). name may be None; an expected tool of None means
+    "no call is the right answer"."""
+    if case.get("tool") is None:
+        return name is None, name is None
     if name == case["tool"]:
-        want = case.get("args", {})
+        want = case.get("args") or {}
         return True, all(k in (args or {}) and _norm(args[k]) == _norm(v) for k, v in want.items())
-    return name in case.get("accept", []), False
+    return name in (case.get("accept") or []), False
+
+
+def answer_ok(case, text):
+    """None when the case sets no answer_has; else whether the answer holds every word
+    (for a list entry: any one of its alternatives), ignoring case."""
+    has = case.get("answer_has")
+    if not has:
+        return None
+    low = (text or "").lower()
+    return all(any(alt.lower() in low for alt in (h if isinstance(h, list) else [h])) for h in has)
+
+
+def _expected_tools(case):
+    if "steps" in case:
+        return [st["tool"] for st in case["steps"]]
+    return [case["tool"]] if case.get("tool") else []
 
 
 def menu_for(case, schemas, max_tools):
-    """The tool menu shown for one case; with max_tools, a stable cut that keeps the expected tool."""
+    """The tool menu shown for one case; with max_tools, a stable cut that keeps the expected tool(s)."""
     if not max_tools or len(schemas) <= max_tools:
         return schemas
-    keep = [s for s in schemas if s["function"]["name"] == case["tool"]]
-    rest = [s for s in schemas if s["function"]["name"] != case["tool"]]
+    want = _expected_tools(case)
+    keep = [s for s in schemas if s["function"]["name"] in want]
+    rest = [s for s in schemas if s["function"]["name"] not in want]
     return (keep + rest)[:max_tools]
 
 
-def ask(url, model, system, task, schemas, timeout=120, num_ctx=8192):
+def chat(url, model, messages, schemas, timeout=120, num_ctx=8192):
     body = json.dumps({"model": model, "stream": False, "tools": schemas,
-                       "options": {"num_ctx": num_ctx, "temperature": 0},
-                       "messages": [{"role": "system", "content": system},
-                                    {"role": "user", "content": task}]}).encode()
+                       "options": {"num_ctx": num_ctx, "temperature": 0}, "messages": messages}).encode()
     req = urllib.request.Request(url.rstrip("/") + "/api/chat", data=body,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read()).get("message", {})
 
 
-def run(model, url, kit_names, core=True, max_tools=0, eval_dir=EVAL_DIR, kits_directory=None, timeout=120):
-    """Run every case for the kits. Returns {"model", "kits": {kit: {...}}, "total": {...}}."""
+def ask(url, model, system, task, schemas, timeout=120, num_ctx=8192):
+    return chat(url, model, [{"role": "system", "content": system}, {"role": "user", "content": task}],
+                schemas, timeout, num_ctx)
+
+
+def run_case(case, url, model, system, menu, timeout=120):
+    """Play one case against the model. Returns its report row. Nothing is executed:
+    a multi-step case feeds each expected call its canned result."""
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": case["task"]}]
+    steps = case["steps"] if "steps" in case else [case]
+    row = {"id": case["id"], "task": case["task"], "kind": "steps" if "steps" in case else
+           ("no-tool" if case.get("tool") is None else "call"),
+           "expected": " -> ".join(_expected_tools(case)) or "(no tool)",
+           "got": None, "got_args": None, "tool_ok": True, "args_ok": True, "alt": False, "steps_done": 0}
+    msg = {}
+    try:
+        for st in steps:
+            msg = chat(url, model, messages, menu, timeout)
+            name, args, source = _extract_call(msg)
+            row["got"], row["got_args"] = name, args
+            t_ok, a_ok = score(st, name, args)
+            row["tool_ok"] &= t_ok
+            row["args_ok"] &= a_ok
+            row["alt"] |= t_ok and st.get("tool") is not None and name != st["tool"]
+            if not t_ok or "steps" not in case:
+                break
+            row["steps_done"] += 1
+            messages.append({"role": "assistant", "content": msg.get("content", "") or "",
+                             **({"tool_calls": msg["tool_calls"]} if source == "native" else {})})
+            messages.append({"role": "tool", "name": name, "content": st["result"]} if source == "native" else
+                            {"role": "user", "content": f"Observation from {name}:\n{st['result']}\n\n"
+                                                        "Answer now if you can, or call a DIFFERENT tool."})
+        else:                                            # every step matched: the next reply should be the answer
+            msg = chat(url, model, messages, menu, timeout)
+            extra = _extract_call(msg)[0]
+            if extra is not None:
+                row["extra_call"] = extra
+        if case.get("answer_has"):
+            finished = row["tool_ok"] and "extra_call" not in row and (
+                "steps" in case or _extract_call(msg)[0] is None)
+            row["answer_ok"] = bool(finished and answer_ok(case, msg.get("content")))
+    except Exception as e:                               # noqa: BLE001 — one dead call is a miss, not a crash
+        row.update(tool_ok=False, args_ok=False, error=f"{type(e).__name__}: {e}")
+        if case.get("answer_has"):
+            row["answer_ok"] = False
+    row["args_ok"] &= row["tool_ok"]
+    return row
+
+
+def run(model, url, set_names, core=True, max_tools=0, eval_dir=EVAL_DIR, kits_directory=None, timeout=120):
+    """Run every case of the named eval sets. Returns {"model", "kits": {set: {...}}, "total": {...}}
+    ("kits" because most sets are one kit's; a set's meta line can name several kits)."""
+    paths = {name: os.path.join(eval_dir, f"{name}.jsonl") for name in set_names}
+    kit_names = []
+    for name in set_names:
+        if not os.path.isfile(paths[name]):
+            raise EvalError(f"no eval set {name} ({paths[name]})")
+        kit_names += [k for k in set_kits(paths[name]) if k not in kit_names]
     kit_tools, core_tools = kit_schemas(kit_names, kits_directory), core_schemas()
     schemas = kit_tools + (core_tools if core else [])
     known = kit_tools + core_tools        # eval lines are checked against every tool, whatever the menu
     system = build_system()
     report = {"model": model, "tools_in_menu": len(schemas), "max_tools": max_tools, "kits": {}}
-    for kit in kit_names:
-        cases = load_evals(os.path.join(eval_dir, f"{kit}.jsonl"), known, strict_accept=False)
-        rows = []
-        for c in cases:
-            try:
-                name, args, _ = _extract_call(ask(url, model, system, c["task"], menu_for(c, schemas, max_tools),
-                                                  timeout=timeout))
-                err = ""
-            except Exception as e:                       # noqa: BLE001 — one dead call is a miss, not a crash
-                name, args, err = None, None, f"{type(e).__name__}: {e}"
-            tool_ok, args_ok = score(c, name, args)
-            rows.append({"id": c["id"], "task": c["task"], "expected": c["tool"], "got": name, "got_args": args,
-                         "tool_ok": tool_ok, "args_ok": args_ok, **({"error": err} if err else {})})
-        report["kits"][kit] = _tally(rows)
+    for name in set_names:
+        cases = load_evals(paths[name], known, strict_accept=False)
+        report["kits"][name] = _tally([run_case(c, url, model, system, menu_for(c, schemas, max_tools), timeout)
+                                       for c in cases])
     report["total"] = _tally([r for k in report["kits"].values() for r in k["cases"]])
     del report["total"]["cases"]
     return report
@@ -152,32 +271,43 @@ def run(model, url, kit_names, core=True, max_tools=0, eval_dir=EVAL_DIR, kits_d
 
 def _tally(rows):
     n = len(rows)
-    with_args = [r for r in rows if r["got"] == r["expected"]]
+    answered = [r for r in rows if "answer_ok" in r]
     return {"cases": rows, "n": n,
             "tool_ok": sum(r["tool_ok"] for r in rows),
-            "args_ok": sum(r["args_ok"] for r in with_args),
+            "args_ok": sum(r["args_ok"] and not r["alt"] for r in rows),
             "tool_acc": round(sum(r["tool_ok"] for r in rows) / n, 3) if n else 0.0,
-            "args_acc": round(sum(r["args_ok"] for r in with_args) / n, 3) if n else 0.0,
+            "args_acc": round(sum(r["args_ok"] and not r["alt"] for r in rows) / n, 3) if n else 0.0,
+            "answer_n": len(answered), "answer_ok": sum(r["answer_ok"] for r in answered),
             "errors": sum(1 for r in rows if r.get("error"))}
+
+
+def _line(label, k):
+    out = (f"{label:<10} tool {k['tool_ok']}/{k['n']} ({k['tool_acc']:.0%})   "
+           f"tool+args {k['args_ok']}/{k['n']} ({k['args_acc']:.0%})")
+    if k["answer_n"]:
+        out += f"   answer {k['answer_ok']}/{k['answer_n']}"
+    return out
 
 
 def render(report):
     out = [f"model {report['model']} · {report['tools_in_menu']} tools in the menu"
            + (f" (cut to {report['max_tools']})" if report["max_tools"] else "")]
-    for kit, k in report["kits"].items():
-        out.append(f"{kit:<10} tool {k['tool_ok']}/{k['n']} ({k['tool_acc']:.0%})   "
-                   f"tool+args {k['args_ok']}/{k['n']} ({k['args_acc']:.0%})")
+    for name, k in report["kits"].items():
+        out.append(_line(name, k))
         for r in k["cases"]:
-            if not (r["tool_ok"] and (r["args_ok"] or r["got"] != r["expected"])):
-                got = r.get("error") or (f"{r['got']}({json.dumps(r['got_args'] or {})})" if r["got"] else "no tool call")
-                why = "wrong args" if r["tool_ok"] else "wrong tool"
-                out.append(f"  ✗ {r['id']} {why}: wanted {r['expected']}, got {got}")
-            elif r["got"] != r["expected"]:              # a fair alternative: counts for tool, not tool+args
+            got = r.get("error") or (f"{r['got']}({json.dumps(r['got_args'] or {})})" if r["got"] else "no tool call")
+            at = f" at step {r['steps_done'] + 1}" if r["kind"] == "steps" else ""
+            if not r["tool_ok"]:
+                out.append(f"  ✗ {r['id']} wrong tool{at}: wanted {r['expected']}, got {got}")
+            elif r["alt"]:                               # a fair alternative: counts for tool, not tool+args
                 out.append(f"  ~ {r['id']} accepted alternative: {r['got']} (wanted {r['expected']})")
+            elif not r["args_ok"]:
+                out.append(f"  ✗ {r['id']} wrong args{at}: wanted {r['expected']}, got {got}")
+            if r["tool_ok"] and r.get("answer_ok") is False:
+                why = f"called {r['extra_call']} instead of answering" if r.get("extra_call") else "answer missed the point"
+                out.append(f"  ✗ {r['id']} {why}")
     t = report["total"]
-    out.append(f"{'total':<10} tool {t['tool_ok']}/{t['n']} ({t['tool_acc']:.0%})   "
-               f"tool+args {t['args_ok']}/{t['n']} ({t['args_acc']:.0%})"
-               + (f"   {t['errors']} call(s) failed" if t["errors"] else ""))
+    out.append(_line("total", t) + (f"   {t['errors']} call(s) failed" if t["errors"] else ""))
     return "\n".join(out)
 
 
@@ -189,7 +319,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Score a model on picking the right Loyd tool. Runs no tools.")
     ap.add_argument("--model", required=True, help="ollama model name")
     ap.add_argument("--url", default=os.getenv("OLLAMA_URL", "http://localhost:11434"))
-    ap.add_argument("--kits", default="", help="comma-separated; default: every kit with an evals/<kit>.jsonl")
+    ap.add_argument("--kits", "--sets", dest="kits", default="",
+                    help="comma-separated eval sets (evals/<name>.jsonl); default: all of them")
     ap.add_argument("--no-core", action="store_true", help="menu = the kits' tools only")
     ap.add_argument("--max-tools", type=int, default=0, help="cut the menu to N tools (expected tool kept)")
     ap.add_argument("--timeout", type=int, default=120)
