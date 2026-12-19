@@ -7,7 +7,7 @@ written in a claude.ai session on 2026-11-18 sat outside hihi for two days.
 
 This passes hihilabs' own brain tools through, unchanged: project_brief,
 create_project_memory, create_project_note, create_task, list_projects, get_project,
-task_brief, log_handoff, list_open_gaps, search_history. Nothing is redefined
+task_brief, log_handoff, list_open_gaps, search_history, calendar_agenda. Nothing is redefined
 here. The tool list and schemas are read from hihilabs at start-up, and every
 call is handed to the same door the VS Code sessions use (hihilabs
 scripts/brain_door.sh, verb `mcp`), which keeps its own allowlist, its own audit
@@ -36,8 +36,12 @@ import threading
 # and the chat could only leave a memory asking someone else to file it. A task is
 # note-class like a memory: it records work, it runs nothing, so read-only tokens
 # get it too. Changing other tasks (update_task) stays off the door.
+# calendar_agenda (2026-12-17, hihilabs task #921): Andrew keeps his calendar in hihi
+# and wants it as the one stop, so a chat on the connector can see his day: events,
+# habit blocks, reminders and dated tasks. Read-only, so read-only tokens get it too.
+# Calendar writes (set_reminder and the like) stay off the door until a later step.
 ALLOWED = ("project_brief", "create_project_memory", "create_project_note", "create_task", "list_projects",
-           "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history")
+           "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history", "calendar_agenda")
 _PROTOCOL = "2024-11-05"
 
 
