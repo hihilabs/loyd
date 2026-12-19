@@ -1,0 +1,121 @@
+# Loyd at a glance
+
+A one-page map: what you can ask for, which way of running Loyd fits, and where each
+thing lives. Details are in the linked files. Keep this page short; when something new
+ships, add a row here in the same change.
+
+## Use-case menu: "I want to…"
+
+| I want to… | Do this | More |
+|---|---|---|
+| ask a question about the stack | `loyd "is the disk full?"` | `README.md` |
+| chat with it | `loyd`, then `/help` | `cli.py` |
+| use it from the Claude apps / VS Code | connect the MCP server | `MCP.md` |
+| check a host: disk, memory, GPUs, containers, logs | just ask; the `ops` kit answers | `kits/ops.json` |
+| find out why the network is down | "the internet is out": `netdiag_triage` walks the layers | `kits/netdiag.json` |
+| look something up in our notes | ask, or `/run search_kb query=...` | `kb/`, `kb.py` |
+| run a long job and come back later | ask for it "in the background" (`run_in_tmux`, `job_output`) | `MCP.md` "Long jobs and tmux" |
+| see what Loyd did | `/audit`, or the `audit_tail` tool (operators) | `audit.py` |
+| change something (write a file, restart a container) | operator mode; every write asks y/N | `tools.py`, `MCP.md` "Security model" |
+| work with no internet | nothing to do: it falls back to the local model | `brain.py`, `kb/pocket-loyd.md` |
+| never use the cloud at all | `LOYD_BRAIN_POLICY=local-only` | `brain.py` |
+| run on a small device | `LOYD_PROFILE=pocket loyd` | `profiles/pocket.json` |
+| use the tools with no model at all | `loyd --no-model`, or `/menu` and `/run` | `nomodel.py` |
+| share the GPU between vision and Loyd's big model | `/gpu status`, `/gpu offline`, `/gpu online` | `gpumode.py`, `scripts/gpu_mode.sh` |
+| read or write hihilabs project memory | the brain tools (`project_brief`, `create_project_memory`, …) | `hihibrain.py`, `MCP.md` |
+| get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
+| audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
+| add vetted commands for a project | write a kit | `kits.py`, any `kits/*.json` |
+| set Loyd up for a kind of device | write a profile | `profiles.py` |
+| measure a local model before trusting it | `python3 scripts/eval_tools.py --model <name>` | `kb/tuning.md` |
+| make the local model better | follow the tuning ladder | `kb/tuning.md` |
+| rate an answer for later tuning | `/good` or `/bad` (needs `LOYD_TRACE_DIR`) | `loydtrace.py` |
+| update Loyd on a server safely | `deploy/deploy.sh <ref> --dry-run`, then for real | `kb/runbooks/deploy-loyd-mcp.md` |
+| see what is planned | `BACKLOG.md` | |
+
+## Three ways to run it
+
+| Way | Start it | Who decides | Good for |
+|---|---|---|---|
+| **CLI** | `loyd` | a model picks tools; you approve writes | daily use at a terminal or over SSH |
+| **MCP server** | `loyd_mcp.py` | Claude (apps, Desktop, VS Code) picks tools; per-user tokens, read-only or operator | using Loyd from a phone or another machine |
+| **No model** | `loyd --no-model` | you pick tools from a menu | no cloud, no GPU, or when you just know what you want |
+
+## Which brain answers
+
+```
+              LOYD_BRAIN_POLICY
+ claude-first (default)   Claude ──unreachable──▶ local model
+ local-first              local model ──error / empty / step limit──▶ Claude
+ auto                     local model answers one YES/NO: routine? ──▶ local-first, else claude-first
+ local-only               local model, always; the cloud is never tried
+ (--no-model)             nobody: you drive the tools
+```
+
+Every path uses the same tools, the same y/N on writes and the same audit log.
+
+## How a question becomes an action
+
+```
+ you ──▶ brain (Claude or local) ──▶ picks a tool from the menu ──▶ gate ──▶ run ──▶ audit log
+                                        │                            │
+                                 kits + core tools            read-only rules,
+                                 (trimmed by a profile)       y/N on writes
+```
+
+- **Menu** = core tools (`tools.py`) + the kits in `LOYD_KITS` + notes search. A profile can trim it (`LOYD_TOOLS`, `LOYD_MAX_TOOLS`).
+- **Gate**: read-only callers can't write or run changing commands; operators confirm each write.
+- **Acts on** this machine, or on `LOYD_REMOTE` over SSH.
+
+## Where things live
+
+| Folder / file | What is in it |
+|---|---|
+| `tools.py`, `kits.py`, `kits/` | the tools: core ones, and kits of vetted commands |
+| `cli.py`, `nomodel.py` | the terminal app, and its no-model mode |
+| `loyd_core.py`, `claude_backend.py`, `brain.py` | the local agent loop, the Claude agent loop, the router between them |
+| `loyd_mcp.py` | the MCP server (OAuth, tokens, rate limit) |
+| `profiles.py`, `profiles/` | device profiles |
+| `kb.py`, `kb/` | notes and runbooks, searched offline |
+| `audit.py`, `loydtrace.py` | what was run; what was asked and answered (opt-in) |
+| `evals/`, `scripts/eval_tools.py` | test tasks and the scorer for "did it pick the right tool" |
+| `judge.py`, `judge_questions.py` | typed judgments with probabilities |
+| `gpumode.py`, `scripts/gpu_mode.sh` | GPU sharing between vision and Loyd |
+| `hihibrain.py` | pass-through to hihilabs project memory |
+| `auditkit.py`, `audits/` | scoped network audits |
+| `deploy/`, `install.sh` | safe deploy script, service file, CLI installer |
+| `tests/` | the test suite (`python -m pytest -q tests/`) |
+
+## Settings you will actually touch
+
+| Variable | What it does |
+|---|---|
+| `LOYD_PROFILE` | load `profiles/<name>.json` as defaults for the rest |
+| `LOYD_BRAIN_POLICY` | `claude-first`, `local-first`, `auto`, `local-only` |
+| `LOYD_MODE` | `readonly` (default) or `operator` |
+| `LOYD_KITS` | which kits to load, e.g. `ops,netdiag` |
+| `LOYD_TOOLS`, `LOYD_MAX_TOOLS` | trim and cap the tool menu |
+| `OLLAMA_AI_MODEL`, `OLLAMA_URL` | the local model and where it is served |
+| `LOYD_REMOTE` | act on another host over SSH |
+| `LOYD_NO_MODEL=1` | same as `--no-model` |
+| `LOYD_OFFLINE=1` | treat the cloud as unreachable |
+| `LOYD_TRACE_DIR` | record answers so they can be rated |
+| `LOYD_AUDIT_LOG` | where the audit log goes (`off` disables) |
+
+The MCP server has its own (`LOYD_MCP_*`): see `MCP.md`.
+
+## Docs index
+
+| Read | For |
+|---|---|
+| `README.md` | what each piece is, install, first run |
+| `MAP.md` | this page |
+| `MCP.md` | the MCP server: security, connecting clients, OAuth, tokens |
+| `FINDINGS.md` | design decisions and model testing |
+| `BACKLOG.md` | what's next, and what is done |
+| `kb/tuning.md` | measuring and tuning the local model |
+| `kb/pocket-loyd.md` | Loyd on small devices: profiles, no-model mode, model scores |
+| `kb/dspy.md` | the DSPy idea |
+| `kb/tokyo7.md` | how the home server is wired |
+| `kb/runbooks/` | outage and deploy procedures |
+| `kb/leave-github.md` | the plan to move off GitHub |

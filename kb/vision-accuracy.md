@@ -18,3 +18,18 @@ The old scorer's "fuzzy hit" counted near-misses as right (model 57%, serial 67%
 - **Refrigerant: use Qwen and snap to the valid list** (R-410A, R-22, R-32, R-454B, R-407C, R-134A): 36% (production MiniCPM) → 86%.
 - **Tonnage from the model's capacity code is not reliable** (35–40% right, because the model number itself is often misread). Keep MiniCPM's read value (56%). Qwen's 11.5% tonnage is a parsing problem, not vision.
 - Next measurable step: fix the golden labels from the second-check list, then train a vision LoRA on our own plates (human labels only).
+
+## Mirage (Cactus Compute, 22 MB, CPU) — run 2026-12-18
+`scripts/mirage_golden.py` on Tokyo7 CPU, 203 golden photos (164 plates, 39 non-plates), about 1.1 s per photo, GPU untouched. Raw output: `/mnt/user/appdata/mirage-eval/per_photo.jsonl`.
+
+| Question | Mirage | MiniCPM-V | Qwen3-VL |
+| --- | --- | --- | --- |
+| Found the plate: recall / precision | 98.8% / 89.5% (misses 2, false alarms 19 of 39 non-plates) | | |
+| Brand in its text | 43.5% | 82.3% | 66.1% |
+| Model in its text (char-fix) | 17.0% (24.2%) | 41.2% | 34.6% |
+| Serial in its text (char-fix) | 20.0% (26.0%) | 49.3% | 51.3% |
+| Refrigerant named | 32.3% | | |
+
+- **Finding is good, reading is not.** It almost never misses a plate, so it can drop about half of the non-plate photos before the GPU sees them. It cannot replace MiniCPM or Qwen for reading.
+- **It invents codes.** 82% of the model/serial-shaped strings it read match nothing in the golden label or either big model. Seen in the raw output: 0 read as 6 (`25HCE466A666`).
+- Mirage text is a substring check over all its lines, so it is a looser test than the big models' exact field match: its real reading gap is wider than the table shows.

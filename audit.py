@@ -9,6 +9,12 @@ runs tools on worker threads).
 Arguments are logged as given except write_file's content, which is replaced by
 its length + sha256 (file bodies can be huge or secret). Long strings are
 truncated. Commands are logged verbatim — don't paste secrets into run_shell.
+
+A line may carry a "crumb": a short label of what the call found (which notes a
+search came back with, or "no match"). Results themselves are never logged; a
+crumb is written only by tools that can name what they found without quoting it
+(see kb.crumb_of). scripts/audit_repeats.py reads the log for repeated calls,
+the notes that get found, and the searches that found nothing.
 """
 import hashlib
 import json
@@ -18,6 +24,7 @@ import time
 
 _lock = threading.Lock()
 _MAX_ARG = 500
+_MAX_CRUMB = 300
 
 
 def _path():
@@ -46,15 +53,18 @@ def outcome_of(result: str) -> str:
     return "ok"
 
 
-def record(actor, tool, args, outcome, result_chars=0, dt=0.0, readonly=None):
+def record(actor, tool, args, outcome, result_chars=0, dt=0.0, readonly=None, crumb=None):
     path = _path()
     if not path:
         return
-    line = json.dumps({
+    rec = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "actor": actor, "tool": tool,
         "args": _scrub(tool, args), "outcome": outcome, "readonly": readonly,
         "result_chars": result_chars, "ms": int(dt * 1000),
-    }, default=str)
+    }
+    if crumb:
+        rec["crumb"] = " ".join(str(crumb).split())[:_MAX_CRUMB]
+    line = json.dumps(rec, default=str)
     try:
         with _lock:
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

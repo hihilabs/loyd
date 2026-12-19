@@ -20,11 +20,12 @@ def menu():
 
 
 def test_every_kit_with_an_eval_set_validates(menu):
-    assert ev.available_kits() == ["netdiag", "ops"]
-    for kit in ev.available_kits():
+    assert ev.available_kits() == ["hard", "netdiag", "ops"]
+    for kit in ("netdiag", "ops"):
         cases = ev.load_evals(os.path.join(ev.EVAL_DIR, f"{kit}.jsonl"), menu)
         assert len(cases) >= 15
         assert all(c["tool"].startswith(kit + "_") for c in cases)
+        assert ev.set_kits(os.path.join(ev.EVAL_DIR, f"{kit}.jsonl")) == [kit]
 
 
 def test_every_verified_kit_command_has_at_least_one_case(menu):
@@ -134,8 +135,8 @@ def small(tmp_path):
     return str(d)
 
 
-def _native(name, **args):
-    return {"content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+def _native(tool, /, **args):
+    return {"content": "", "tool_calls": [{"function": {"name": tool, "arguments": args}}]}
 
 
 def test_run_scores_right_wrong_args_text_json_and_no_call(stub, small):
@@ -234,3 +235,126 @@ def test_the_pocket_profile_menu_can_be_scored(stub, monkeypatch):
     s = stub(lambda body: _native("ops_memory"))
     r = ev.run("m", s.url, ["ops", "netdiag"])
     assert r["tools_in_menu"] == 19 and r["total"]["n"] == 34
+
+
+# ---- the hard set: no-tool, ambiguous and multi-step cases ----
+
+def test_hard_set_validates_and_has_every_kind(menu):
+    path = os.path.join(ev.EVAL_DIR, "hard.jsonl")
+    assert ev.set_kits(path) == ["ops", "netdiag"]
+    cases = ev.load_evals(path, menu)
+    kinds = ["steps" if "steps" in c else ("none" if c["tool"] is None else "call") for c in cases]
+    assert kinds.count("none") >= 5 and kinds.count("steps") >= 5 and kinds.count("call") >= 5
+    assert any(len(c["steps"]) > 1 for c in cases if "steps" in c)
+
+
+def test_score_no_tool_and_answer_ok():
+    assert ev.score({"tool": None}, None, None) == (True, True)
+    assert ev.score({"tool": None}, "ops_memory", {}) == (False, False)
+    assert ev.answer_ok({}, "anything") is None
+    c = {"answer_has": ["Worker", ["closed", "refused"]]}
+    assert ev.answer_ok(c, "the WORKER port is Closed") is True
+    assert ev.answer_ok(c, "the worker is fine") is False
+    assert ev.answer_ok(c, None) is False
+
+
+@pytest.mark.parametrize("line,msg", [
+    ({"id": "a", "task": "t", "steps": []}, "'steps' must be a non-empty list"),
+    ({"id": "a", "task": "t", "steps": [{"tool": "ops_memory"}]}, "step 1 needs a 'tool' and a canned 'result'"),
+    ({"id": "a", "task": "t", "steps": [{"tool": "ops_nope", "result": "x"}]}, "step 1: unknown tool ops_nope"),
+    ({"id": "a", "task": "t", "steps": [{"tool": "ops_disk_usage", "args": {"dir": "/"}, "result": "x"}]},
+     "no parameter 'dir'"),
+    ({"id": "a", "task": "t", "tool": "ops_memory", "answer_has": ["x"]}, "needs a no-tool or multi-step case"),
+    ({"id": "a", "task": "t", "tool": None, "answer_has": "x"}, "'answer_has' must be a list"),
+])
+def test_load_evals_rejects_bad_hard_lines(tmp_path, menu, line, msg):
+    p = tmp_path / "x.jsonl"
+    p.write_text(json.dumps(line) + "\n")
+    with pytest.raises(ev.EvalError, match=msg):
+        ev.load_evals(str(p), menu)
+
+
+@pytest.fixture
+def hardset(tmp_path):
+    d = tmp_path / "evals"
+    d.mkdir()
+    (d / "mix.jsonl").write_text("\n".join(json.dumps(c) for c in [
+        {"meta": {"kits": ["ops"]}},
+        {"id": "none", "task": "what is RAM?", "tool": None, "answer_has": ["memory"]},
+        {"id": "steps", "task": "which container restarts and why?", "answer_has": ["worker", "redis"], "steps": [
+            {"tool": "ops_containers", "result": "worker Restarting"},
+            {"tool": "ops_container_logs", "args": {"name": "worker"}, "result": "cannot reach redis"}]},
+    ]) + "\n")
+    return str(d)
+
+
+def _script(replies):
+    """A stub that answers each case from a per-task list of replies, in order."""
+    left = {task: list(r) for task, r in replies.items()}
+    return lambda body: left[body["messages"][1]["content"]].pop(0)
+
+
+def test_multi_step_and_no_tool_cases_scored_right(stub, hardset):
+    s = stub(_script({
+        "what is RAM?": [{"content": "RAM is the machine's working memory."}],
+        "which container restarts and why?": [
+            _native("ops_containers"), _native("ops_container_logs", name="worker", lines=50),
+            {"content": "The worker container restarts because it cannot reach Redis."}]}))
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset)
+    k = r["kits"]["mix"]
+    assert (k["n"], k["tool_ok"], k["args_ok"], k["answer_n"], k["answer_ok"]) == (2, 2, 2, 2, 2)
+    assert "answer 2/2" in ev.render(r) and "✗" not in ev.render(r)
+    steps = [q for q in s.requests if q["messages"][1]["content"].startswith("which")]
+    assert len(steps) == 3                                               # two calls, then the answer
+    assert steps[1]["messages"][-1] == {"role": "tool", "name": "ops_containers", "content": "worker Restarting"}
+    assert steps[2]["messages"][-1]["content"] == "cannot reach redis"   # canned result fed back, nothing run
+
+
+def test_multi_step_failures_are_explained(stub, hardset):
+    s = stub(_script({
+        "what is RAM?": [_native("ops_memory")],                                  # called a tool for a chat question
+        "which container restarts and why?": [_native("ops_containers"), _native("ops_memory")]}))  # wrong 2nd step
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset)
+    k = r["kits"]["mix"]
+    assert (k["tool_ok"], k["answer_ok"]) == (0, 0)
+    text = ev.render(r)
+    assert "✗ none wrong tool: wanted (no tool), got ops_memory({})" in text
+    assert "✗ steps wrong tool at step 2: wanted ops_containers -> ops_container_logs, got ops_memory({})" in text
+
+
+def test_calling_another_tool_instead_of_answering_fails_the_answer(stub, hardset):
+    s = stub(_script({
+        "what is RAM?": [{"content": "It is memory."}],
+        "which container restarts and why?": [
+            _native("ops_containers"), _native("ops_container_logs", name="worker"), _native("ops_memory")]}))
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset)
+    k = r["kits"]["mix"]
+    assert (k["tool_ok"], k["args_ok"], k["answer_ok"]) == (2, 2, 1)
+    assert "✗ steps called ops_memory instead of answering" in ev.render(r)
+
+
+def test_text_json_calls_get_their_result_as_an_observation(stub, hardset):
+    s = stub(_script({
+        "what is RAM?": [{"content": "memory"}],
+        "which container restarts and why?": [
+            {"content": '{"name": "ops_containers", "arguments": {}}'},
+            {"content": '{"name": "ops_container_logs", "arguments": {"name": "worker"}}'},
+            {"content": "worker cannot reach redis"}]}))
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset)
+    assert r["kits"]["mix"]["answer_ok"] == 2
+    obs = [q for q in s.requests if q["messages"][1]["content"].startswith("which")][1]["messages"][-1]
+    assert obs["role"] == "user" and obs["content"].startswith("Observation from ops_containers:")
+
+
+def test_max_tools_keeps_every_step_tool(menu):
+    case = {"steps": [{"tool": "netdiag_port"}, {"tool": "netdiag_ping"}]}
+    names = [s["function"]["name"] for s in ev.menu_for(case, menu, 4)]
+    assert len(names) == 4 and "netdiag_port" in names and "netdiag_ping" in names
+
+
+def test_a_set_with_meta_loads_its_kits_and_a_missing_set_is_an_error(stub, hardset):
+    s = stub(lambda body: {"content": "memory"})
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset)
+    assert r["tools_in_menu"] == len(ev.kit_schemas(["ops"]))            # the meta line picked the kit
+    with pytest.raises(ev.EvalError, match="no eval set nope"):
+        ev.run("m", s.url, ["nope"], eval_dir=hardset)
