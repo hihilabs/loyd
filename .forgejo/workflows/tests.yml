@@ -1,3 +1,9 @@
+# Runs on our own Forge runner (tokyo7 on Tokyo7), not on GitHub's machines.
+# Moved here from .github/workflows on 2026-12-19, when GitHub's free Actions
+# minutes ran out and every GitHub check failed without starting. Rule: builds
+# run on the Forge runner (Hi Hi memory 1088). "ubuntu-latest" is a label on
+# that runner (a catthehacker act image), so the steps are unchanged.
+#
 name: tests
 on:
   push:
