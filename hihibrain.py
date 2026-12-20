@@ -7,7 +7,7 @@ written in a claude.ai session on 2026-11-18 sat outside hihi for two days.
 
 This passes hihilabs' own brain tools through, unchanged: project_brief,
 create_project_memory, create_project_note, create_task, list_projects, get_project,
-task_brief, log_handoff, list_open_gaps, search_history, calendar_agenda. Nothing is redefined
+task_brief, log_handoff, list_open_gaps, search_history, calendar_agenda, project_admin. Nothing is redefined
 here. The tool list and schemas are read from hihilabs at start-up, and every
 call is handed to the same door the VS Code sessions use (hihilabs
 scripts/brain_door.sh, verb `mcp`), which keeps its own allowlist, its own audit
@@ -40,8 +40,15 @@ import threading
 # and wants it as the one stop, so a chat on the connector can see his day: events,
 # habit blocks, reminders and dated tasks. Read-only, so read-only tokens get it too.
 # Calendar writes (set_reminder and the like) stay off the door until a later step.
+# project_admin (2026-12-20, hihilabs task #916, gap 438): Andrew said yes twice to
+# archiving Nationole and folding Lost Signal under FCKRY, and no agent could. It
+# changes a project's status, client or parent only, names who decided it, and hands
+# back any open work for a person to choose on. Unlike the notes above it changes
+# real records, so read-only tokens do not get it (see _guarded).
 ALLOWED = ("project_brief", "create_project_memory", "create_project_note", "create_task", "list_projects",
-           "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history", "calendar_agenda")
+           "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history", "calendar_agenda",
+           "project_admin")
+OPERATOR_ONLY = ("project_admin",)
 _PROTOCOL = "2024-11-05"
 
 
@@ -164,6 +171,8 @@ def call(name, args, cmd=None):
 def _guarded(name, args, readonly):
     """Read-only tokens may leave notes, never a hard stop: a memory titled 'STOP: …' is
     read by every agent as an order to halt, which is an operator's call (red team 2026-11-20)."""
+    if readonly and name in OPERATOR_ONLY:
+        return f"DENIED: {name} changes a project's status, client or place, so it needs an operator token."
     if readonly and name == "create_project_memory" and str((args or {}).get("title") or "").strip().upper().startswith("STOP"):
         return "DENIED: a hard stop ('STOP: …' memory) needs an operator token. Save it as an ordinary memory, or ask an operator."
     return call(name, args)
