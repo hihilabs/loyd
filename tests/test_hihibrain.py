@@ -18,7 +18,7 @@ def test_unset_means_no_tools(monkeypatch):
 def test_discover_takes_hihilabs_own_schemas_and_only_allowed_tools():
     got = hihibrain.discover(FAKE)
     assert [t["function"]["name"] for t in got] == ["project_brief", "create_project_memory", "log_handoff", "create_task",
-                                                         "calendar_agenda"]  # arm_paid_api, update_task, set_reminder never offered
+                                                         "calendar_agenda", "project_admin"]  # arm_paid_api, update_task, set_reminder never offered
     f = got[0]["function"]
     assert f["description"].startswith("[hihilabs] ") and f["parameters"]["required"] == ["project_id"]
 
@@ -45,7 +45,8 @@ def test_tools_installs_them_for_read_only_users_too_and_audits(monkeypatch, tmp
         sys.modules.pop(m, None)
     tools = importlib.import_module("tools")
     try:
-        assert tools.BRAIN_TOOLS == ["project_brief", "create_project_memory", "log_handoff", "create_task", "calendar_agenda"]
+        assert tools.BRAIN_TOOLS == ["project_brief", "create_project_memory", "log_handoff", "create_task", "calendar_agenda",
+                                     "project_admin"]
         assert not (set(tools.BRAIN_TOOLS) & (tools.WRITE_TOOLS | tools.OPERATOR_TOOLS))   # notes are for everyone
         out = tools.execute_tool("log_handoff", {"project_id": 50, "title": "x"}, actor="mcp:geoff", readonly=True)
         assert json.loads(out)["tool"] == "log_handoff"
@@ -55,6 +56,11 @@ def test_tools_installs_them_for_read_only_users_too_and_audits(monkeypatch, tmp
         assert json.loads(filed) == {"tool": "create_task", "args": {"project_id": 50, "title": "Deep links", "focus": "next"}}  # "task it" from a phone chat
         day = tools.execute_tool("calendar_agenda", {"days": 7}, actor="mcp:andrew", readonly=True)
         assert json.loads(day) == {"tool": "calendar_agenda", "args": {"days": 7}}           # Claude sees the day, read-only too
+        args = {"project_id": 3, "status": "archived", "decided_by": "Andrew, call 2026-12-14"}
+        no = tools.execute_tool("project_admin", args, actor="mcp:geoff", readonly=True)
+        assert no.startswith("DENIED: project_admin")                                         # changes real records: operators only
+        yes = tools.execute_tool("project_admin", args, actor="mcp:andrew", readonly=False)
+        assert json.loads(yes) == {"tool": "project_admin", "args": args}
         assert "read_file" in tools._IMPL                                                   # Loyd's own tools untouched
     finally:
         monkeypatch.delenv("LOYD_BRAIN_CMD", raising=False)
