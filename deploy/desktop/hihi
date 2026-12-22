@@ -63,6 +63,8 @@ trap 'unpin' WINCH     # resized: the next banner pins again at the new size
 DOCKER=(docker)
 docker_ok() { "${DOCKER[@]}" info >/dev/null 2>&1; }
 dc() { (cd "$STACK" && "${DOCKER[@]}" compose "$@"); }
+# `docker compose exec -T` can sit reading the terminal after the command ends on some
+# Compose versions (seen on binsky-box 2026-12-21), so status checks never give it stdin.
 
 need_docker() {
   if ! command -v docker >/dev/null 2>&1; then
@@ -167,10 +169,11 @@ install_loyd() {
 installed() { [ -f "$STACK/.env" ] && dc ps --services --status running 2>/dev/null | grep -qx loyd; }
 
 status() {
-  dc ps --format '{{.Service}}\t{{.Status}}' 2>/dev/null | sed 's/^/  /'
+  dc ps --format '{{.Service}}\t{{.Status}}' </dev/null 2>/dev/null | sed 's/^/  /'
   local m; m="$(sed -n 's/^OLLAMA_AI_MODEL=//p' "$STACK/.env" | tail -1)"
   if dc ps --services --status running 2>/dev/null | grep -qx ollama; then
-    if dc exec -T ollama ollama list 2>/dev/null | grep -q "^${m%%:*}"; then ok "Model $m is downloaded."
+    if (cd "$STACK" && timeout 15 "${DOCKER[@]}" compose exec -T ollama ollama list </dev/null 2>/dev/null) \
+         | grep -q "^${m%%:*}"; then ok "Model $m is downloaded."
     else warn "Model $m is still downloading: chat works once it's done."; fi
   fi
   grep -q compose.gpu.yml "$STACK/.env" && ok "Running on the GPU." || say "Running on the CPU."

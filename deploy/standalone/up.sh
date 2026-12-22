@@ -18,7 +18,7 @@ if [ ! -f .env ]; then
   umask 077
   sed "s/^LOYD_MCP_TOKENS=owner:o:CHANGE_ME$/LOYD_MCP_TOKENS=owner:o:${token}/" env.example > .env
   unset token
-  if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
+  if grep -q nvidia <<<"$(docker info --format '{{json .Runtimes}}' 2>/dev/null)"; then
     echo "COMPOSE_FILE=docker-compose.yml:compose.gpu.yml" >> .env
     say "NVIDIA GPU found: the model will run on it."
   else
@@ -34,7 +34,7 @@ docker compose up -d --build
 
 port="$(sed -n 's/^LOYD_PORT=//p' .env | tail -1)"; port="${port:-8848}"
 for _ in $(seq 1 30); do
-  if docker compose exec -T loyd python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8848/healthz',timeout=3)" >/dev/null 2>&1; then
+  if docker compose exec -T loyd python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8848/healthz',timeout=3)" </dev/null >/dev/null 2>&1; then
     printf '\033[32m✓ Loyd is up.\033[0m\n'
     cat <<MSG
 
