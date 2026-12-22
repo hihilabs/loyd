@@ -25,8 +25,9 @@ bad()  { printf '%s %s\n' "$(c 31 '✗')" "$*"; }
 ask()  { local a; read -r -p "$(c 33 "? $1 [y/N] ")" a </dev/tty; [[ "$a" =~ ^[Yy] ]]; }
 pause(){ read -r -p "$(c 2 'Press Enter to go on…')" _ </dev/tty; }
 
-banner() {
-  clear 2>/dev/null || true
+LOGO_LINES=7      # the art below plus one blank line
+PINNED=0
+logo() {
   printf '\033[35m'
   cat <<'ART'
    _   _ _   _   _ _
@@ -37,6 +38,26 @@ banner() {
 ART
   printf '\033[0m\n'
 }
+unpin() { [ "$PINNED" = 1 ] && printf '\033[r'; PINNED=0; }
+# The logo stays put at the top when the terminal is tall enough: everything else scrolls
+# in the region under it (a terminal scroll region). Small terminals get the plain redraw.
+banner() {
+  local rows; rows="$(tput lines 2>/dev/null || echo 0)"
+  if [ -t 1 ] && [ "$rows" -ge 30 ]; then
+    if [ "$PINNED" = 0 ]; then
+      clear 2>/dev/null || printf '\033[2J'
+      printf '\033[H'; logo
+      printf '\033[%d;%dr' "$((LOGO_LINES + 1))" "$rows"
+      PINNED=1
+    fi
+    printf '\033[%d;1H\033[J' "$((LOGO_LINES + 1))"     # clear only under the logo
+  else
+    unpin; clear 2>/dev/null || true; logo
+  fi
+}
+trap 'unpin' EXIT
+trap 'unpin; PINNED=0; exit 130' INT TERM
+trap 'unpin' WINCH     # resized: the next banner pins again at the new size
 
 # Docker, through sudo only when this user isn't allowed to use it yet.
 DOCKER=(docker)
