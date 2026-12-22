@@ -28,17 +28,43 @@ pause(){ read -r -p "$(c 2 'Press Enter to go on…')" _ </dev/tty; }
 
 LOGO_LINES=7      # the art below plus one blank line
 PINNED=0
-logo() {
-  printf '\033[35m'
-  cat <<'ART'
-   _   _ _   _   _ _
+ART_TEXT='   _   _ _   _   _ _
   | | | (_) | | | (_)
   | |_| |_  | |_| |_
   |  _  | | |  _  | |
-  |_| |_|_| |_| |_|_|   Loyd, on your own box
-ART
-  printf '\033[0m\n'
+  |_| |_|_| |_| |_|_|   Loyd, on your own box'
+logo() { printf '\033[35m%s\033[0m\n\n' "$ART_TEXT"; }
+
+# While Hi Hi waits on Docker, the logo glows (pinned logo) or a spinner turns (small
+# terminal). One small background loop, stopped as soon as the answer is in.
+GLOW_PID=""
+glow_start() {
+  printf '%s' "$(c 2 'Checking on Loyd…')"
+  [ -t 1 ] || return 0
+  (
+    trap 'exit 0' TERM
+    shades=(161 162 168 204 205 211 212 218 212 211 205 204 168 162)
+    spin='|/-\'
+    i=0
+    while :; do
+      if [ "$PINNED" = 1 ]; then
+        printf '\0337\033[1;1H\033[38;5;%sm%s\033[0m\0338' "${shades[i % ${#shades[@]}]}" "$ART_TEXT"
+      else
+        printf '\r%s %s' "$(c 2 'Checking on Loyd…')" "${spin:i % 4:1}"
+      fi
+      i=$((i + 1)); sleep 0.1
+    done
+  ) &
+  GLOW_PID=$!
 }
+glow_stop() {
+  if [ -n "$GLOW_PID" ]; then
+    kill "$GLOW_PID" 2>/dev/null; wait "$GLOW_PID" 2>/dev/null; GLOW_PID=""
+    [ "$PINNED" = 1 ] && printf '\0337\033[1;1H\033[35m%s\033[0m\0338' "$ART_TEXT"   # back to its steady colour
+  fi
+  printf '\r\033[K'
+}
+
 unpin() { [ "$PINNED" = 1 ] && printf '\033[r'; PINNED=0; }
 # The logo stays put at the top when the terminal is tall enough: everything else scrolls
 # in the region under it (a terminal scroll region). Small terminals get the plain redraw.
@@ -56,8 +82,8 @@ banner() {
     unpin; clear 2>/dev/null || true; logo
   fi
 }
-trap 'unpin' EXIT
-trap 'unpin; PINNED=0; exit 130' INT TERM
+trap 'glow_stop >/dev/null; unpin' EXIT
+trap 'glow_stop >/dev/null; unpin; PINNED=0; exit 130' INT TERM
 trap 'unpin' WINCH     # resized: the next banner pins again at the new size
 
 # Docker, through sudo only when this user isn't allowed to use it yet.
@@ -180,22 +206,26 @@ install_loyd() {
 }
 
 # One `docker compose ps` per screen: each Compose call costs a second or more.
-PS_ALL=""
-look() { PS_ALL="$(dq ps -a --format '{{.Service}}	{{.State}}	{{.Status}}')"; }
+PS_ALL=""; FRESH=0
+look() { PS_ALL="$(dq ps -a --format '{{.Service}}\t{{.State}}\t{{.Status}}')"; FRESH=1; }
 running() { awk -F'\t' -v s="$1" '$1==s && $2=="running"{f=1} END{exit !f}' <<<"$PS_ALL"; }
 
 status() {
-  [ "$FRESH" = 1 ] || look      # reuse the look main() just took, re-look after any action
+  if [ "$FRESH" != 1 ]; then glow_start; look; glow_stop; fi   # main() may have just looked
   FRESH=0
-  printf '\r\033[K'                                   # wipe "Checking on Loyd…"
   if [ -n "$PS_ALL" ]; then awk -F'\t' '{printf "  %-8s %s\n", $1, $3}' <<<"$PS_ALL"
   else warn "Docker didn't answer within 15 s."; fi
   local m; m="$(sed -n 's/^OLLAMA_AI_MODEL=//p' "$STACK/.env" | tail -1)"
   if running ollama; then
     # Once the model is seen downloaded, remember it, so the menu doesn't ask Ollama every time.
-    if grep -qxF "$m" "$HIHI_HOME/.model-ok" 2>/dev/null \
-       || { dq exec -T ollama ollama list | grep -q "^${m%%:*}" && echo "$m" > "$HIHI_HOME/.model-ok"; }; then
-      ok "Model $m is downloaded."
+    local have=0
+    if grep -qxF "$m" "$HIHI_HOME/.model-ok" 2>/dev/null; then have=1
+    else
+      glow_start
+      if dq exec -T ollama ollama list | grep -q "^${m%%:*}"; then echo "$m" > "$HIHI_HOME/.model-ok"; have=1; fi
+      glow_stop
+    fi
+    if [ "$have" = 1 ]; then ok "Model $m is downloaded."
     else warn "Model $m is still downloading: chat works once it's done."; fi
   fi
   grep -q compose.gpu.yml "$STACK/.env" && ok "Running on the GPU." || say "Running on the CPU."
@@ -222,7 +252,6 @@ MSG
 menu() {
   while true; do
     banner
-    printf '%s\r' "$(c 2 'Checking on Loyd…')"
     status
     echo
     echo "  $(c 1 1)  Talk to Loyd"
@@ -251,7 +280,7 @@ menu() {
 main() {
   banner
   need_docker || { pause; exit 1; }
-  if [ -f "$STACK/.env" ]; then look; fi
+  if [ -f "$STACK/.env" ]; then glow_start; look; glow_stop; fi
   if [ -n "$PS_ALL" ] && awk -F'\t' '$1=="loyd"{f=1} END{exit !f}' <<<"$PS_ALL"; then
     running loyd || { say "Loyd is stopped. Starting him…"; dc up -d </dev/null >/dev/null 2>&1; FRESH=0; }
     menu
