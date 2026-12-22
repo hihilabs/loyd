@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Puts Hi Hi in your app grid (no sudo). Then click Hi Hi to set up Loyd.
+#   curl -fsSL https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/desktop/install.sh | bash
+#   HIHI_BRANCH=<branch> to run a Loyd branch other than main.
+set -euo pipefail
+BRANCH="${HIHI_BRANCH:-main}"
+RAW="https://raw.githubusercontent.com/hihilabs/loyd/$BRANCH/deploy/desktop"
+BIN="$HOME/.local/bin"; APPS="$HOME/.local/share/applications"; ICONS="$HOME/.local/share/icons/hicolor/scalable/apps"
+mkdir -p "$BIN" "$APPS" "$ICONS"
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+get() {   # from this checkout when run from one, else from GitHub
+  if [ -n "$SRC" ] && [ -f "$SRC/$1" ]; then cp "$SRC/$1" "$2"; else curl -fsSL "$RAW/$1" -o "$2"; fi
+}
+get hihi "$BIN/hihi"
+sed -i "s|^HIHI_BRANCH=\"\${HIHI_BRANCH:-main}\"|HIHI_BRANCH=\"\${HIHI_BRANCH:-$BRANCH}\"|" "$BIN/hihi"
+chmod 755 "$BIN/hihi"
+get hihi.svg "$ICONS/hihi.svg"
+get hihi.desktop "$APPS/hihi.desktop"
+sed -i "s|^Exec=hihi$|Exec=$BIN/hihi|" "$APPS/hihi.desktop"
+command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" >/dev/null 2>&1 || true
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+printf '\033[32m✓ Hi Hi is in your apps.\033[0m Open the app grid and click Hi Hi (or run: hihi).\n'

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hi Hi
+GenericName=Loyd on this computer
+Comment=Set up, talk to and look after your own Loyd
+Exec=hihi
+Icon=hihi
+Terminal=true
+Categories=Development;Utility;
+Keywords=loyd;hihi;ai;assistant;
+StartupNotify=true
