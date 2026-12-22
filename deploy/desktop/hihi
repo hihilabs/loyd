@@ -179,20 +179,29 @@ install_loyd() {
   if [ "${DOCKER[0]}" = sudo ]; then (cd "$STACK" && sudo ./up.sh); else (cd "$STACK" && ./up.sh); fi
 }
 
-installed() { [ -f "$STACK/.env" ] && dq ps --services --status running | grep -qx loyd; }
+# One `docker compose ps` per screen: each Compose call costs a second or more.
+PS_ALL=""
+look() { PS_ALL="$(dq ps -a --format '{{.Service}}	{{.State}}	{{.Status}}')"; }
+running() { awk -F'\t' -v s="$1" '$1==s && $2=="running"{f=1} END{exit !f}' <<<"$PS_ALL"; }
 
 status() {
-  local ps; ps="$(dq ps --format '{{.Service}}\t{{.Status}}' | sed 's/^/  /')"
+  [ "$FRESH" = 1 ] || look      # reuse the look main() just took, re-look after any action
+  FRESH=0
   printf '\r\033[K'                                   # wipe "Checking on Loyd…"
-  if [ -n "$ps" ]; then echo "$ps"; else warn "Docker didn't answer within 15 s."; fi
+  if [ -n "$PS_ALL" ]; then awk -F'\t' '{printf "  %-8s %s\n", $1, $3}' <<<"$PS_ALL"
+  else warn "Docker didn't answer within 15 s."; fi
   local m; m="$(sed -n 's/^OLLAMA_AI_MODEL=//p' "$STACK/.env" | tail -1)"
-  if dq ps --services --status running | grep -qx ollama; then
-    if dq exec -T ollama ollama list | grep -q "^${m%%:*}"; then ok "Model $m is downloaded."
+  if running ollama; then
+    # Once the model is seen downloaded, remember it, so the menu doesn't ask Ollama every time.
+    if grep -qxF "$m" "$HIHI_HOME/.model-ok" 2>/dev/null \
+       || { dq exec -T ollama ollama list | grep -q "^${m%%:*}" && echo "$m" > "$HIHI_HOME/.model-ok"; }; then
+      ok "Model $m is downloaded."
     else warn "Model $m is still downloading: chat works once it's done."; fi
   fi
   grep -q compose.gpu.yml "$STACK/.env" && ok "Running on the GPU." || say "Running on the CPU."
   local p; p="$(sed -n 's/^LOYD_PORT=//p' "$STACK/.env" | tail -1)"
-  say "MCP: http://127.0.0.1:${p:-8848}/mcp/  ·  memory: $STACK/data/brain.db"
+  say "MCP: http://127.0.0.1:${p:-8848}/mcp/"
+  say "Memory: $STACK/data/brain.db"
 }
 
 connect_info() {
@@ -242,8 +251,9 @@ menu() {
 main() {
   banner
   need_docker || { pause; exit 1; }
-  if [ -f "$STACK/.env" ] && dq ps -a --services | grep -qx loyd; then
-    installed || { say "Loyd is stopped. Starting him…"; dc up -d </dev/null >/dev/null 2>&1; }
+  if [ -f "$STACK/.env" ]; then look; fi
+  if [ -n "$PS_ALL" ] && awk -F'\t' '$1=="loyd"{f=1} END{exit !f}' <<<"$PS_ALL"; then
+    running loyd || { say "Loyd is stopped. Starting him…"; dc up -d </dev/null >/dev/null 2>&1; FRESH=0; }
     menu
   fi
   say "First time here: setting up a Loyd of your own."
