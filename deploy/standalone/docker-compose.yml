@@ -6,7 +6,6 @@ services:
   loyd:
     build: ../..
     image: loyd:standalone
-    container_name: loyd
     restart: unless-stopped
     env_file: .env
     environment:
@@ -38,7 +37,6 @@ services:
   ollama:
     profiles: ["ollama"]
     image: ollama/ollama:latest
-    container_name: loyd-ollama
     restart: unless-stopped
     volumes:
       - ./models:/root/.ollama
@@ -56,7 +54,6 @@ services:
   model-pull:
     profiles: ["ollama"]
     image: ollama/ollama:latest
-    container_name: loyd-model-pull
     restart: "no"
     environment:
       OLLAMA_HOST: http://ollama:11434
