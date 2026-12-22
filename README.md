@@ -21,6 +21,7 @@ A self-hosted dev/ops assistant for the hihilabs stack (Tokyo7 + the VPS). Loyd 
 
 **A Loyd of your own** (any Linux box or Proxmox VM, own memory, own local model, no Hi Hi
 needed): `cd deploy/standalone && ./up.sh`. See [deploy/standalone/README.md](deploy/standalone/README.md).
+Step-by-step for Ubuntu, Windows and servers, with the Hi Hi app and the hive: **[How to: a Loyd of your own](deploy/HOWTO.md)**.
 
 ```bash
 ./install.sh                     # CLI: puts `loyd` on your PATH
