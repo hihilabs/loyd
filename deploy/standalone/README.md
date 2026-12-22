@@ -1,0 +1,87 @@
+# A Loyd of your own
+
+One command gives you a working Loyd on any Linux box or Proxmox VM (amd64 or arm64):
+his own memory, his own local model, a sample project, and an MCP server your Claude,
+opencode or VS Code can connect to. No Hi Hi account, no cloud model, no API key.
+Joining the Hi Hi hive later is a setting, not a reinstall.
+
+## What you get
+
+| Part | Where it lives | Notes |
+|---|---|---|
+| **Memory**: projects, memories, notes, tasks, handoffs, gaps | `data/brain.db` (SQLite) | Same tool names as Hi Hi (`project_brief`, `create_project_memory`, `log_handoff`, …). Starts with a sample project. |
+| **Local model** | the `ollama` container, models in `models/` | `qwen3.5:4b` (3.3 GB) by default. Runs on the CPU; uses an NVIDIA GPU if Docker can see one. |
+| **Tools** | inside Loyd's container | notes search, read-only shell, `ops` and `netdiag` kits. Read-only by default. |
+| **MCP server** | `http://127.0.0.1:8848/mcp/` | Bearer token from `.env`. Every call goes in `data/audit.jsonl`. |
+| **Terminal chat** | `docker compose exec loyd loyd` | Talks to the local model only, never the cloud. |
+| **Your notes** | `data/notes/*.md` | Loyd searches them with `search_kb`. |
+
+## Start it
+
+You need Docker with the Compose plugin. Then:
+
+```bash
+git clone https://github.com/hihilabs/loyd.git
+cd loyd/deploy/standalone
+./up.sh
+```
+
+`up.sh` makes `.env` with a fresh token (only the first time), adds the GPU if Docker can
+use one, builds and starts everything, and checks Loyd answers. The model downloads in the
+background: `docker compose logs -f model-pull` shows it. Memory and MCP work right away;
+the terminal chat works once the download ends.
+
+Try: `docker compose exec loyd loyd "what projects do you know about?"`
+
+## Connect a client
+
+- **opencode, VS Code, Claude Code, Claude Desktop**: add a remote MCP server at
+  `http://127.0.0.1:8848/mcp/` with the header `Authorization: Bearer <token>`.
+  `grep LOYD_MCP_TOKENS .env` shows the token (the part after `owner:o:`).
+- **From another machine**: set `LOYD_BIND=0.0.0.0` in `.env` and `docker compose up -d`,
+  ideally only on Tailscale. The token is the key: keep it in a password manager.
+- **claude.ai and the Claude apps**: they need a public https address. Use
+  `tailscale funnel --bg 8848`, put that address in `LOYD_MCP_PUBLIC_URL`, then add a
+  custom connector at `https://<address>/mcp/` and paste the token on Loyd's sign-in page.
+
+## Choose the model
+
+- **Another Ollama model**: change `OLLAMA_AI_MODEL` in `.env`, then `docker compose up -d`.
+  Bigger models answer better and need more memory; measure first with
+  `scripts/eval_tools.py` (see `kb/tuning.md`).
+- **Your own model server** (llama.cpp's `llama-server`, vLLM, LM Studio, Basalt): set
+  `COMPOSE_PROFILES=` (empty, so the bundled Ollama stays off), `LOYD_LLM_API=openai`,
+  `OLLAMA_URL=http://<host>:<port>` and `OLLAMA_AI_MODEL=<its model name>`.
+- `LOYD_LLM_THINK=off` (the default here) asks thinking models to answer straight away,
+  which is several times faster on a CPU.
+
+## Let Loyd look at this machine
+
+Out of the box Loyd acts inside his own container, so "how full is the disk" answers for
+the container. To have him check the machine itself (disk, containers, logs), give him one
+SSH key that only works here, as in `deploy/box/README.md` step 2: put the key and a
+`config` in `ssh/`, add the public key to root's `authorized_keys`, then set
+`LOYD_REMOTE=root@host.docker.internal` in `.env` and `docker compose up -d`.
+
+He stays read-only unless you set `LOYD_MODE=operator`, and every write asks first.
+
+## Join the Hi Hi hive (optional)
+
+A hive member keeps his memory in Hi Hi with everyone else's instead of `data/brain.db`.
+
+1. A Hi Hi admin gives you a brain key for this box. Put it in `ssh/hihilabs_brain`.
+2. Set `LOYD_BRAIN_CMD` in `.env` (the line is in `env.example`), then `docker compose up -d`.
+3. `docker compose exec loyd loyd "/run list_projects"` should now show Hi Hi's projects.
+
+While `LOYD_BRAIN_CMD` is set Loyd uses only the hive, even when it is unreachable, so he
+never keeps two memories at once. `data/brain.db` is left as it was. To carry what he
+learned on his own, `docker compose exec loyd python localbrain.py export > data/export.json`
+writes it all as JSON. To leave the hive, remove the line and start again.
+
+## Day to day
+
+- Stop: `docker compose down`. Update: `git pull && docker compose up -d --build`.
+- Back up: copy `data/`. That is everything he knows.
+- Start his memory over: stop, move `data/brain.db` away, start. `LOYD_BRAIN_SEED=off`
+  in `.env` skips the sample project.
+- Cut all access: change the token in `.env`, then `docker compose up -d`.

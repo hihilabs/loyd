@@ -1,0 +1,11 @@
+# Added by up.sh when Docker can see an NVIDIA GPU (nvidia container toolkit). Without it
+# the model runs on the CPU, slower but the same answers.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

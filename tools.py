@@ -545,6 +545,13 @@ import hihibrain as _hihibrain                        # noqa: E402
 # hihilabs' own brain tools (project_brief, create_project_memory, log_handoff …),
 # passed through its brain door when LOYD_BRAIN_CMD is set; none otherwise.
 BRAIN_TOOLS = _hihibrain.install(TOOL_SCHEMAS, _IMPL)
+import localbrain as _localbrain                      # noqa: E402
+# Loyd's own brain (SQLite, LOYD_BRAIN_DB) for a box that is not in the Hi Hi hive.
+# Decided by config, not by whether the hive answered: a box set to join the hive never
+# quietly starts a second memory of its own when the door is down.
+HIVE = bool(_hihibrain.command())
+if not HIVE:
+    BRAIN_TOOLS = _localbrain.install(TOOL_SCHEMAS, _IMPL)
 import kits as _kits                                  # noqa: E402
 import auditkit as _auditkit                          # noqa: E402
 _SELECTED_KITS = _kits.selected()

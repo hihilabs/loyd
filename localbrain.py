@@ -1,0 +1,407 @@
+"""
+Loyd's own brain — project memory, notes, tasks, handoffs and gaps on this box (2026-12-22).
+
+Dexter installed Loyd from git and got the tools with nothing behind them: every
+memory, task and handoff lived in the Hi Hi server on Tokyo7, reached through the
+brain door (hihibrain.py). A Loyd on someone else's box had no memory at all.
+
+This is the same set of brain tools, kept in one SQLite file next to Loyd, so a
+standalone Loyd remembers things from the first boot. The tool names match the Hi
+Hi ones (project_brief, create_project_memory, log_handoff, ...) so habits carry
+over when a box later joins the hive.
+
+  LOYD_BRAIN_DB     path of the SQLite file. Unset = off (the default, so nothing
+                    changes for an existing install). The standalone compose sets it.
+  LOYD_BRAIN_SEED   "off" = start empty; otherwise a first boot adds one sample
+                    project with a memory and a task, so there is something to ask about.
+
+Joining the hive: set LOYD_BRAIN_CMD (hihibrain.py). The Hi Hi tools then take the
+same names and this file is left as it is. `python3 localbrain.py export` writes
+everything here as JSON, to carry over by hand.
+
+Stdlib only. Notes-class: these record work and run nothing, so read-only tokens get
+them, except a hard stop ('STOP: ...' memory), which needs an operator (same rule as
+hihibrain._guarded).
+"""
+import json
+import os
+import sqlite3
+import sys
+import threading
+import time
+
+_LOCK = threading.Lock()
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT DEFAULT '',
+  status TEXT DEFAULT 'active', created REAL, updated REAL);
+CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,
+  content TEXT NOT NULL, source TEXT DEFAULT '', created REAL, updated REAL, UNIQUE(project_id, title));
+CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, text TEXT NOT NULL,
+  author TEXT DEFAULT '', created REAL);
+CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,
+  description TEXT DEFAULT '', priority TEXT DEFAULT 'medium', status TEXT DEFAULT 'todo', created REAL, updated REAL);
+CREATE TABLE IF NOT EXISTS handoffs (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,
+  agent TEXT NOT NULL, kind TEXT DEFAULT 'handoff', status TEXT DEFAULT '', did TEXT DEFAULT '', state TEXT DEFAULT '',
+  next TEXT DEFAULT '', created REAL);
+CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY, project_id INTEGER, title TEXT NOT NULL, detail TEXT DEFAULT '',
+  status TEXT DEFAULT 'open', created REAL, updated REAL);
+"""
+TASK_STATUSES = ("todo", "doing", "blocked", "done")
+PROJECT_STATUSES = ("active", "paused", "done", "archived")
+EXCERPT = 400
+
+
+def db_path():
+    p = os.getenv("LOYD_BRAIN_DB", "").strip()
+    return os.path.expanduser(p) if p else ""
+
+
+def enabled():
+    return bool(db_path())
+
+
+def _connect(path=None):
+    path = path or db_path()
+    if not path:
+        raise RuntimeError("Loyd's own brain is off (LOYD_BRAIN_DB is unset)")
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    fresh = not os.path.exists(path)
+    con = sqlite3.connect(path, timeout=10)
+    con.row_factory = sqlite3.Row
+    con.executescript(_SCHEMA)
+    if fresh and os.getenv("LOYD_BRAIN_SEED", "").strip().lower() != "off":
+        _seed(con)
+    return con
+
+
+def _seed(con):
+    now = time.time()
+    cur = con.execute("INSERT INTO projects (name, description, created, updated) VALUES (?,?,?,?)",
+                      ("Getting started", "A sample project so a new Loyd has something to remember. "
+                       "Rename it, archive it, or ask Loyd to make your own.", now, now))
+    pid = cur.lastrowid
+    con.execute("INSERT INTO memories (project_id, title, content, source, created, updated) VALUES (?,?,?,?,?,?)",
+                (pid, "How Loyd's memory works",
+                 "Memories are standing facts about a project; saving one with the same title updates it. "
+                 "A title starting 'STOP: ' is a hard stop every agent must obey. Notes are dated and "
+                 "short-lived, tasks are work to do, handoffs say what was done and what is next.",
+                 "seed", now, now))
+    con.execute("INSERT INTO tasks (project_id, title, description, created, updated) VALUES (?,?,?,?,?)",
+                (pid, "Tell Loyd about this box",
+                 "Ask Loyd to check disk, memory and containers, then save what matters as a memory.", now, now))
+    con.commit()
+
+
+def _q(sql, args=(), write=False):
+    with _LOCK:
+        con = _connect()
+        try:
+            cur = con.execute(sql, args)
+            if write:
+                con.commit()
+                return cur.lastrowid
+            return [dict(r) for r in cur.fetchall()]
+        finally:
+            con.close()
+
+
+def _day(t):
+    return time.strftime("%Y-%m-%d", time.gmtime(t or 0))
+
+
+def _project(pid):
+    rows = _q("SELECT * FROM projects WHERE id=?", (int(pid),))
+    if not rows:
+        raise ValueError(f"no project {pid}. list_projects shows the ids.")
+    return rows[0]
+
+
+def _clip(text, n=EXCERPT):
+    text = text or ""
+    return text if len(text) <= n else text[:n] + f"\n… [{len(text) - n} more chars, call project_brief(expand=...) for all of it]"
+
+
+# ── tools ────────────────────────────────────────────────────────────────────
+
+def list_projects(status=""):
+    sql, args = "SELECT * FROM projects", ()
+    if status:
+        sql, args = sql + " WHERE status=?", (status,)
+    out = []
+    for p in _q(sql + " ORDER BY updated DESC", args):
+        n_open = _q("SELECT COUNT(*) c FROM tasks WHERE project_id=? AND status!='done'", (p["id"],))[0]["c"]
+        out.append({"id": p["id"], "name": p["name"], "status": p["status"], "open_tasks": n_open})
+    return {"projects": out}
+
+
+def create_project(name, description=""):
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("a project needs a name")
+    now = time.time()
+    pid = _q("INSERT INTO projects (name, description, created, updated) VALUES (?,?,?,?)",
+             (name, description or "", now, now), write=True)
+    return {"created": pid, "name": name}
+
+
+def get_project(project_id):
+    p = _project(project_id)
+    tasks = _q("SELECT id, title, status, priority FROM tasks WHERE project_id=? ORDER BY status='done', id",
+               (p["id"],))
+    return {"project": {k: p[k] for k in ("id", "name", "description", "status")}, "tasks": tasks}
+
+
+def project_brief(project_id, expand=""):
+    p = _project(project_id)
+    pid = p["id"]
+    mems = _q("SELECT * FROM memories WHERE project_id=? ORDER BY updated DESC", (pid,))
+    if expand:
+        e = str(expand)
+        if e.startswith("note:"):
+            rows = _q("SELECT * FROM notes WHERE project_id=? AND id=?", (pid, int(e[5:])))
+            if not rows:
+                raise ValueError(f"no note {e[5:]} on project {pid}")
+            return {"project_id": pid, "expanded_note": rows[0]}
+        hit = [m for m in mems if str(m["id"]) == e or e.lower() in m["title"].lower()]
+        if not hit:
+            raise ValueError(f"no memory matching {e!r} on project {pid}")
+        m = hit[0]
+        return {"project_id": pid, "expanded": {k: m[k] for k in ("id", "title", "source", "content")}}
+    stops = [{"id": m["id"], "title": m["title"], "text": m["content"]} for m in mems
+             if m["title"].upper().startswith("STOP")]
+    notes = _q("SELECT id, text, author, created FROM notes WHERE project_id=? ORDER BY id DESC LIMIT 5", (pid,))
+    hand = _q("SELECT id, title, agent, status, next, created FROM handoffs WHERE project_id=? ORDER BY id DESC LIMIT 3",
+              (pid,))
+    gaps = _q("SELECT id, title FROM gaps WHERE project_id=? AND status='open'", (pid,))
+    return {
+        "project": p["name"], "project_id": pid, "status": p["status"], "description": p["description"],
+        "hard_stops": stops,
+        "memory": [{"id": m["id"], "title": m["title"], "updated": _day(m["updated"]), "text": _clip(m["content"])}
+                   for m in mems[:12]],
+        "older_memory_entries": max(0, len(mems) - 12),
+        "recent_notes": [{"id": n["id"], "text": _clip(n["text"], 200), "author": n["author"], "date": _day(n["created"])}
+                         for n in notes],
+        "recent_handoffs": [{**h, "created": _day(h["created"])} for h in hand],
+        "open_gaps": gaps,
+        "instruction": ("Hitting a hard stop = stop and say so." if stops else
+                        "No hard stops on this project.") + " Ground your work in the memory above.",
+    }
+
+
+def create_project_memory(project_id, title, content, source=""):
+    p = _project(project_id)
+    title, content = (title or "").strip(), (content or "").strip()
+    if not title or not content:
+        raise ValueError("a memory needs a title and content")
+    now = time.time()
+    existing = _q("SELECT id FROM memories WHERE project_id=? AND title=?", (p["id"], title))
+    if existing:
+        _q("UPDATE memories SET content=?, source=?, updated=? WHERE id=?",
+           (content, source or "", now, existing[0]["id"]), write=True)
+        return {"updated": existing[0]["id"], "title": title}
+    mid = _q("INSERT INTO memories (project_id, title, content, source, created, updated) VALUES (?,?,?,?,?,?)",
+             (p["id"], title, content, source or "", now, now), write=True)
+    _touch(p["id"])
+    return {"created": mid, "title": title}
+
+
+def create_project_note(project_id, text, author=""):
+    p = _project(project_id)
+    if not (text or "").strip():
+        raise ValueError("a note needs text")
+    nid = _q("INSERT INTO notes (project_id, text, author, created) VALUES (?,?,?,?)",
+             (p["id"], text.strip(), author or "", time.time()), write=True)
+    _touch(p["id"])
+    return {"created": nid}
+
+
+def create_task(project_id, title, description="", priority="medium"):
+    p = _project(project_id)
+    if not (title or "").strip():
+        raise ValueError("a task needs a title")
+    if priority not in ("low", "medium", "high"):
+        priority = "medium"
+    now = time.time()
+    tid = _q("INSERT INTO tasks (project_id, title, description, priority, created, updated) VALUES (?,?,?,?,?,?)",
+             (p["id"], title.strip(), description or "", priority, now, now), write=True)
+    _touch(p["id"])
+    return {"created": tid, "title": title.strip()}
+
+
+def update_task(task_id, status):
+    if status not in TASK_STATUSES:
+        raise ValueError(f"status must be one of {', '.join(TASK_STATUSES)}")
+    rows = _q("SELECT id FROM tasks WHERE id=?", (int(task_id),))
+    if not rows:
+        raise ValueError(f"no task {task_id}")
+    _q("UPDATE tasks SET status=?, updated=? WHERE id=?", (status, time.time(), int(task_id)), write=True)
+    return {"task": int(task_id), "status": status}
+
+
+def task_brief(task_id):
+    rows = _q("SELECT * FROM tasks WHERE id=?", (int(task_id),))
+    if not rows:
+        raise ValueError(f"no task {task_id}")
+    t = rows[0]
+    brief = project_brief(t["project_id"])
+    return {"task": {k: t[k] for k in ("id", "title", "description", "priority", "status")},
+            "project": brief["project"], "hard_stops": brief["hard_stops"], "memory": brief["memory"][:6]}
+
+
+def log_handoff(project_id, title, agent, did="", state="", next="", kind="handoff", status=""):
+    p = _project(project_id)
+    if not (title or "").strip() or not (agent or "").strip():
+        raise ValueError("a handoff needs a title and who you are (agent)")
+    hid = _q("INSERT INTO handoffs (project_id, title, agent, kind, status, did, state, next, created) "
+             "VALUES (?,?,?,?,?,?,?,?,?)",
+             (p["id"], title.strip(), agent.strip(), kind or "handoff", status or "", did or "", state or "",
+              next or "", time.time()), write=True)
+    _touch(p["id"])
+    return {"created": hid}
+
+
+def log_gap(title, detail="", project_id=None):
+    if not (title or "").strip():
+        raise ValueError("a gap needs a title: what was missing")
+    if project_id is not None:
+        _project(project_id)
+    now = time.time()
+    gid = _q("INSERT INTO gaps (project_id, title, detail, created, updated) VALUES (?,?,?,?,?)",
+             (project_id, title.strip(), detail or "", now, now), write=True)
+    return {"created": gid}
+
+
+def list_open_gaps(project_id=None):
+    if project_id is not None:
+        rows = _q("SELECT id, project_id, title, detail FROM gaps WHERE status='open' AND project_id=?", (int(project_id),))
+    else:
+        rows = _q("SELECT id, project_id, title, detail FROM gaps WHERE status='open'")
+    return {"open_gaps": rows}
+
+
+def search_history(query, project_id=None, limit=10):
+    words = [w for w in (query or "").lower().split() if len(w) > 1]
+    if not words:
+        raise ValueError("search_history needs a query")
+    sources = [("memory", "SELECT id, project_id, title || ' ' || content AS t, updated AS at FROM memories"),
+               ("note", "SELECT id, project_id, text AS t, created AS at FROM notes"),
+               ("task", "SELECT id, project_id, title || ' ' || description AS t, updated AS at FROM tasks"),
+               ("handoff", "SELECT id, project_id, title || ' ' || did || ' ' || state || ' ' || next AS t, "
+                           "created AS at FROM handoffs")]
+    hits = []
+    for kind, sql in sources:
+        for r in _q(sql):
+            if project_id is not None and r["project_id"] != int(project_id):
+                continue
+            low = (r["t"] or "").lower()
+            score = sum(low.count(w) for w in words)
+            if score:
+                hits.append((score, r["at"] or 0, {"kind": kind, "id": r["id"], "project_id": r["project_id"],
+                                                    "date": _day(r["at"]), "text": _clip(r["t"], 240)}))
+    hits.sort(key=lambda h: (-h[0], -h[1]))
+    return {"query": query, "results": [h[2] for h in hits[:max(1, min(int(limit or 10), 50))]]}
+
+
+def _touch(pid):
+    _q("UPDATE projects SET updated=? WHERE id=?", (time.time(), pid), write=True)
+
+
+def export_all():
+    out = {"exported": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "format": "loyd-localbrain/1"}
+    for t in ("projects", "memories", "notes", "tasks", "handoffs", "gaps"):
+        out[t] = _q(f"SELECT * FROM {t} ORDER BY id")
+    return out
+
+
+# ── schemas + install ────────────────────────────────────────────────────────
+
+def _fn(name, desc, props, required=()):
+    return {"type": "function", "function": {
+        "name": name, "description": "[loyd brain] " + desc,
+        "parameters": {"type": "object", "properties": props, "required": list(required)}}}
+
+
+_PID = {"type": "integer", "description": "project id (list_projects shows them)"}
+TOOL_SCHEMAS = [
+    _fn("list_projects", "List projects with status and open task counts.",
+        {"status": {"type": "string", "enum": list(PROJECT_STATUSES)}}),
+    _fn("get_project", "One project's details and its tasks.", {"project_id": _PID}, ["project_id"]),
+    _fn("create_project", "Start a new project.", {"name": {"type": "string"}, "description": {"type": "string"}},
+        ["name"]),
+    _fn("project_brief", "A project's memory, recent notes, handoffs, open gaps and HARD STOPS. Call before working "
+        "on a project. Hitting a stop = stop and say so. expand='<memory id|title>' or 'note:<id>' for one in full.",
+        {"project_id": _PID, "expand": {"type": "string"}}, ["project_id"]),
+    _fn("create_project_memory", "Save a standing fact about a project. Same title again updates it. A title "
+        "starting 'STOP: ' records a hard stop.",
+        {"project_id": _PID, "title": {"type": "string"}, "content": {"type": "string"},
+         "source": {"type": "string", "description": "who wrote it"}}, ["project_id", "title", "content"]),
+    _fn("create_project_note", "Leave a dated note on a project.",
+        {"project_id": _PID, "text": {"type": "string"}}, ["project_id", "text"]),
+    _fn("create_task", "File a task on a project.",
+        {"project_id": _PID, "title": {"type": "string"}, "description": {"type": "string"},
+         "priority": {"type": "string", "enum": ["low", "medium", "high"]}}, ["project_id", "title"]),
+    _fn("update_task", "Move a task: todo, doing, blocked or done.",
+        {"task_id": {"type": "integer"}, "status": {"type": "string", "enum": list(TASK_STATUSES)}},
+        ["task_id", "status"]),
+    _fn("task_brief", "One task with its project's hard stops and memory.", {"task_id": {"type": "integer"}},
+        ["task_id"]),
+    _fn("log_handoff", "Leave the standard handoff when you stop working: what you did, where it stands, what is next.",
+        {"project_id": _PID, "title": {"type": "string"}, "agent": {"type": "string", "description": "who you are"},
+         "did": {"type": "string"}, "state": {"type": "string"}, "next": {"type": "string"},
+         "kind": {"type": "string", "enum": ["handoff", "catch_up", "decision", "note", "task_done"]},
+         "status": {"type": "string", "enum": ["shipped", "in_progress", "blocked", "abandoned"]}},
+        ["project_id", "title", "agent"]),
+    _fn("log_gap", "Record something Loyd could not do or did not know, so a person can fill it in later.",
+        {"title": {"type": "string"}, "detail": {"type": "string"}, "project_id": _PID}, ["title"]),
+    _fn("list_open_gaps", "Open gaps, for one project or all.", {"project_id": _PID}),
+    _fn("search_history", "Search memories, notes, tasks and handoffs by words.",
+        {"query": {"type": "string"}, "project_id": _PID, "limit": {"type": "integer"}}, ["query"]),
+]
+
+_FUNCS = {"list_projects": list_projects, "get_project": get_project, "create_project": create_project,
+          "project_brief": project_brief, "create_project_memory": create_project_memory,
+          "create_project_note": create_project_note, "create_task": create_task, "update_task": update_task,
+          "task_brief": task_brief, "log_handoff": log_handoff, "log_gap": log_gap,
+          "list_open_gaps": list_open_gaps, "search_history": search_history}
+
+
+def call(name, args, readonly=False):
+    fn = _FUNCS.get(name)
+    if not fn:
+        return f"ERROR: '{name}' is not one of Loyd's brain tools."
+    args = dict(args or {})
+    if readonly and name == "create_project_memory" and str(args.get("title") or "").strip().upper().startswith("STOP"):
+        return "DENIED: a hard stop ('STOP: …' memory) needs an operator token. Save it as an ordinary memory."
+    try:
+        return json.dumps(fn(**args), indent=1, default=str)
+    except TypeError as e:
+        return f"ERROR: bad arguments for {name}: {e}"
+    except (ValueError, RuntimeError, sqlite3.Error) as e:
+        return f"ERROR: {e}"
+
+
+def install(tool_schemas, impl):
+    """Add the local brain tools to Loyd's tool table (only with LOYD_BRAIN_DB). Returns the names."""
+    if not enabled():
+        return []
+    _connect().close()                                    # create + seed now, so a bad path fails at start
+    names = []
+    for schema in TOOL_SCHEMAS:
+        name = schema["function"]["name"]
+        if name in impl:
+            continue
+        tool_schemas.append(schema)
+        impl[name] = (lambda n: lambda args, readonly=False: call(n, args, readonly))(name)
+        names.append(name)
+    return names
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["export"]:
+        json.dump(export_all(), sys.stdout, indent=1, default=str)
+        print()
+    else:
+        print("usage: LOYD_BRAIN_DB=<file> python3 localbrain.py export", file=sys.stderr)
+        sys.exit(2)

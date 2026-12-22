@@ -1,7 +1,9 @@
 # Loyd's MCP server as a container (2026-12-12), for boxes that run everything in
 # Docker (Unraid). It acts on the host over SSH (LOYD_REMOTE), exactly as the
 # tokyo7 Loyd on panel does: the container itself holds no host access at all.
-# Compose file and setup: deploy/box/.
+# Compose file and setup: deploy/box/ (one box, acting on its host) and
+# deploy/standalone/ (a Loyd of his own: own memory, own local model, 2026-12-22).
+# Multi-arch base (amd64 and arm64); holds no keys: tokens come from the env at run time.
 FROM python:3.12-slim
 
 RUN apt-get update \
@@ -14,6 +16,9 @@ RUN pip install --no-cache-dir -r requirements-mcp.txt
 COPY *.py ./
 COPY kits ./kits
 COPY kb ./kb
+COPY profiles ./profiles
+# `docker compose exec loyd loyd` opens the terminal chat
+RUN printf '#!/bin/sh\nexec python /opt/loyd/cli.py "$@"\n' > /usr/local/bin/loyd && chmod 755 /usr/local/bin/loyd
 
 # Audit log and state (~/.loyd) live on a volume; SSH config and key are mounted read-only.
 ENV HOME=/root LOYD_MCP_HOST=0.0.0.0 LOYD_MCP_PORT=8848 PYTHONUNBUFFERED=1

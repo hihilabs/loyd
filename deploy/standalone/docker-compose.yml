@@ -1,0 +1,66 @@
+# A Loyd of his own (2026-12-22): his own memory, his own local model, no Hi Hi needed.
+# Start with ./up.sh (makes .env with a token, picks GPU or CPU, then `docker compose up -d`).
+# Runs on any Linux box or Proxmox VM, amd64 or arm64. Setup and options: README.md here.
+name: loyd-standalone
+services:
+  loyd:
+    build: ../..
+    image: loyd:standalone
+    container_name: loyd
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LOYD_PROFILE: standalone
+      LOYD_BRAIN_DB: /root/.loyd/brain.db
+      LOYD_AUDIT_LOG: /root/.loyd/audit.jsonl
+      LOYD_TRACE_DIR: /root/.loyd/traces
+      LOYD_KB_BUILTIN: "off"          # the shipped notes describe Tokyo7, not this box
+      LOYD_KB_DIRS: /root/.loyd/notes # his own notes: drop .md files in data/notes
+    # MCP for your Claude, opencode or VS Code. Only this machine can reach it unless you
+    # set LOYD_BIND=0.0.0.0 in .env (then use the token, and better, Tailscale).
+    ports:
+      - "${LOYD_BIND:-127.0.0.1}:${LOYD_PORT:-8848}:8848"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # only used if you set LOYD_REMOTE (README)
+    volumes:
+      - ./data:/root/.loyd            # memory (brain.db), audit log, traces: everything he knows
+      - ./ssh:/root/.ssh:ro           # optional: keys to act on a host or join the hive (README)
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # The bundled local model server. Off with COMPOSE_PROFILES= in .env when you bring your
+  # own (llama.cpp's llama-server, Basalt, vLLM, LM Studio: set LOYD_LLM_API=openai).
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    container_name: loyd-ollama
+    restart: unless-stopped
+    volumes:
+      - ./models:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: "5m"          # give the memory back when Loyd is idle
+    # Not published: only Loyd talks to it. Publish 11434 here to share it.
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # One-shot: downloads the model once (a few GB), then exits. Loyd's memory and MCP
+  # work while it downloads; only the terminal chat waits for it.
+  model-pull:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    container_name: loyd-model-pull
+    restart: "no"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_AI_MODEL:-qwen3.5:4b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy

@@ -1,0 +1,8 @@
+{
+  "description": "A Loyd of its own on any Linux box or Proxmox VM: local model only, its own memory, read-only, CPU-friendly model.",
+  "brain_policy": "local-only",
+  "mode": "readonly",
+  "kits": ["ops", "netdiag"],
+  "model": "qwen3.5:4b",
+  "think": "off"
+}

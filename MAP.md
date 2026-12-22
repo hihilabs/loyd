@@ -20,9 +20,12 @@ ships, add a row here in the same change.
 | work with no internet | nothing to do: it falls back to the local model | `brain.py`, `kb/pocket-loyd.md` |
 | never use the cloud at all | `LOYD_BRAIN_POLICY=local-only` | `brain.py` |
 | run on a small device | `LOYD_PROFILE=pocket loyd` | `profiles/pocket.json` |
+| run a Loyd of my own, no Hi Hi needed | `deploy/standalone/up.sh`: own memory, own local model | `deploy/standalone/README.md` |
+| use llama.cpp, vLLM or LM Studio as the model | `LOYD_LLM_API=openai` | `loyd_core.py` |
 | use the tools with no model at all | `loyd --no-model`, or `/menu` and `/run` | `nomodel.py` |
 | share the GPU between vision and Loyd's big model | `/gpu status`, `/gpu offline`, `/gpu online` | `gpumode.py`, `scripts/gpu_mode.sh` |
 | read or write hihilabs project memory | the brain tools (`project_brief`, `create_project_memory`, …) | `hihibrain.py`, `MCP.md` |
+| keep project memory on this box instead | `LOYD_BRAIN_DB=<file>`: the same tools in SQLite | `localbrain.py` |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
 | audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
 | add vetted commands for a project | write a kit | `kits.py`, any `kits/*.json` |
@@ -81,9 +84,11 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `evals/`, `scripts/eval_tools.py` | test tasks and the scorer for "did it pick the right tool" |
 | `judge.py`, `judge_questions.py` | typed judgments with probabilities |
 | `gpumode.py`, `scripts/gpu_mode.sh` | GPU sharing between vision and Loyd |
-| `hihibrain.py` | pass-through to hihilabs project memory |
+| `hihibrain.py` | pass-through to hihilabs project memory (the hive) |
+| `localbrain.py` | the same memory tools on this box, in SQLite (standalone) |
 | `auditkit.py`, `audits/` | scoped network audits |
 | `deploy/`, `install.sh` | safe deploy script, service file, CLI installer |
+| `deploy/standalone/` | one-command Loyd of his own: compose file, start script, setup |
 | `tests/` | the test suite (`python -m pytest -q tests/`) |
 
 ## Settings you will actually touch
@@ -96,6 +101,9 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `LOYD_KITS` | which kits to load, e.g. `ops,netdiag` |
 | `LOYD_TOOLS`, `LOYD_MAX_TOOLS` | trim and cap the tool menu |
 | `OLLAMA_AI_MODEL`, `OLLAMA_URL` | the local model and where it is served |
+| `LOYD_LLM_API` | `ollama` (default) or `openai` for llama.cpp, vLLM, LM Studio, Basalt |
+| `LOYD_LLM_THINK` | `off` asks a thinking model to answer straight away (faster on a CPU) |
+| `LOYD_BRAIN_DB` | Loyd's own memory file; ignored when `LOYD_BRAIN_CMD` joins the hive |
 | `LOYD_REMOTE` | act on another host over SSH |
 | `LOYD_NO_MODEL=1` | same as `--no-model` |
 | `LOYD_OFFLINE=1` | treat the cloud as unreachable |

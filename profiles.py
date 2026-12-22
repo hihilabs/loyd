@@ -11,6 +11,8 @@ environment variable Loyd already reads, so a variable set by hand still wins:
     mode           LOYD_MODE           readonly | operator
     model          OLLAMA_AI_MODEL     local model name
     ollama_url     OLLAMA_URL          where the local model is served
+    llm_api        LOYD_LLM_API        ollama | openai (llama.cpp, Basalt, vLLM, LM Studio)
+    think          LOYD_LLM_THINK      off = ask a thinking model to answer straight away
     tools          LOYD_TOOLS          list of CORE tools the model may see (kit tools always stay)
     max_tools      LOYD_MAX_TOOLS      hard cap on the whole menu; Loyd refuses to start above it
     description    (none)              one line for people
@@ -25,6 +27,7 @@ import re
 
 KEYS = {"kits": "LOYD_KITS", "brain_policy": "LOYD_BRAIN_POLICY", "mode": "LOYD_MODE",
         "model": "OLLAMA_AI_MODEL", "ollama_url": "OLLAMA_URL",
+        "llm_api": "LOYD_LLM_API", "think": "LOYD_LLM_THINK",
         "tools": "LOYD_TOOLS", "max_tools": "LOYD_MAX_TOOLS"}
 LISTS = ("kits", "tools")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
