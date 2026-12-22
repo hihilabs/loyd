@@ -10,7 +10,7 @@ Joining the Hi Hi hive later is a setting, not a reinstall.
 | Part | Where it lives | Notes |
 |---|---|---|
 | **Memory**: projects, memories, notes, tasks, handoffs, gaps | `data/brain.db` (SQLite) | Same tool names as Hi Hi (`project_brief`, `create_project_memory`, `log_handoff`, …). Starts with a sample project. |
-| **Local model** | the `ollama` container, models in `models/` | `qwen3.5:4b` (3.3 GB) by default. Runs on the CPU; uses an NVIDIA GPU if Docker can see one. |
+| **Local model** | the `ollama` container, models in `models/` | `qwen3.5:4b` (3.3 GB) by default. Runs on the CPU; uses an NVIDIA, AMD Radeon or Intel Arc card if Docker can reach one (below). |
 | **Tools** | inside Loyd's container | notes search, read-only shell, `ops` and `netdiag` kits. Read-only by default. |
 | **MCP server** | `http://127.0.0.1:8848/mcp/` | Bearer token from `.env`. Every call goes in `data/audit.jsonl`. |
 | **Terminal chat** | `docker compose exec loyd loyd` | Talks to the local model only, never the cloud. |
@@ -26,8 +26,8 @@ cd loyd/deploy/standalone
 ./up.sh
 ```
 
-`up.sh` makes `.env` with a fresh token (only the first time), adds the GPU if Docker can
-use one, builds and starts everything, and checks Loyd answers. The model downloads in the
+`up.sh` makes `.env` with a fresh token (only the first time), adds the graphics card if
+Docker can use one (see Graphics cards), builds and starts everything, and checks Loyd answers. The model downloads in the
 background: `docker compose logs -f model-pull` shows it. Memory and MCP work right away;
 the terminal chat works once the download ends.
 
@@ -40,9 +40,33 @@ curl -fsSL https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/desktop/i
 ```
 
 This puts **Hi Hi** in your app grid (no sudo). Click it: the first time it checks Docker
-and the NVIDIA container toolkit and offers to install what is missing (asking before every
+(and NVIDIA's container toolkit, for an NVIDIA card) and offers to install what is missing (asking before every
 `sudo`), then starts Loyd. After that it opens a menu: talk to Loyd, ask one thing, how to
 connect, update, logs, stop, start.
+
+## Graphics cards
+
+`gpu.sh` picks how the model reaches the card, and `up.sh` and the Hi Hi app write the
+choice to `.env` (`LOYD_GPU`, `LOYD_GPU_NAME`, `COMPOSE_FILE`):
+
+| Card | How | Compose file | Needs on the host |
+|---|---|---|---|
+| NVIDIA | CUDA | `compose.gpu.yml` | NVIDIA driver + NVIDIA container toolkit |
+| AMD Radeon RX 6800 and newer, with ROCm | Ollama's ROCm build (`ollama/ollama:rocm`) | `compose.amd.yml` | AMD's ROCm driver (`/dev/kfd` exists) |
+| Other AMD Radeon, or AMD without ROCm | Vulkan | `compose.vulkan.yml` | nothing: Linux's own driver |
+| Intel Arc | Vulkan | `compose.vulkan.yml` | nothing: Linux's own driver |
+| none, or the graphics built into a CPU | CPU | none | nothing |
+
+Force a choice with `LOYD_GPU=cpu|nvidia|amd|vulkan ./up.sh` on a new install. In the Hi Hi
+app, Update (pick 4) looks again and offers a card that became usable (say ROCm was
+installed). Two cards on one box? Pick the Vulkan one by number with
+`GGML_VK_VISIBLE_DEVICES` in `compose.vulkan.yml`. Fedora and other SELinux systems may need
+`sudo setsebool container_use_devices=1` for AMD. A Proxmox VM needs the card passed through
+to it first.
+
+On Windows, Docker Desktop lends containers NVIDIA cards only, so the Hi Hi app runs the
+model in Ollama for Windows for an AMD Radeon or Intel Arc card (it offers to install it)
+and points Loyd at `http://host.docker.internal:11434`.
 
 ## Connect a client
 

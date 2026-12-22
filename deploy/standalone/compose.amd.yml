@@ -1,0 +1,10 @@
+# Added by up.sh / the Hi Hi app for an AMD Radeon card when AMD's ROCm driver is installed
+# (/dev/kfd exists). Ollama's ROCm build supports the RX 6800 and newer (docs.ollama.com/gpu).
+# Without ROCm, the Vulkan file (compose.vulkan.yml) is used instead.
+# On SELinux distributions (Fedora), the host may need: sudo setsebool container_use_devices=1
+services:
+  ollama:
+    image: ollama/ollama:rocm
+    devices:
+      - /dev/kfd
+      - /dev/dri

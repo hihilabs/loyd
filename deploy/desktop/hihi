@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Hi Hi: click the icon, get a Loyd. (2026-12-21)
 #
-# First run: checks Docker (and the NVIDIA container toolkit if there is a GPU), offers to
+# First run: checks Docker (and NVIDIA's container toolkit for an NVIDIA card; AMD and Intel Arc
+# cards need nothing extra), offers to
 # install what is missing (asks before every sudo), stops a retired Hi Hi GPU helper if one
 # is still running, then starts a standalone Loyd (deploy/standalone/up.sh).
 # After that: a small menu to talk to Loyd, check on him, update, connect, stop or start.
@@ -139,8 +140,9 @@ need_docker() {
 }
 
 gpu_check() {
+  # NVIDIA cards need NVIDIA's container toolkit for Docker. AMD and Intel Arc cards need
+  # nothing extra (gpu.sh picks ROCm or Vulkan once Loyd's code is here).
   if ! command -v nvidia-smi >/dev/null 2>&1 || ! nvidia-smi -L >/dev/null 2>&1; then
-    say "No NVIDIA GPU driver found: Loyd's model will run on the CPU (slower, same answers)."
     return 0
   fi
   local gpu; gpu="$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | head -1)"
@@ -160,7 +162,7 @@ gpu_check() {
     sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker &&
     ok "GPU ready for Docker: $gpu" || warn "Toolkit install didn't finish: Loyd will use the CPU for now."
   else
-    say "Fine: Loyd uses the CPU. Run Hi Hi again any time to add the GPU."
+    say "Fine: Loyd uses the CPU. Once the toolkit is in, pick 4 (Update) to switch to the card."
   fi
 }
 
@@ -197,9 +199,15 @@ install_loyd() {
       t="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d " \n")"; umask 077
       sed -e "s/^LOYD_MCP_TOKENS=owner:o:CHANGE_ME$/LOYD_MCP_TOKENS=owner:o:$t/" \
           -e "s/^LOYD_PORT=8848$/LOYD_PORT=$LOYD_FIRST_PORT/" env.example > .env')
-    if "${DOCKER[@]}" info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
-      echo "COMPOSE_FILE=docker-compose.yml:compose.gpu.yml" >> "$STACK/.env"
-    fi
+    local k card; k="$(gpu_detect kind)"; k="${k:-cpu}"
+    gpu_use "$k"; card="$(env_get LOYD_GPU_NAME)"
+    case "$k" in
+      nvidia) ok "Loyd's model will use the NVIDIA card${card:+: $card}." ;;
+      amd)    ok "Loyd's model will use the AMD card${card:+ ($card)} through AMD's ROCm driver." ;;
+      vulkan) ok "Loyd's model will use${card:+ the $card} through Vulkan."
+              [ -e /dev/kfd ] || ! grep -q '^AMD' <<<"$card" || say "AMD's ROCm driver can make it faster; Hi Hi switches to it on Update once it's installed." ;;
+      *)      say "No graphics card Docker can use: Loyd's model runs on the CPU (slower, same answers)." ;;
+    esac
   fi
   say "Starting Loyd (the first start downloads his model, about 3 GB)…"
   if [ "${DOCKER[0]}" = sudo ]; then (cd "$STACK" && sudo ./up.sh); else (cd "$STACK" && ./up.sh); fi
@@ -228,7 +236,8 @@ status() {
     if [ "$have" = 1 ]; then ok "Model $m is downloaded."
     else warn "Model $m is still downloading: chat works once it's done."; fi
   fi
-  grep -q compose.gpu.yml "$STACK/.env" && ok "Running on the GPU." || say "Running on the CPU."
+  local gk gn; gk="$(gpu_now)"; gn="$(env_get LOYD_GPU_NAME)"
+  if [ "$gk" = cpu ]; then say "Running on the CPU."; else ok "Running on $(gpu_word "$gk")${gn:+: $gn}."; fi
   local p; p="$(sed -n 's/^LOYD_PORT=//p' "$STACK/.env" | tail -1)"
   local hn; hn="$(sed -n 's/^LOYD_HIVE_NAME=//p' "$STACK/.env" | tail -1)"
   if [ -n "$hn" ] && running hive; then ok "In the Hi Hi hive as $hn."
@@ -258,6 +267,40 @@ env_set() {   # env_set KEY VALUE: replace or add one line in .env, keeping it p
   chmod 600 "$tmp"; mv "$tmp" "$f"
 }
 env_del() { local f="$STACK/.env" tmp; tmp="$(mktemp "$STACK/.env.XXXX")"; grep -v "^$1=" "$f" > "$tmp"; chmod 600 "$tmp"; mv "$tmp" "$f"; }
+env_get() { sed -n "s/^$1=//p" "$STACK/.env" 2>/dev/null | tail -1; }
+
+# Graphics card: gpu.sh says which kind Docker can use (nvidia, amd, vulkan or cpu).
+gpu_detect() { GPU_DOCKER="${DOCKER[*]}" bash "$STACK/gpu.sh" "$@" 2>/dev/null; }
+gpu_word() {
+  case "$1" in
+    nvidia) echo "the NVIDIA card" ;; amd) echo "the AMD card (ROCm)" ;;
+    vulkan) echo "the graphics card (Vulkan)" ;; *) echo "the CPU" ;;
+  esac
+}
+gpu_now() {   # what .env says the model uses (older installs only have COMPOSE_FILE)
+  local k; k="$(env_get LOYD_GPU)"
+  if [ -z "$k" ]; then case "$(env_get COMPOSE_FILE)" in *compose.gpu.yml*) k=nvidia ;; *) k=cpu ;; esac; fi
+  echo "$k"
+}
+gpu_use() {   # gpu_use KIND: point .env at that kind (Loyd restarts on the next `up`)
+  local k="$1" card files; card="$(gpu_detect name "$k")"; files="$(gpu_detect files "$k")"
+  env_set LOYD_GPU "$k"
+  if [ -n "$card" ]; then env_set LOYD_GPU_NAME "$card"; else env_del LOYD_GPU_NAME; fi
+  if [ -n "$files" ]; then env_set COMPOSE_FILE "$files"; else env_del COMPOSE_FILE; fi
+  env_del LOYD_GPU_SKIP
+}
+gpu_refresh() {   # on Update: offer a card that wasn't there (or usable) before
+  local was new card; was="$(gpu_now)"; new="$(gpu_detect kind)"
+  [ -n "$new" ] || return 0
+  if [ "$new" = "$was" ]; then [ -n "$(env_get LOYD_GPU)" ] || env_set LOYD_GPU "$was"; return 0; fi
+  [ "$(env_get LOYD_GPU_SKIP)" = "$new" ] && return 0
+  card="$(gpu_detect name "$new")"
+  if ask "Loyd's model uses $(gpu_word "$was"), and this box can now use $(gpu_word "$new")${card:+: $card}. Switch?"; then
+    gpu_use "$new"; ok "Switched to $(gpu_word "$new")."
+  else
+    env_set LOYD_GPU_SKIP "$new"; say "Staying on $(gpu_word "$was"). Hi Hi won't ask again for this."
+  fi
+}
 
 join_hive() {
   cat <<MSG
@@ -280,9 +323,11 @@ MSG
   env_set LOYD_HIVE_URL "${HIHI_HIVE_URL:-https://hihilabs.xyz/workers}"
   env_set LOYD_HIVE_NAME "$name"
   env_set LOYD_HIVE_KEY "$key"; key=""
-  if command -v nvidia-smi >/dev/null 2>&1 && gpu="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)" && [ -n "$gpu" ]; then
-    env_set LOYD_HIVE_GPU "$gpu"
+  gpu=""; [ "$(gpu_now)" != cpu ] && gpu="$(env_get LOYD_GPU_NAME)"
+  if [ -z "$gpu" ] && [ "$(gpu_now)" = nvidia ] && command -v nvidia-smi >/dev/null 2>&1; then
+    gpu="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)"
   fi
+  if [ -n "$gpu" ]; then env_set LOYD_HIVE_GPU "$gpu"; else env_del LOYD_HIVE_GPU; fi
   local prof; prof="$(sed -n 's/^COMPOSE_PROFILES=//p' "$STACK/.env" | tail -1)"
   [[ ",$prof," == *,hive,* ]] || env_set COMPOSE_PROFILES "${prof:+$prof,}hive"
   say "Starting the hive link…"
@@ -327,7 +372,7 @@ menu() {
       1) dc exec loyd loyd; pause ;;
       2) local q; read -r -p "$(c 36 'Ask: ')" q </dev/tty; [ -n "$q" ] && dc exec loyd loyd "$q"; pause ;;
       3) connect_info; pause ;;
-      4) git -C "$LOYD_DIR" pull -q --ff-only && dc up -d --build && ok "Updated."; pause ;;
+      4) git -C "$LOYD_DIR" pull -q --ff-only && gpu_refresh && dc up -d --build && ok "Updated."; pause ;;
       5) say "Ctrl-C to go back."; dc logs -f --tail 50 || true ;;
       6) dc stop && ok "Stopped. His memory stays in $STACK/data."; pause ;;
       7) dc up -d && ok "Started."; pause ;;

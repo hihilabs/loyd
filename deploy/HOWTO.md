@@ -9,8 +9,12 @@ account, cloud model or API key is needed to start.
 - **Linux** (Ubuntu desktop, any Linux box, a Proxmox VM) or **Windows 10/11**.
 - **Docker**: Docker Engine on Linux, Docker Desktop on Windows. The Hi Hi app offers to
   install it.
-- **An NVIDIA GPU is optional.** With one, answers take seconds; on a CPU they take a minute
-  or two. The model is about 3 GB.
+- **A graphics card is optional:** NVIDIA, AMD Radeon or Intel Arc. With one, answers take
+  seconds; on a CPU they take a minute or two. The model is about 3 GB.
+  - Linux: NVIDIA needs NVIDIA's container toolkit (the app offers it). AMD and Intel Arc need
+    nothing extra; AMD's ROCm driver makes newer Radeons faster.
+  - Windows: NVIDIA runs inside Docker. AMD and Intel Arc run through Ollama for Windows
+    (the app offers to install it), because Docker Desktop only lends out NVIDIA cards.
 
 ## Install
 
@@ -46,7 +50,8 @@ Then `docker compose exec loyd loyd` to talk to him.
 
 ## The first click
 
-Hi Hi checks Docker (and the NVIDIA container toolkit on Linux, when there is a GPU),
+Hi Hi checks Docker (and NVIDIA's container toolkit on Linux, for an NVIDIA card), finds
+your graphics card,
 asks before anything that needs admin rights, makes Loyd his own private token, picks a
 free port, starts him and downloads his model. After that, every click opens the menu.
 
@@ -97,6 +102,15 @@ Back up `data` to keep everything he knows. More detail: `deploy/standalone/READ
 - **The menu takes a while:** the first look at Docker can take a few seconds; the logo
   glows while it waits.
 - **"Model is still downloading":** chat works once it finishes (pick 5 to watch).
-- **No GPU used on Linux:** run Hi Hi again and accept the NVIDIA container toolkit.
+- **NVIDIA card not used on Linux:** install NVIDIA's container toolkit (the first run
+  offers it), then pick 4 (Update): Hi Hi offers to switch to the card.
+- **Installed AMD's ROCm driver later:** pick 4 (Update): Hi Hi offers to switch from Vulkan
+  to ROCm.
+- **Windows, AMD or Intel card, "Loyd can't reach Ollama for Windows":** set the Windows
+  environment variable `OLLAMA_HOST` to `0.0.0.0`, quit Ollama from the tray and open it
+  again. Ollama can then be reached from other computers on your network too, so allow it
+  on private networks only when Windows asks.
+- **Windows, AMD or Intel card, "Ollama for Windows isn't running":** open Ollama from the
+  Start Menu.
 - **Windows says Docker Desktop is not running:** open Docker Desktop, wait until it says
   running, then click Hi Hi again.

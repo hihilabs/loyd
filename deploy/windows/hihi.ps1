@@ -1,6 +1,7 @@
 # Hi Hi for Windows: click the shortcut, get a Loyd. (2026-12-21)
 # Same as deploy/desktop/hihi (Ubuntu), for Docker Desktop on Windows 10/11.
 # First run: checks Docker Desktop, downloads Loyd, makes his .env (own token), starts him.
+# NVIDIA cards run the model in Docker; AMD Radeon and Intel Arc cards through Ollama for Windows.
 # After that: a menu to talk to Loyd, check on him, update, connect, stop, start, join the hive.
 # Works in Windows PowerShell 5.1 and PowerShell 7.
 
@@ -110,6 +111,103 @@ function Find-FreePort {
   return $p
 }
 
+# ── graphics card ──
+# Docker Desktop gives containers NVIDIA cards only. For an AMD Radeon or Intel Arc card,
+# Loyd uses Ollama for Windows (it runs outside Docker and uses the card through ROCm or
+# Vulkan), and Loyd's container talks to it at host.docker.internal:11434.
+function Get-Card {
+  if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+    $n = (& nvidia-smi --query-gpu=name --format=csv,noheader 2>$null | Select-Object -First 1)
+    if ($n) { return @{ Kind = 'nvidia'; Name = "$n".Trim() } }
+  }
+  $names = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+  # Cards, not the graphics built into most CPUs ("AMD Radeon(TM) Graphics", "Intel(R) UHD").
+  $hit = $names | Where-Object { $_ -match 'Radeon.*\b(RX|PRO|VII)\b' -or $_ -match '\bArc\b' } | Select-Object -First 1
+  if ($hit) { return @{ Kind = 'windows'; Name = ($hit -replace '\((R|TM)\)', '').Trim() } }
+  return @{ Kind = 'cpu'; Name = '' }
+}
+
+function Find-Ollama {
+  $c = Get-Command ollama -ErrorAction SilentlyContinue
+  if ($c) { return $c.Source }
+  $p = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
+  if (Test-Path $p) { return $p }
+  return $null
+}
+
+function Test-WindowsOllama {
+  try { $null = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 3; return $true } catch { return $false }
+}
+
+function Start-WindowsOllama {
+  if (Test-WindowsOllama) { return $true }
+  $exe = Find-Ollama
+  if (-not $exe) { return $false }
+  Start-Process -FilePath $exe -ArgumentList 'serve' -WindowStyle Hidden
+  for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Seconds 1; if (Test-WindowsOllama) { return $true } }
+  return $false
+}
+
+function Use-Card($card) {
+  # Points .env at the card (or the CPU). Returns $false if the card can't be used yet.
+  switch ($card.Kind) {
+    'nvidia' {
+      Set-EnvValue 'COMPOSE_FILE' 'docker-compose.yml;compose.gpu.yml'   # ';' on Windows
+      Set-EnvValue 'COMPOSE_PROFILES' (Add-Profile (Get-EnvValue 'COMPOSE_PROFILES') 'ollama')
+      Set-EnvValue 'OLLAMA_URL' 'http://ollama:11434'
+    }
+    'windows' {
+      Say "Docker Desktop can only lend NVIDIA cards to Loyd, so he'll use your $($card.Name) through Ollama for Windows."
+      if (-not (Find-Ollama)) {
+        if ((Get-Command winget -ErrorAction SilentlyContinue) -and (Ask 'Install Ollama for Windows now (winget install Ollama.Ollama)?')) {
+          winget install -e --id Ollama.Ollama --accept-source-agreements | Out-Host
+        }
+      }
+      if (-not (Start-WindowsOllama)) { Warn "Ollama for Windows isn't running, so Loyd uses the CPU for now. Pick 4 (Update) later to try again."; return $false }
+      if (Test-Path $EnvFile) { $null = ComposeQuiet --profile ollama rm -sf ollama model-pull }   # its Ollama container, if any
+      Remove-EnvValue 'COMPOSE_FILE'
+      Set-EnvValue 'COMPOSE_PROFILES' (Remove-Profile (Get-EnvValue 'COMPOSE_PROFILES') 'ollama')   # no Ollama container
+      Set-EnvValue 'OLLAMA_URL' 'http://host.docker.internal:11434'
+      $m = Get-EnvValue 'OLLAMA_AI_MODEL'
+      Say "Downloading Loyd's model ($m, about 3 GB) into Ollama for Windows..."
+      & (Find-Ollama) pull $m | Out-Host
+    }
+    default {
+      Remove-EnvValue 'COMPOSE_FILE'
+      Set-EnvValue 'COMPOSE_PROFILES' (Add-Profile (Get-EnvValue 'COMPOSE_PROFILES') 'ollama')
+      Set-EnvValue 'OLLAMA_URL' 'http://ollama:11434'
+    }
+  }
+  Set-EnvValue 'LOYD_GPU' $card.Kind
+  if ($card.Name) { Set-EnvValue 'LOYD_GPU_NAME' $card.Name } else { Remove-EnvValue 'LOYD_GPU_NAME' }
+  return $true
+}
+
+function Add-Profile($prof, $p) { $l = @($prof -split ',' | Where-Object { $_ }); if ($l -notcontains $p) { $l = @($p) + $l }; return ($l -join ',') }
+function Remove-Profile($prof, $p) { return ((@($prof -split ',' | Where-Object { $_ -and $_ -ne $p })) -join ',') }
+
+function Get-GpuNow {
+  $k = Get-EnvValue 'LOYD_GPU'
+  if (-not $k) { if (Get-EnvValue 'COMPOSE_FILE') { $k = 'nvidia' } else { $k = 'cpu' } }
+  return $k
+}
+
+function Update-Card {
+  # On Update: offer a card that wasn't there (or usable) before.
+  $card = Get-Card; $was = Get-GpuNow
+  if ($card.Kind -eq $was) { if (-not (Get-EnvValue 'LOYD_GPU')) { Set-EnvValue 'LOYD_GPU' $was }; return }
+  if ((Get-EnvValue 'LOYD_GPU_SKIP') -eq $card.Kind) { return }
+  if ($card.Kind -eq 'cpu') { return }   # a card that went away: Docker will say so
+  if (Ask "This computer can now use the $($card.Name) for Loyd's model. Switch to it?") {
+    if (Use-Card $card) { Remove-EnvValue 'LOYD_GPU_SKIP'; Ok "Switched to the $($card.Name)." }
+  } else { Set-EnvValue 'LOYD_GPU_SKIP' $card.Kind; Say "Staying as is. Hi Hi won't ask again for this." }
+}
+
+function Test-LoydSeesOllama {
+  $null = ComposeQuiet exec -T loyd python -c "import urllib.request;urllib.request.urlopen('http://host.docker.internal:11434/api/version',timeout=3)"
+  return ($LASTEXITCODE -eq 0)
+}
+
 function New-LoydEnv {
   $bytes = New-Object byte[] 24
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -123,15 +221,13 @@ function New-LoydEnv {
   }
   $token = $null
   Write-EnvLines $lines
-  if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
-    $gpu = (& nvidia-smi --query-gpu=name --format=csv,noheader 2>$null | Select-Object -First 1)
-    if ($gpu) {
-      Ok "GPU found: $gpu. Loyd's model will use it."
-      Set-EnvValue 'COMPOSE_FILE' 'docker-compose.yml;compose.gpu.yml'   # ';' on Windows
-    }
-  } else {
-    Say "No NVIDIA GPU found: Loyd's model runs on the CPU (slower, same answers)."
+  $card = Get-Card
+  switch ($card.Kind) {
+    'nvidia'  { Ok "Found $($card.Name). Loyd's model will use it." }
+    'windows' { }
+    default   { Say "No graphics card Loyd can use: his model runs on the CPU (slower, same answers)." }
   }
+  if (-not (Use-Card $card)) { $null = Use-Card @{ Kind = 'cpu'; Name = '' } }
   New-Item -ItemType Directory -Force -Path (Join-Path $Stack 'data\notes'), (Join-Path $Stack 'models'), (Join-Path $Stack 'ssh') | Out-Null
 }
 
@@ -151,10 +247,16 @@ function Install-Loyd {
   Compose up -d --build
   if ($LASTEXITCODE -ne 0 -and (Get-EnvValue 'COMPOSE_FILE')) {
     Warn "Docker couldn't give the model the GPU. Trying the CPU instead."
-    Remove-EnvValue 'COMPOSE_FILE'
+    $null = Use-Card @{ Kind = 'cpu'; Name = '' }
     Compose up -d --build
   }
-  if (Wait-Healthy) { Ok 'Loyd is up.'; return $true }
+  if (Wait-Healthy) {
+    Ok 'Loyd is up.'
+    if ((Get-GpuNow) -eq 'windows' -and -not (Test-LoydSeesOllama)) {
+      Warn "Loyd can't reach Ollama for Windows yet. The how-to has the fix (AMD or Intel card on Windows)."
+    }
+    return $true
+  }
   Bad 'Loyd did not answer. Pick 5 in the menu to see the logs.'
   return $false
 }
@@ -170,7 +272,10 @@ function Show-Status {
   if ($script:PsAll.Count -eq 0) { Warn "Docker didn't answer." }
   foreach ($row in $script:PsAll) { $f = $row.Split('|'); Write-Host ('  {0,-11} {1}' -f $f[0], $f[2]) }
   $m = Get-EnvValue 'OLLAMA_AI_MODEL'
-  if (Test-Running 'ollama') {
+  if ((Get-GpuNow) -eq 'windows') {
+    if (Test-WindowsOllama) { Ok "Model $m runs in Ollama for Windows." }
+    else { Warn "Ollama for Windows isn't running: open it from the Start Menu, then Loyd can answer." }
+  } elseif (Test-Running 'ollama') {
     $okFile = Join-Path $HiHome '.model-ok'
     $have = (Test-Path $okFile) -and ((Get-Content $okFile -Raw).Trim() -eq $m)
     if (-not $have) {
@@ -179,7 +284,12 @@ function Show-Status {
     }
     if ($have) { Ok "Model $m is downloaded." } else { Warn "Model $m is still downloading: chat works once it's done." }
   }
-  if (Get-EnvValue 'COMPOSE_FILE') { Ok 'Running on the GPU.' } else { Say 'Running on the CPU.' }
+  $gk = Get-GpuNow; $gn = Get-EnvValue 'LOYD_GPU_NAME'
+  switch ($gk) {
+    'nvidia'  { if ($gn) { Ok "Running on the $gn." } else { Ok 'Running on the graphics card.' } }
+    'windows' { Ok "Running on the $gn through Ollama for Windows." }
+    default   { Say 'Running on the CPU.' }
+  }
   $hn = Get-EnvValue 'LOYD_HIVE_NAME'
   if ($hn -and (Test-Running 'hive')) { Ok "In the Hi Hi hive as $hn." }
   elseif ($hn) { Warn "Set up for the Hi Hi hive as $hn, but not checked in (pick 8)." }
@@ -217,10 +327,8 @@ function Join-Hive {
   Set-EnvValue 'LOYD_HIVE_URL' 'https://hihilabs.xyz/workers'
   Set-EnvValue 'LOYD_HIVE_NAME' $name
   Set-EnvValue 'LOYD_HIVE_KEY' $key; $key = $null
-  if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
-    $gpu = (& nvidia-smi --query-gpu=name --format=csv,noheader 2>$null | Select-Object -First 1)
-    if ($gpu) { Set-EnvValue 'LOYD_HIVE_GPU' $gpu }
-  }
+  $gpu = Get-EnvValue 'LOYD_GPU_NAME'
+  if ((Get-GpuNow) -ne 'cpu' -and $gpu) { Set-EnvValue 'LOYD_HIVE_GPU' $gpu } else { Remove-EnvValue 'LOYD_HIVE_GPU' }
   $prof = Get-EnvValue 'COMPOSE_PROFILES'
   if ((",$prof,") -notlike '*,hive,*') { if ($prof) { Set-EnvValue 'COMPOSE_PROFILES' "$prof,hive" } else { Set-EnvValue 'COMPOSE_PROFILES' 'hive' } }
   Say 'Starting the hive link...'
@@ -263,10 +371,10 @@ function Show-Menu {
       '1' { Compose exec loyd loyd; Pause-HiHi }
       '2' { $q = Read-Host 'Ask'; if ($q) { Compose exec loyd loyd $q }; Pause-HiHi }
       '3' { Show-Connect; Pause-HiHi }
-      '4' { if (Get-LoydCode) { Compose up -d --build; Ok 'Updated.' }; Pause-HiHi }
+      '4' { if (Get-LoydCode) { Update-Card; Compose up -d --build; Ok 'Updated.' }; Pause-HiHi }
       '5' { Say 'Ctrl-C to go back.'; Compose logs -f --tail 50 }
       '6' { Compose stop; Ok "Stopped. His memory stays in $Stack\data."; Pause-HiHi }
-      '7' { Compose up -d; Ok 'Started.'; Pause-HiHi }
+      '7' { if ((Get-GpuNow) -eq 'windows') { $null = Start-WindowsOllama }; Compose up -d; Ok 'Started.'; Pause-HiHi }
       '8' { if (Get-EnvValue 'LOYD_HIVE_NAME') { Leave-Hive } else { Join-Hive }; Pause-HiHi }
       default { if ($k -eq 'q' -or $k -eq 'Q' -or $k -eq '') { return } }
     }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One command to a working Loyd: ./up.sh
-# Makes .env with a fresh token (first run only), uses the GPU if Docker can see one,
+# Makes .env with a fresh token (first run only), uses an NVIDIA, AMD or Intel Arc card if
+# Docker can reach one (./gpu.sh decides; LOYD_GPU=cpu|nvidia|amd|vulkan overrides),
 # builds and starts Loyd and his local model, then checks he answers.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
@@ -18,12 +19,17 @@ if [ ! -f .env ]; then
   umask 077
   sed "s/^LOYD_MCP_TOKENS=owner:o:CHANGE_ME$/LOYD_MCP_TOKENS=owner:o:${token}/" env.example > .env
   unset token
-  if grep -q nvidia <<<"$(docker info --format '{{json .Runtimes}}' 2>/dev/null)"; then
-    echo "COMPOSE_FILE=docker-compose.yml:compose.gpu.yml" >> .env
-    say "NVIDIA GPU found: the model will run on it."
-  else
-    say "No GPU that Docker can use: the model runs on the CPU (slower, same answers)."
-  fi
+  kind="$(./gpu.sh kind)"; card="$(./gpu.sh name "$kind")"
+  echo "LOYD_GPU=$kind" >> .env
+  [ -n "$card" ] && echo "LOYD_GPU_NAME=$card" >> .env
+  files="$(./gpu.sh files "$kind")"
+  [ -n "$files" ] && echo "COMPOSE_FILE=$files" >> .env
+  case "$kind" in
+    nvidia) say "NVIDIA card found${card:+ ($card)}: the model will run on it." ;;
+    amd)    say "AMD card found${card:+ ($card)}: the model runs on it through AMD's ROCm driver." ;;
+    vulkan) say "Graphics card found${card:+ ($card)}: the model runs on it through Vulkan." ;;
+    *)      say "No graphics card that Docker can use: the model runs on the CPU (slower, same answers)." ;;
+  esac
   say "Made .env with your own token. See it with:  grep LOYD_MCP_TOKENS $(pwd)/.env"
 fi
 grep -q 'owner:o:CHANGE_ME' .env && die ".env still has CHANGE_ME as the token: put one in (openssl rand -hex 24)."
