@@ -15,6 +15,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.request
 
 import gpumode
@@ -187,8 +188,16 @@ class LoydAgent:
     def _post(self, payload):
         req = urllib.request.Request(self.url, data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            return json.loads(r.read())
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            # Say what the server said ("model 'x' not found, try pulling it first"), not just 404.
+            try:
+                body = e.read().decode("utf-8", "replace").strip()
+            except Exception:
+                body = ""
+            raise RuntimeError(f"{self.api} server at {self.url} answered {e.code}: {body[:300] or e.reason}") from None
 
     def _chat_openai(self, messages, tools):
         """One turn on an OpenAI-style server. The loop keeps Ollama-shaped messages;
