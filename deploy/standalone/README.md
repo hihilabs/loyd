@@ -54,6 +54,10 @@ Try: `docker compose exec loyd loyd "what projects do you know about?"`
   `OLLAMA_URL=http://<host>:<port>` and `OLLAMA_AI_MODEL=<its model name>`.
 - `LOYD_LLM_THINK=off` (the default here) asks thinking models to answer straight away,
   which is several times faster on a CPU.
+- How fast: on 8 CPU cores (Tokyo7, 2026-12-21) `qwen3.5:4b` took 1.5 to 2 minutes per
+  question, each one using two to four tools, and got all four test questions right
+  (projects, disk, saving a memory, recalling it). A GPU is many times faster. Through MCP
+  your Claude or opencode does the thinking, so memory and tools answer at once either way.
 
 ## Let Loyd look at this machine
 

@@ -6,8 +6,9 @@
 # Multi-arch base (amd64 and arm64); holds no keys: tokens come from the env at run time.
 FROM python:3.12-slim
 
+# procps: `free` and `uptime` for the ops kit when Loyd checks his own container (2026-12-22)
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-client \
+ && apt-get install -y --no-install-recommends openssh-client procps \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/loyd
