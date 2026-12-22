@@ -65,7 +65,10 @@ DOCKER=(docker)
 docker_ok() { "${DOCKER[@]}" info >/dev/null 2>&1; }
 dc() { (cd "$STACK" && "${DOCKER[@]}" compose "$@"); }
 # Quick look: never reads the terminal, gives up after 15 s.
-dq() { (cd "$STACK" && timeout 15 "${DOCKER[@]}" compose "$@" </dev/null 2>/dev/null); }
+dq() {
+  local d=("${DOCKER[@]}"); [ "${d[0]}" = sudo ] && d=(sudo -n docker)   # never a hidden password prompt
+  (cd "$STACK" && timeout 15 "${d[@]}" compose "$@" </dev/null 2>/dev/null)
+}
 # `docker compose exec -T` can sit reading the terminal after the command ends on some
 # Compose versions (seen on binsky-box 2026-12-21), so status checks never give it stdin.
 
@@ -99,6 +102,13 @@ need_docker() {
     ask "Install it (sudo apt install docker-compose-v2)?" && sudo apt-get install -y docker-compose-v2
     "${DOCKER[@]}" compose version >/dev/null 2>&1 || { bad "Hi Hi needs 'docker compose'."; return 1; }
   }
+  if [ "${DOCKER[0]}" = sudo ]; then
+    if id -nG "$(id -un)" | grep -qw docker || ! getent group docker | grep -qw "$(id -un)"; then :; else
+      say "You're in the docker group, but this login started before that. Log out and back in once and Hi Hi stops needing sudo."
+    fi
+    say "Using sudo for Docker this time."
+    sudo -v || { bad "sudo didn't accept the password."; return 1; }
+  fi
   ok "Docker is ready."
 }
 
@@ -172,7 +182,9 @@ install_loyd() {
 installed() { [ -f "$STACK/.env" ] && dq ps --services --status running | grep -qx loyd; }
 
 status() {
-  dq ps --format '{{.Service}}\t{{.Status}}' | sed 's/^/  /'
+  local ps; ps="$(dq ps --format '{{.Service}}\t{{.Status}}' | sed 's/^/  /')"
+  printf '\r\033[K'                                   # wipe "Checking on Loyd…"
+  if [ -n "$ps" ]; then echo "$ps"; else warn "Docker didn't answer within 15 s."; fi
   local m; m="$(sed -n 's/^OLLAMA_AI_MODEL=//p' "$STACK/.env" | tail -1)"
   if dq ps --services --status running | grep -qx ollama; then
     if dq exec -T ollama ollama list | grep -q "^${m%%:*}"; then ok "Model $m is downloaded."
@@ -201,6 +213,7 @@ MSG
 menu() {
   while true; do
     banner
+    printf '%s\r' "$(c 2 'Checking on Loyd…')"
     status
     echo
     echo "  $(c 1 1)  Talk to Loyd"
