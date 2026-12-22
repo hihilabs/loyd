@@ -85,8 +85,9 @@ He stays read-only unless you set `LOYD_MODE=operator`, and every write asks fir
 In the hive, Hi Hi can send this Loyd work, from the Hi Hi website on your phone too, and
 the box shows up among Hi Hi's machines. He keeps his own memory and his own model.
 
-1. In Hi Hi, add this machine as a worker (Workers, add a machine; or Your access, Lend my
-   GPU). Hi Hi shows a config block once.
+1. In Hi Hi, add this machine as a worker. Hi Hi shows a config block once. Hi Hi's own
+   machines: Workers, add a machine (any work, Loyd's chats too). A friend's machine: Your
+   access, Lend my GPU (only the shared work of the project it is lent to).
 2. In the Hi Hi app pick **Join the Hi Hi hive** and give it `WORKER_NAME` and
    `HIHI_WORKER_KEY` from that block. Without the app, put these in `.env` and run
    `docker compose up -d`:

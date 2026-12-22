@@ -204,7 +204,8 @@ function Join-Hive {
   Write-Host ''
   Write-Host '  Joining the Hi Hi hive lets Hi Hi send this Loyd work (from your phone too), and'
   Write-Host '  shows this computer in the hive. He keeps his own memory and model.'
-  Write-Host '  1. In Hi Hi, add this machine as a worker (Workers, or Your access, Lend my GPU).'
+  Write-Host '  1. In Hi Hi, add this machine as a worker. Your own: Workers, add a machine.'
+  Write-Host "     Someone else's: Your access, Lend my GPU (only that project's shared work)."
   Write-Host '  2. From the config block Hi Hi shows, give me WORKER_NAME and HIHI_WORKER_KEY.'
   Write-Host ''
   $name = Read-Host 'WORKER_NAME'

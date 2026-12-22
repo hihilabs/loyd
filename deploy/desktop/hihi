@@ -265,8 +265,9 @@ join_hive() {
   Joining the Hi Hi hive lets Hi Hi send this Loyd work (from your phone too), and
   shows this box in the hive. He keeps his own memory and model.
 
-  1. In Hi Hi, add this machine as a worker: Workers, then add a machine
-     (or Your access, then Lend my GPU). Hi Hi shows a config block once.
+  1. In Hi Hi, add this machine as a worker. Your own machine: Workers, add a
+     machine (it can take any work, Loyd's chats too). Someone else's: Your access,
+     Lend my GPU (only that project's shared work). Hi Hi shows a config block once.
   2. From that block, give me WORKER_NAME and HIHI_WORKER_KEY below.
      The key stays in $STACK/.env and is never shown again.
 

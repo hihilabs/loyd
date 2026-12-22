@@ -74,6 +74,9 @@ In the hive, Hi Hi can send this Loyd work (from your phone too), and the machin
 among Hi Hi's machines. He keeps his own memory and model.
 
 1. In Hi Hi, add the machine as a worker. Hi Hi shows a config block once.
+   - **Hi Hi's own machines:** Workers, add a machine. It can take any work, Loyd's chats too.
+   - **A friend's machine:** Your access, Lend my GPU. It takes only the shared work of the
+     project it is lent to, never private work or Loyd's own chats.
 2. In the Hi Hi app, pick 8 and give it `WORKER_NAME` and `HIHI_WORKER_KEY` from that block.
 3. The menu then says "In the Hi Hi hive as <name>".
 
