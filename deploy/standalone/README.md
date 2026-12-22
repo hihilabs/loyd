@@ -33,6 +33,17 @@ the terminal chat works once the download ends.
 
 Try: `docker compose exec loyd loyd "what projects do you know about?"`
 
+## Or click an icon (Ubuntu desktop)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/desktop/install.sh | bash
+```
+
+This puts **Hi Hi** in your app grid (no sudo). Click it: the first time it checks Docker
+and the NVIDIA container toolkit and offers to install what is missing (asking before every
+`sudo`), then starts Loyd. After that it opens a menu: talk to Loyd, ask one thing, how to
+connect, update, logs, stop, start.
+
 ## Connect a client
 
 - **opencode, VS Code, Claude Code, Claude Desktop**: add a remote MCP server at

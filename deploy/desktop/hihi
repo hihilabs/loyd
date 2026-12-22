@@ -54,15 +54,18 @@ need_docker() {
     fi
   fi
   if ! docker_ok; then
-    if sudo -n true 2>/dev/null || groups | grep -qw sudo; then
-      warn "Your user can't use Docker yet."
-      if ask "Add $USER to the docker group (takes effect at your next login; this time Hi Hi uses sudo)?"; then
-        sudo usermod -aG docker "$USER"
+    local me; me="$(id -un)"
+    if [ -S /var/run/docker.sock ] && [ ! -w /var/run/docker.sock ]; then
+      warn "Your user ($me) isn't allowed to use Docker yet."
+      if ask "Add $me to the docker group (works from your next login; this time Hi Hi uses sudo)?"; then
+        sudo usermod -aG docker "$me"
       fi
       DOCKER=(sudo docker)
-      docker_ok || { bad "Docker isn't running: sudo systemctl start docker"; return 1; }
-    else
-      bad "Docker isn't reachable for $USER."; return 1
+    fi
+    if ! docker_ok; then
+      warn "Docker isn't running."
+      ask "Start it (sudo systemctl enable --now docker)?" && sudo systemctl enable --now docker
+      docker_ok || { bad "Docker still isn't answering. Try: sudo systemctl status docker"; return 1; }
     fi
   fi
   "${DOCKER[@]}" compose version >/dev/null 2>&1 || {

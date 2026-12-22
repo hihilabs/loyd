@@ -21,6 +21,7 @@ ships, add a row here in the same change.
 | never use the cloud at all | `LOYD_BRAIN_POLICY=local-only` | `brain.py` |
 | run on a small device | `LOYD_PROFILE=pocket loyd` | `profiles/pocket.json` |
 | run a Loyd of my own, no Hi Hi needed | `deploy/standalone/up.sh`: own memory, own local model | `deploy/standalone/README.md` |
+| click an icon on an Ubuntu desktop to set up and run Loyd | `deploy/desktop/install.sh`, then **Hi Hi** in the app grid | `deploy/desktop/hihi` |
 | use llama.cpp, vLLM or LM Studio as the model | `LOYD_LLM_API=openai` | `loyd_core.py` |
 | use the tools with no model at all | `loyd --no-model`, or `/menu` and `/run` | `nomodel.py` |
 | share the GPU between vision and Loyd's big model | `/gpu status`, `/gpu offline`, `/gpu online` | `gpumode.py`, `scripts/gpu_mode.sh` |
