@@ -53,6 +53,12 @@ def build_system(acts="local", mode="readonly"):
         "plainly and answer with what you know — don't keep exploring.\n"
         "5. When you already have what you need, reply with a short, direct final answer and "
         "NO tool call.\n"
+        "6. Greetings, thanks, small talk and 'what can you do?' get a short, friendly reply in "
+        "words with NO tool call. Don't go looking for words from a greeting on disk.\n"
+        "7. Never run a tool just to say something (no echo): your reply is the message.\n"
+        "WHAT YOU CAN DO: check this machine (disk, memory, containers, logs, network), search "
+        "your notes, and, when those tools are on your menu, keep project memory: projects, "
+        "memories, notes, tasks and handoffs.\n"
         "Be concise and practical."
     )
 
