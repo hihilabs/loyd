@@ -9,6 +9,7 @@
 #   HIHI_HOME    where Hi Hi keeps Loyd (default ~/.local/share/hihi)
 #   HIHI_BRANCH  which Loyd branch to run (default main)
 #   HIHI_REPO    default https://github.com/hihilabs/loyd.git
+[ -n "${HIHI_DEBUG:-}" ] && { exec 2>>"${TMPDIR:-/tmp}/hihi-debug.log"; set -x; }   # HIHI_DEBUG=1 hihi: trace to /tmp/hihi-debug.log
 set -u   # no pipefail: many checks are `cmd | grep -q`, which pipefail can turn false at random
 
 HIHI_HOME="${HIHI_HOME:-$HOME/.local/share/hihi}"
@@ -63,6 +64,8 @@ trap 'unpin' WINCH     # resized: the next banner pins again at the new size
 DOCKER=(docker)
 docker_ok() { "${DOCKER[@]}" info >/dev/null 2>&1; }
 dc() { (cd "$STACK" && "${DOCKER[@]}" compose "$@"); }
+# Quick look: never reads the terminal, gives up after 15 s.
+dq() { (cd "$STACK" && timeout 15 "${DOCKER[@]}" compose "$@" </dev/null 2>/dev/null); }
 # `docker compose exec -T` can sit reading the terminal after the command ends on some
 # Compose versions (seen on binsky-box 2026-12-21), so status checks never give it stdin.
 
@@ -166,14 +169,13 @@ install_loyd() {
   if [ "${DOCKER[0]}" = sudo ]; then (cd "$STACK" && sudo ./up.sh); else (cd "$STACK" && ./up.sh); fi
 }
 
-installed() { [ -f "$STACK/.env" ] && dc ps --services --status running 2>/dev/null | grep -qx loyd; }
+installed() { [ -f "$STACK/.env" ] && dq ps --services --status running | grep -qx loyd; }
 
 status() {
-  dc ps --format '{{.Service}}\t{{.Status}}' </dev/null 2>/dev/null | sed 's/^/  /'
+  dq ps --format '{{.Service}}\t{{.Status}}' | sed 's/^/  /'
   local m; m="$(sed -n 's/^OLLAMA_AI_MODEL=//p' "$STACK/.env" | tail -1)"
-  if dc ps --services --status running 2>/dev/null | grep -qx ollama; then
-    if (cd "$STACK" && timeout 15 "${DOCKER[@]}" compose exec -T ollama ollama list </dev/null 2>/dev/null) \
-         | grep -q "^${m%%:*}"; then ok "Model $m is downloaded."
+  if dq ps --services --status running | grep -qx ollama; then
+    if dq exec -T ollama ollama list | grep -q "^${m%%:*}"; then ok "Model $m is downloaded."
     else warn "Model $m is still downloading: chat works once it's done."; fi
   fi
   grep -q compose.gpu.yml "$STACK/.env" && ok "Running on the GPU." || say "Running on the CPU."
@@ -227,8 +229,8 @@ menu() {
 main() {
   banner
   need_docker || { pause; exit 1; }
-  if [ -f "$STACK/.env" ] && dc ps -a --services 2>/dev/null | grep -qx loyd; then
-    installed || { say "Loyd is stopped. Starting him…"; dc up -d >/dev/null 2>&1; }
+  if [ -f "$STACK/.env" ] && dq ps -a --services | grep -qx loyd; then
+    installed || { say "Loyd is stopped. Starting him…"; dc up -d </dev/null >/dev/null 2>&1; }
     menu
   fi
   say "First time here: setting up a Loyd of your own."
