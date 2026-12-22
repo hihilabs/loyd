@@ -2,6 +2,12 @@
 # Start with ./up.sh (makes .env with a token, picks GPU or CPU, then `docker compose up -d`).
 # Runs on any Linux box or Proxmox VM, amd64 or arm64. Setup and options: README.md here.
 name: loyd-standalone
+x-loyd-env: &loyd-env
+  LOYD_PROFILE: standalone
+  LOYD_BRAIN_DB: /root/.loyd/brain.db
+  LOYD_AUDIT_LOG: /root/.loyd/audit.jsonl
+  LOYD_KB_BUILTIN: "off"
+  LOYD_KB_DIRS: /root/.loyd/notes
 services:
   loyd:
     build: ../..
@@ -31,6 +37,30 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+
+  # In the Hi Hi hive (optional, `Join the Hi Hi hive` in the Hi Hi app, or README): checks in
+  # with Hi Hi as a worker node and answers its ai_task jobs with this box's model.
+  # On with COMPOSE_PROFILES=ollama,hive and LOYD_HIVE_URL/NAME/KEY in .env.
+  hive:
+    profiles: ["hive"]
+    image: loyd:standalone
+    restart: unless-stopped
+    env_file: .env
+    environment: *loyd-env
+    command: ["python", "hivenode.py"]
+    volumes:
+      - ./data:/root/.loyd
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      disable: true
+    depends_on:
+      - loyd
 
   # The bundled local model server. Off with COMPOSE_PROFILES= in .env when you bring your
   # own (llama.cpp's llama-server, Basalt, vLLM, LM Studio: set LOYD_LLM_API=openai).

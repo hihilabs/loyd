@@ -26,6 +26,7 @@ ships, add a row here in the same change.
 | use the tools with no model at all | `loyd --no-model`, or `/menu` and `/run` | `nomodel.py` |
 | share the GPU between vision and Loyd's big model | `/gpu status`, `/gpu offline`, `/gpu online` | `gpumode.py`, `scripts/gpu_mode.sh` |
 | read or write hihilabs project memory | the brain tools (`project_brief`, `create_project_memory`, …) | `hihibrain.py`, `MCP.md` |
+| have Hi Hi send work to a Loyd on another box | `hivenode.py` (the `hive` service, or **Join the Hi Hi hive** in the app) | `deploy/standalone/README.md` |
 | keep project memory on this box instead | `LOYD_BRAIN_DB=<file>`: the same tools in SQLite | `localbrain.py` |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
 | audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
@@ -87,6 +88,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `gpumode.py`, `scripts/gpu_mode.sh` | GPU sharing between vision and Loyd |
 | `hihibrain.py` | pass-through to hihilabs project memory (the hive) |
 | `localbrain.py` | the same memory tools on this box, in SQLite (standalone) |
+| `hivenode.py` | a standalone Loyd checking in with Hi Hi as a worker and answering its ai_task jobs |
 | `auditkit.py`, `audits/` | scoped network audits |
 | `deploy/`, `install.sh` | safe deploy script, service file, CLI installer |
 | `deploy/standalone/` | one-command Loyd of his own: compose file, start script, setup |

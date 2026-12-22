@@ -82,16 +82,33 @@ He stays read-only unless you set `LOYD_MODE=operator`, and every write asks fir
 
 ## Join the Hi Hi hive (optional)
 
-A hive member keeps his memory in Hi Hi with everyone else's instead of `data/brain.db`.
+In the hive, Hi Hi can send this Loyd work, from the Hi Hi website on your phone too, and
+the box shows up among Hi Hi's machines. He keeps his own memory and his own model.
 
-1. A Hi Hi admin gives you a brain key for this box. Put it in `ssh/hihilabs_brain`.
-2. Set `LOYD_BRAIN_CMD` in `.env` (the line is in `env.example`), then `docker compose up -d`.
-3. `docker compose exec loyd loyd "/run list_projects"` should now show Hi Hi's projects.
+1. In Hi Hi, add this machine as a worker (Workers, add a machine; or Your access, Lend my
+   GPU). Hi Hi shows a config block once.
+2. In the Hi Hi app pick **Join the Hi Hi hive** and give it `WORKER_NAME` and
+   `HIHI_WORKER_KEY` from that block. Without the app, put these in `.env` and run
+   `docker compose up -d`:
+   ```
+   LOYD_HIVE_URL=https://hihilabs.xyz/workers
+   LOYD_HIVE_NAME=<WORKER_NAME>
+   LOYD_HIVE_KEY=<HIHI_WORKER_KEY>
+   COMPOSE_PROFILES=ollama,hive
+   ```
+3. `docker compose logs hive` says "checked in with Hi Hi".
 
-While `LOYD_BRAIN_CMD` is set Loyd uses only the hive, even when it is unreachable, so he
-never keeps two memories at once. `data/brain.db` is left as it was. To carry what he
-learned on his own, `docker compose exec loyd python localbrain.py export > data/export.json`
-writes it all as JSON. To leave the hive, remove the line and start again.
+The `hive` container speaks the same worker protocol as Hi Hi's GPU workers and takes only
+`ai_task` jobs: a chat round (Hi Hi runs the tools, this box's model answers) or a one-shot
+question (Loyd answers with his own tools, read-only). It never takes update or restart
+commands from Hi Hi; you update the box yourself. To leave, pick **Leave the Hi Hi hive**,
+and press Stop lending in Hi Hi so the key stops working.
+
+**Sharing memory with Hi Hi** is a separate step: with a brain key from a Hi Hi admin in
+`ssh/hihilabs_brain`, set `LOYD_BRAIN_CMD` (the line is in `env.example`). Loyd then uses
+Hi Hi's project memory instead of `data/brain.db`, even when Hi Hi is unreachable, so he
+never keeps two memories. `docker compose exec loyd python localbrain.py export >
+data/export.json` writes what he learned on his own as JSON.
 
 ## Day to day
 

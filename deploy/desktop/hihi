@@ -230,6 +230,9 @@ status() {
   fi
   grep -q compose.gpu.yml "$STACK/.env" && ok "Running on the GPU." || say "Running on the CPU."
   local p; p="$(sed -n 's/^LOYD_PORT=//p' "$STACK/.env" | tail -1)"
+  local hn; hn="$(sed -n 's/^LOYD_HIVE_NAME=//p' "$STACK/.env" | tail -1)"
+  if [ -n "$hn" ] && running hive; then ok "In the Hi Hi hive as $hn."
+  elif [ -n "$hn" ]; then warn "Set up for the Hi Hi hive as $hn, but not checked in (pick 8)."; fi
   say "MCP: http://127.0.0.1:${p:-8848}/mcp/"
   say "Memory: $STACK/data/brain.db"
 }
@@ -249,6 +252,59 @@ connect_info() {
 MSG
 }
 
+env_set() {   # env_set KEY VALUE: replace or add one line in .env, keeping it private
+  local f="$STACK/.env" tmp; tmp="$(mktemp "$STACK/.env.XXXX")"
+  grep -v "^$1=" "$f" > "$tmp"; printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  chmod 600 "$tmp"; mv "$tmp" "$f"
+}
+env_del() { local f="$STACK/.env" tmp; tmp="$(mktemp "$STACK/.env.XXXX")"; grep -v "^$1=" "$f" > "$tmp"; chmod 600 "$tmp"; mv "$tmp" "$f"; }
+
+join_hive() {
+  cat <<MSG
+
+  Joining the Hi Hi hive lets Hi Hi send this Loyd work (from your phone too), and
+  shows this box in the hive. He keeps his own memory and model.
+
+  1. In Hi Hi, add this machine as a worker: Workers, then add a machine
+     (or Your access, then Lend my GPU). Hi Hi shows a config block once.
+  2. From that block, give me WORKER_NAME and HIHI_WORKER_KEY below.
+     The key stays in $STACK/.env and is never shown again.
+
+MSG
+  local name key gpu
+  read -r -p "$(c 36 'WORKER_NAME: ')" name </dev/tty
+  [[ "$name" =~ ^[A-Za-z0-9._-]{2,64}$ ]] || { bad "That name doesn't look right."; return 1; }
+  read -r -s -p "$(c 36 'HIHI_WORKER_KEY (hidden): ')" key </dev/tty; echo
+  [[ "$key" =~ ^[A-Fa-f0-9]{32,128}$ ]] || { bad "That key doesn't look right (it's a long hex string)."; key=""; return 1; }
+  env_set LOYD_HIVE_URL "${HIHI_HIVE_URL:-https://hihilabs.xyz/workers}"
+  env_set LOYD_HIVE_NAME "$name"
+  env_set LOYD_HIVE_KEY "$key"; key=""
+  if command -v nvidia-smi >/dev/null 2>&1 && gpu="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)" && [ -n "$gpu" ]; then
+    env_set LOYD_HIVE_GPU "$gpu"
+  fi
+  local prof; prof="$(sed -n 's/^COMPOSE_PROFILES=//p' "$STACK/.env" | tail -1)"
+  [[ ",$prof," == *,hive,* ]] || env_set COMPOSE_PROFILES "${prof:+$prof,}hive"
+  say "Starting the hive link…"
+  dc up -d hive </dev/null >/dev/null 2>&1
+  local i
+  for i in $(seq 1 20); do
+    if dq logs hive | grep -q "checked in with Hi Hi"; then ok "Checked in with Hi Hi as $name."; return 0; fi
+    if dq logs hive | grep -q "heartbeat refused"; then bad "Hi Hi refused the name or key. Pick 8 to try again."; return 1; fi
+    sleep 1
+  done
+  warn "No check-in yet. Pick 5 to watch the logs."
+}
+
+leave_hive() {
+  ask "Leave the Hi Hi hive? This box stops taking Hi Hi's work; Loyd and his memory stay." || return 0
+  dc stop hive </dev/null >/dev/null 2>&1; dc rm -f hive </dev/null >/dev/null 2>&1
+  local prof; prof="$(sed -n 's/^COMPOSE_PROFILES=//p' "$STACK/.env" | tail -1)"
+  prof="$(tr ',' '\n' <<<"$prof" | grep -vx hive | paste -sd, -)"
+  env_set COMPOSE_PROFILES "$prof"
+  env_del LOYD_HIVE_KEY; env_del LOYD_HIVE_NAME; env_del LOYD_HIVE_URL; env_del LOYD_HIVE_GPU
+  ok "Left the hive. In Hi Hi you can also press Stop lending, or remove the machine, so its key stops working."
+}
+
 menu() {
   while true; do
     banner
@@ -261,6 +317,8 @@ menu() {
     echo "  $(c 1 5)  Watch the logs"
     echo "  $(c 1 6)  Stop Loyd"
     echo "  $(c 1 7)  Start Loyd"
+    if grep -q '^LOYD_HIVE_NAME=' "$STACK/.env"; then echo "  $(c 1 8)  Leave the Hi Hi hive"
+    else echo "  $(c 1 8)  Join the Hi Hi hive"; fi
     echo "  $(c 1 q)  Close"
     echo
     local k; read -r -p "$(c 36 'Pick one: ')" k </dev/tty
@@ -272,6 +330,7 @@ menu() {
       5) say "Ctrl-C to go back."; dc logs -f --tail 50 || true ;;
       6) dc stop && ok "Stopped. His memory stays in $STACK/data."; pause ;;
       7) dc up -d && ok "Started."; pause ;;
+      8) if grep -q '^LOYD_HIVE_NAME=' "$STACK/.env"; then leave_hive; else join_hive; fi; pause ;;
       q|Q|"") exit 0 ;;
     esac
   done
