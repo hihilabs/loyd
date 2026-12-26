@@ -1,0 +1,184 @@
+# A Loyd of your own
+
+One command gives you a working Loyd on any Linux box or Proxmox VM (amd64 or arm64):
+his own memory, his own local model, a sample project, and an MCP server your Claude,
+opencode or VS Code can connect to. No Hi Hi account, no cloud model, no API key.
+Joining the Hi Hi hive later is a setting, not a reinstall.
+
+## What you get
+
+| Part | Where it lives | Notes |
+|---|---|---|
+| **Memory**: projects, memories, notes, tasks, handoffs, gaps | `data/brain.db` (SQLite) | Same tool names as Hi Hi (`project_brief`, `create_project_memory`, `log_handoff`, …). Starts with a sample project. |
+| **Local model** | the `ollama` container, models in `models/` | `qwen3.5:4b` (3.3 GB) by default. Runs on the CPU; uses an NVIDIA, AMD Radeon or Intel Arc card if Docker can reach one (below). |
+| **Tools** | inside Loyd's container | notes search, read-only shell, `ops` and `netdiag` kits. Read-only by default. |
+| **MCP server** | `http://127.0.0.1:8848/mcp/` | Bearer token from `.env`. Every call goes in `data/audit.jsonl`. |
+| **Terminal chat** | `docker compose exec loyd loyd` | Talks to the local model only, never the cloud. |
+| **Window** | `http://127.0.0.1:8849/` | Projects, a terminal and Loyd, on this computer or your phone (below). |
+| **Your notes** | `data/notes/*.md` | Loyd searches them with `search_kb`. |
+
+## Start it
+
+You need Docker with the Compose plugin. Then:
+
+```bash
+git clone https://github.com/hihilabs/loyd.git
+cd loyd/deploy/standalone
+./up.sh
+```
+
+`up.sh` makes `.env` with a fresh token (only the first time), adds the graphics card if
+Docker can use one (see Graphics cards), builds and starts everything, and checks Loyd answers. The model downloads in the
+background: `docker compose logs -f model-pull` shows it. Memory and MCP work right away;
+the terminal chat works once the download ends.
+
+Try: `docker compose exec loyd loyd "what projects do you know about?"`
+
+## Or click an icon (Ubuntu desktop)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/desktop/install.sh | bash
+```
+
+This puts **Hi Hi** in your app grid (no sudo). Click it: the first time it checks Docker
+(and NVIDIA's container toolkit, for an NVIDIA card) and offers to install what is missing (asking before every
+`sudo`), then starts Loyd. After that it opens a menu: talk to Loyd, ask one thing, how to
+connect, update, logs, stop, start.
+
+## Graphics cards
+
+`gpu.sh` picks how the model reaches the card, and `up.sh` and the Hi Hi app write the
+choice to `.env` (`LOYD_GPU`, `LOYD_GPU_NAME`, `COMPOSE_FILE`):
+
+| Card | How | Compose file | Needs on the host |
+|---|---|---|---|
+| NVIDIA | CUDA | `compose.cdi.yml` when Docker lists `nvidia.com/gpu=all`, else `compose.gpu.yml` | NVIDIA driver + NVIDIA container toolkit |
+| AMD Radeon RX 6800 and newer, with ROCm | Ollama's ROCm build (`ollama/ollama:rocm`) | `compose.amd.yml` | AMD's ROCm driver (`/dev/kfd` exists) |
+| Other AMD Radeon, or AMD without ROCm | Vulkan | `compose.vulkan.yml` | nothing: Linux's own driver |
+| Intel Arc | Vulkan | `compose.vulkan.yml` | nothing: Linux's own driver |
+| none, or the graphics built into a CPU | CPU | none | nothing |
+
+With `compose.gpu.yml`, a systemd reload (Ubuntu updates do one) can take the card away from a
+running container, and the model then falls back to the CPU: Stop and Start Loyd to get it back.
+`compose.cdi.yml` avoids that. An older install moves to it on Update in the Hi Hi app.
+
+Force a choice with `LOYD_GPU=cpu|nvidia|amd|vulkan ./up.sh` on a new install. In the Hi Hi
+app, Update (pick 4) looks again and offers a card that became usable (say ROCm was
+installed). Two cards on one box? Pick the Vulkan one by number with
+`GGML_VK_VISIBLE_DEVICES` in `compose.vulkan.yml`. Fedora and other SELinux systems may need
+`sudo setsebool container_use_devices=1` for AMD. A Proxmox VM needs the card passed through
+to it first.
+
+On Windows, Docker Desktop lends containers NVIDIA cards only, so the Hi Hi app runs the
+model in Ollama for Windows for an AMD Radeon or Intel Arc card (it offers to install it)
+and points Loyd at `http://host.docker.internal:11434`.
+
+## The window, on this computer and your phone
+
+`hihi-window` (or the **Hi Hi Window** icon) opens it signed in, as an app of its own
+(`deploy/desktop/hihi-app`: GTK and WebKitGTK, which Ubuntu desktops normally have). Where
+those are missing it opens in a browser and says what to install; `HIHI_BROWSER=1` always
+uses the browser. Without a desktop:
+`docker compose exec gui python gui.py code` prints a one-time code for
+`http://127.0.0.1:8849/`. Your Loyd token signs in too.
+
+- **Left:** projects on this computer, in Hi Hi if this box joined its memory
+  (`LOYD_BRAIN_CMD`), and on every machine you connect.
+- **Middle:** a terminal for each project or machine. Plain text asks Loyd, who already
+  knows the open project. `Ctrl+J` or `!` runs a shell command. `/` lists the rest.
+- **Right:** the project's hard stops, tasks, memory and notes.
+
+**Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
+The token is kept in `data/gui-places.json`, readable only by you. Give this window a
+read-only (`r`) token if you only want to look.
+
+**On a phone:** run `hihi-window phone` once. It needs Tailscale on this computer and the
+phone, turns on a private https address, and shows a QR code. In Chrome, Add to Home screen
+keeps it as an app. Later phones: the window's Phone button.
+
+What it will and won't do: anything that changes a machine is shown first and waits for your
+yes. On other machines Loyd himself can only look. The shell acts where Loyd's tools act:
+inside his container, unless `LOYD_REMOTE` points him at a machine. Each command runs on its
+own, so full-screen programs (vim, top) don't work. Loyd in the window is always the local
+model, never the cloud. If Hi Hi shows no projects, `LOYD_BRAIN_CMD` isn't set: joining the
+hive as a worker does not share them.
+
+## Connect a client
+
+- **opencode, VS Code, Claude Code, Claude Desktop**: add a remote MCP server at
+  `http://127.0.0.1:8848/mcp/` with the header `Authorization: Bearer <token>`.
+  `grep LOYD_MCP_TOKENS .env` shows the token (the part after `owner:o:`).
+- **From another machine**: set `LOYD_BIND=0.0.0.0` in `.env` and `docker compose up -d`,
+  ideally only on Tailscale. The token is the key: keep it in a password manager.
+- **claude.ai and the Claude apps**: they need a public https address. Use
+  `tailscale funnel --bg 8848`, put that address in `LOYD_MCP_PUBLIC_URL`, then add a
+  custom connector at `https://<address>/mcp/` and paste the token on Loyd's sign-in page.
+
+## Choose the model
+
+- **Another Ollama model**: change `OLLAMA_AI_MODEL` in `.env`, then `docker compose up -d`.
+  Bigger models answer better and need more memory; measure first with
+  `scripts/eval_tools.py` (see `kb/tuning.md`).
+- **Your own model server** (llama.cpp's `llama-server`, vLLM, LM Studio, Basalt): set
+  `COMPOSE_PROFILES=` (empty, so the bundled Ollama stays off), `LOYD_LLM_API=openai`,
+  `OLLAMA_URL=http://<host>:<port>` and `OLLAMA_AI_MODEL=<its model name>`.
+- `LOYD_LLM_THINK=off` (the default here) asks thinking models to answer straight away,
+  which is several times faster on a CPU.
+- `LOYD_NUM_CTX` is the context window, 16384 here. Tools that can't work from his
+  container stay off his menu (`LOYD_HIDE_MISSING=on`) unless `LOYD_REMOTE` points him at a
+  machine: docker and tmux, and the ones that would describe the container instead of your
+  machine (its addresses, neighbors, open ports). Ping, trace, DNS, web and certificate checks
+  work out of the box.
+- How fast: on 8 CPU cores (Tokyo7, 2026-12-21) `qwen3.5:4b` took 1.5 to 2 minutes per
+  question, each one using two to four tools, and got all four test questions right
+  (projects, disk, saving a memory, recalling it). A GPU is many times faster. Through MCP
+  your Claude or opencode does the thinking, so memory and tools answer at once either way.
+
+## Let Loyd look at this machine
+
+Out of the box Loyd acts inside his own container, so "how full is the disk" answers for
+the container. To have him check the machine itself (disk, containers, logs), give him one
+SSH key that only works here, as in `deploy/box/README.md` step 2: put the key and a
+`config` in `ssh/`, add the public key to root's `authorized_keys`, then set
+`LOYD_REMOTE=root@host.docker.internal` in `.env` and `docker compose up -d`.
+
+He stays read-only unless you set `LOYD_MODE=operator`, and every write asks first.
+
+## Join the Hi Hi hive (optional)
+
+In the hive, Hi Hi can send this Loyd work, from the Hi Hi website on your phone too, and
+the box shows up among Hi Hi's machines. He keeps his own memory and his own model.
+
+1. In Hi Hi, add this machine as a worker. Hi Hi shows a config block once. Hi Hi's own
+   machines: Workers, add a machine (any work, Loyd's chats too). A friend's machine: Your
+   access, Lend my GPU (only the shared work of the project it is lent to).
+2. In the Hi Hi app pick **Join the Hi Hi hive** and give it `WORKER_NAME` and
+   `HIHI_WORKER_KEY` from that block. Without the app, put these in `.env` and run
+   `docker compose up -d`:
+   ```
+   LOYD_HIVE_URL=https://hihilabs.xyz/workers
+   LOYD_HIVE_NAME=<WORKER_NAME>
+   LOYD_HIVE_KEY=<HIHI_WORKER_KEY>
+   COMPOSE_PROFILES=ollama,hive
+   ```
+3. `docker compose logs hive` says "checked in with Hi Hi".
+
+The `hive` container speaks the same worker protocol as Hi Hi's GPU workers and takes only
+`ai_task` jobs: a chat round (Hi Hi runs the tools, this box's model answers) or a one-shot
+question (Loyd answers with his own tools, read-only). It never takes update or restart
+commands from Hi Hi; you update the box yourself. To leave, pick **Leave the Hi Hi hive**,
+and press Stop lending in Hi Hi so the key stops working.
+
+**Sharing memory with Hi Hi** is a separate step: with a brain key from a Hi Hi admin in
+`ssh/hihilabs_brain`, set `LOYD_BRAIN_CMD` (the line is in `env.example`). Loyd then uses
+Hi Hi's project memory instead of `data/brain.db`, even when Hi Hi is unreachable, so he
+never keeps two memories. `docker compose exec loyd python localbrain.py export >
+data/export.json` writes what he learned on his own as JSON.
+
+## Day to day
+
+- Stop: `docker compose down`. Update: `git pull && docker compose up -d --build`.
+- Back up: copy `data/`. That is everything he knows.
+- Start his memory over: stop, move `data/brain.db` away, start. `LOYD_BRAIN_SEED=off`
+  in `.env` skips the sample project.
+- Cut all access: change the token in `.env`, then `docker compose up -d`.

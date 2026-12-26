@@ -20,9 +20,15 @@ ships, add a row here in the same change.
 | work with no internet | nothing to do: it falls back to the local model | `brain.py`, `kb/pocket-loyd.md` |
 | never use the cloud at all | `LOYD_BRAIN_POLICY=local-only` | `brain.py` |
 | run on a small device | `LOYD_PROFILE=pocket loyd` | `profiles/pocket.json` |
+| run a Loyd of my own, no Hi Hi needed | `deploy/standalone/up.sh`: own memory, own local model | `deploy/standalone/README.md` |
+| click an icon on an Ubuntu desktop to set up and run Loyd | `deploy/desktop/install.sh`, then **Hi Hi** in the app grid | `deploy/desktop/hihi` |
+| use llama.cpp, vLLM or LM Studio as the model | `LOYD_LLM_API=openai` | `loyd_core.py` |
 | use the tools with no model at all | `loyd --no-model`, or `/menu` and `/run` | `nomodel.py` |
 | share the GPU between vision and Loyd's big model | `/gpu status`, `/gpu offline`, `/gpu online` | `gpumode.py`, `scripts/gpu_mode.sh` |
 | read or write hihilabs project memory | the brain tools (`project_brief`, `create_project_memory`, …) | `hihibrain.py`, `MCP.md` |
+| use an AMD Radeon or Intel Arc card (not just NVIDIA) | automatic: `deploy/standalone/gpu.sh` picks CUDA, ROCm, Vulkan or CPU | `deploy/standalone/README.md` (Graphics cards) |
+| have Hi Hi send work to a Loyd on another box | `hivenode.py` (the `hive` service, or **Join the Hi Hi hive** in the app) | `deploy/standalone/README.md` |
+| keep project memory on this box instead | `LOYD_BRAIN_DB=<file>`: the same tools in SQLite | `localbrain.py` |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
 | audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
 | add vetted commands for a project | write a kit | `kits.py`, any `kits/*.json` |
@@ -39,6 +45,7 @@ ships, add a row here in the same change.
 |---|---|---|---|
 | **CLI** | `loyd` | a model picks tools; you approve writes | daily use at a terminal or over SSH |
 | **MCP server** | `loyd_mcp.py` | Claude (apps, Desktop, VS Code) picks tools; per-user tokens, read-only or operator | using Loyd from a phone or another machine |
+| **Window** | `gui.py` | the local model picks tools; you approve changes | your projects, machines and Loyd on a desktop or a phone |
 | **No model** | `loyd --no-model` | you pick tools from a menu | no cloud, no GPU, or when you just know what you want |
 
 ## Which brain answers
@@ -75,15 +82,21 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `cli.py`, `nomodel.py` | the terminal app, and its no-model mode |
 | `loyd_core.py`, `claude_backend.py`, `brain.py` | the local agent loop, the Claude agent loop, the router between them |
 | `loyd_mcp.py` | the MCP server (OAuth, tokens, rate limit) |
+| `deploy/desktop/hihi-app` | shows the Hi Hi window as a desktop app, no browser needed; `hihi-window` starts it |
+| `gui.py`, `gui/` | the Hi Hi window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
 | `profiles.py`, `profiles/` | device profiles |
+| `gpuload.py` | "is the GPU busy?" without counting Loyd's own model |
 | `kb.py`, `kb/` | notes and runbooks, searched offline |
 | `audit.py`, `loydtrace.py` | what was run; what was asked and answered (opt-in) |
 | `evals/`, `scripts/eval_tools.py` | test tasks and the scorer for "did it pick the right tool" |
 | `judge.py`, `judge_questions.py` | typed judgments with probabilities |
 | `gpumode.py`, `scripts/gpu_mode.sh` | GPU sharing between vision and Loyd |
-| `hihibrain.py` | pass-through to hihilabs project memory |
+| `hihibrain.py` | pass-through to hihilabs project memory (the hive) |
+| `localbrain.py` | the same memory tools on this box, in SQLite (standalone) |
+| `hivenode.py` | a standalone Loyd checking in with Hi Hi as a worker and answering its ai_task jobs |
 | `auditkit.py`, `audits/` | scoped network audits |
 | `deploy/`, `install.sh` | safe deploy script, service file, CLI installer |
+| `deploy/standalone/` | one-command Loyd of his own: compose file, start script, setup; `deploy/standalone/gpu.sh` picks the graphics card |
 | `tests/` | the test suite (`python -m pytest -q tests/`) |
 
 ## Settings you will actually touch
@@ -96,6 +109,11 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `LOYD_KITS` | which kits to load, e.g. `ops,netdiag` |
 | `LOYD_TOOLS`, `LOYD_MAX_TOOLS` | trim and cap the tool menu |
 | `OLLAMA_AI_MODEL`, `OLLAMA_URL` | the local model and where it is served |
+| `LOYD_LLM_API` | `ollama` (default) or `openai` for llama.cpp, vLLM, LM Studio, Basalt |
+| `LOYD_LLM_THINK` | `off` asks a thinking model to answer straight away (faster on a CPU) |
+| `LOYD_NUM_CTX` | context window asked of Ollama, in tokens (8192; the standalone profile uses 16384) |
+| `LOYD_HIDE_MISSING` | `on` leaves tools off the menu when their program (docker, dig...) is not installed where Loyd runs, or they would describe his container |
+| `LOYD_BRAIN_DB` | Loyd's own memory file; ignored when `LOYD_BRAIN_CMD` joins the hive |
 | `LOYD_REMOTE` | act on another host over SSH |
 | `LOYD_NO_MODEL=1` | same as `--no-model` |
 | `LOYD_OFFLINE=1` | treat the cloud as unreachable |

@@ -1,0 +1,102 @@
+"""Loyd's own brain (localbrain.py): a standalone Loyd remembers things with no Hi Hi."""
+import importlib
+import json
+import subprocess
+import sys
+
+import pytest
+
+import localbrain as lb
+
+
+@pytest.fixture
+def brain(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOYD_BRAIN_DB", str(tmp_path / "brain.db"))
+    monkeypatch.delenv("LOYD_BRAIN_SEED", raising=False)
+    return lambda name, args=None, ro=False: json.loads(lb.call(name, args or {}, ro))
+
+
+def test_off_unless_a_db_is_set(monkeypatch):
+    monkeypatch.delenv("LOYD_BRAIN_DB", raising=False)
+    assert lb.install([], {}) == []
+
+
+def test_first_boot_has_a_sample_project(brain):
+    projects = brain("list_projects")["projects"]
+    assert [p["name"] for p in projects] == ["Getting started"]
+    b = brain("project_brief", {"project_id": projects[0]["id"]})
+    assert b["memory"][0]["title"] == "How Loyd's memory works" and b["hard_stops"] == []
+
+
+def test_empty_when_seed_is_off(brain, monkeypatch):
+    monkeypatch.setenv("LOYD_BRAIN_SEED", "off")
+    assert brain("list_projects")["projects"] == []
+
+
+def test_memory_same_title_updates_and_stops_show(brain):
+    pid = brain("create_project", {"name": "Garage"})["created"]
+    first = brain("create_project_memory", {"project_id": pid, "title": "Router", "content": "at .1"})
+    again = brain("create_project_memory", {"project_id": pid, "title": "Router", "content": "at .254"})
+    assert again["updated"] == first["created"]
+    brain("create_project_memory", {"project_id": pid, "title": "STOP: no reboots", "content": "kids on Plex"})
+    b = brain("project_brief", {"project_id": pid})
+    assert [s["title"] for s in b["hard_stops"]] == ["STOP: no reboots"]
+    assert brain("project_brief", {"project_id": pid, "expand": "router"})["expanded"]["content"] == "at .254"
+
+
+def test_read_only_may_take_notes_but_not_plant_a_stop(brain):
+    denied = lb.call("create_project_memory", {"project_id": 1, "title": "stop: halt", "content": "x"}, readonly=True)
+    assert denied.startswith("DENIED: a hard stop")
+    assert brain("create_project_note", {"project_id": 1, "text": "looked at disk"}, ro=True)["created"]
+
+
+def test_tasks_handoffs_gaps_and_search(brain):
+    tid = brain("create_task", {"project_id": 1, "title": "Back up the NAS", "priority": "high"})["created"]
+    assert brain("update_task", {"task_id": tid, "status": "doing"})["status"] == "doing"
+    assert brain("task_brief", {"task_id": tid})["task"]["status"] == "doing"
+    brain("log_handoff", {"project_id": 1, "title": "NAS backup half done", "agent": "loyd", "next": "verify restore"})
+    brain("log_gap", {"title": "no tool for SMART data", "project_id": 1})
+    assert brain("list_open_gaps")["open_gaps"][0]["title"] == "no tool for SMART data"
+    kinds = {r["kind"] for r in brain("search_history", {"query": "NAS"})["results"]}
+    assert kinds == {"task", "handoff"}
+
+
+def test_mistakes_come_back_as_errors_not_exceptions(brain):
+    assert lb.call("project_brief", {"project_id": 99}).startswith("ERROR: no project 99")
+    assert lb.call("update_task", {"task_id": 1, "status": "maybe"}).startswith("ERROR: status must be")
+    assert lb.call("create_task", {"project_id": 1}).startswith("ERROR: bad arguments")
+    assert lb.call("nope", {}).startswith("ERROR")
+
+
+def test_export_has_everything(brain, tmp_path, monkeypatch):
+    brain("create_project_note", {"project_id": 1, "text": "hello"})
+    out = subprocess.run([sys.executable, lb.__file__, "export"], capture_output=True, text=True, check=True)
+    data = json.loads(out.stdout)
+    assert data["format"] == "loyd-localbrain/1" and data["notes"][0]["text"] == "hello"
+
+
+def _fresh_tools():
+    for m in ("tools", "audit"):
+        sys.modules.pop(m, None)
+    return importlib.import_module("tools")
+
+
+def test_tools_offers_the_local_brain_when_not_in_the_hive(brain, monkeypatch):
+    monkeypatch.delenv("LOYD_BRAIN_CMD", raising=False)
+    try:
+        tools = _fresh_tools()
+        assert not tools.HIVE and "project_brief" in tools.BRAIN_TOOLS and "log_gap" in tools.BRAIN_TOOLS
+        out = tools.execute_tool("list_projects", {}, actor="mcp:dexter", readonly=True)
+        assert json.loads(out)["projects"][0]["name"] == "Getting started"
+    finally:
+        sys.modules.pop("tools", None)
+
+
+def test_a_box_set_to_join_the_hive_never_opens_a_second_memory(brain, monkeypatch):
+    monkeypatch.setenv("LOYD_BRAIN_CMD", "/bin/false")       # hive configured but not answering
+    try:
+        tools = _fresh_tools()
+        assert tools.HIVE and tools.BRAIN_TOOLS == [] and "project_brief" not in tools._IMPL
+    finally:
+        monkeypatch.delenv("LOYD_BRAIN_CMD", raising=False)
+        sys.modules.pop("tools", None)

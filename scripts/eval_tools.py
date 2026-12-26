@@ -25,7 +25,8 @@ The menu is the evaluated kits' tools plus Loyd's core tools (run_shell, read_fi
 because that is the menu Loyd really shows; --no-core measures the kits alone, and
 --max-tools N cuts the menu to N (the expected tool is always kept) to see what a smaller
 menu buys a small model. LOYD_PROFILE is honoured, so `LOYD_PROFILE=pocket ...` scores
-the menu that profile really shows. Stdlib only.
+the menu that profile really shows. LOYD_NUM_CTX and LOYD_LLM_THINK are honoured too.
+Stdlib only.
 """
 import argparse
 import json
@@ -188,16 +189,22 @@ def menu_for(case, schemas, max_tools):
     return (keep + rest)[:max_tools]
 
 
-def chat(url, model, messages, schemas, timeout=120, num_ctx=8192):
-    body = json.dumps({"model": model, "stream": False, "tools": schemas,
-                       "options": {"num_ctx": num_ctx, "temperature": 0}, "messages": messages}).encode()
+def chat(url, model, messages, schemas, timeout=120, num_ctx=None):
+    """One turn. Context and thinking follow Loyd's own settings (LOYD_NUM_CTX, LOYD_LLM_THINK)."""
+    num_ctx = int(num_ctx or os.getenv("LOYD_NUM_CTX", "").strip() or 8192)
+    payload = {"model": model, "stream": False, "tools": schemas,
+               "options": {"num_ctx": num_ctx, "temperature": 0}, "messages": messages}
+    think = os.getenv("LOYD_LLM_THINK", "").strip().lower()
+    if think not in ("", "default"):
+        payload["think"] = think not in ("off", "0", "false", "no")
+    body = json.dumps(payload).encode()
     req = urllib.request.Request(url.rstrip("/") + "/api/chat", data=body,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read()).get("message", {})
 
 
-def ask(url, model, system, task, schemas, timeout=120, num_ctx=8192):
+def ask(url, model, system, task, schemas, timeout=120, num_ctx=None):
     return chat(url, model, [{"role": "system", "content": system}, {"role": "user", "content": task}],
                 schemas, timeout, num_ctx)
 
@@ -259,9 +266,15 @@ def run(model, url, set_names, core=True, max_tools=0, eval_dir=EVAL_DIR, kits_d
     schemas = kit_tools + (core_tools if core else [])
     known = kit_tools + core_tools        # eval lines are checked against every tool, whatever the menu
     system = build_system()
-    report = {"model": model, "tools_in_menu": len(schemas), "max_tools": max_tools, "kits": {}}
+    import tools
+    gone = set(tools.MISSING_TOOLS)       # LOYD_HIDE_MISSING: score the menu this box really shows
+    schemas = [s for s in schemas if s["function"]["name"] not in gone]
+    known += [s for s in tools.ALL_SCHEMAS if s["function"]["name"] in gone - {k["function"]["name"] for k in known}]
+    report = {"model": model, "tools_in_menu": len(schemas), "max_tools": max_tools, "kits": {}, "skipped": 0}
     for name in set_names:
-        cases = load_evals(paths[name], known, strict_accept=False)
+        every = load_evals(paths[name], known, strict_accept=False)
+        cases = [c for c in every if not gone & set(_expected_tools(c))]
+        report["skipped"] += len(every) - len(cases)
         report["kits"][name] = _tally([run_case(c, url, model, system, menu_for(c, schemas, max_tools), timeout)
                                        for c in cases])
     report["total"] = _tally([r for k in report["kits"].values() for r in k["cases"]])
@@ -291,7 +304,8 @@ def _line(label, k):
 
 def render(report):
     out = [f"model {report['model']} · {report['tools_in_menu']} tools in the menu"
-           + (f" (cut to {report['max_tools']})" if report["max_tools"] else "")]
+           + (f" (cut to {report['max_tools']})" if report["max_tools"] else "")
+           + (f" · {report['skipped']} cases skipped: their tool can't run here" if report.get("skipped") else "")]
     for name, k in report["kits"].items():
         out.append(_line(name, k))
         for r in k["cases"]:
@@ -325,7 +339,13 @@ def main(argv=None):
     ap.add_argument("--max-tools", type=int, default=0, help="cut the menu to N tools (expected tool kept)")
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--json", action="store_true", help="print the full report as JSON")
+    ap.add_argument("--num-ctx", type=int, default=0, help="context window (default: LOYD_NUM_CTX, else 8192)")
+    ap.add_argument("--think", choices=["on", "off", "default"], help="ask the model to think (default: LOYD_LLM_THINK)")
     a = ap.parse_args(argv)
+    if a.num_ctx:
+        os.environ["LOYD_NUM_CTX"] = str(a.num_ctx)
+    if a.think:
+        os.environ["LOYD_LLM_THINK"] = a.think
     names = [k.strip() for k in a.kits.split(",") if k.strip()] or available_kits()
     try:
         report = run(a.model, a.url, names, core=not a.no_core, max_tools=a.max_tools, timeout=a.timeout)

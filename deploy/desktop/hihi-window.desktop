@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Hi Hi Window
+GenericName=Your projects and Loyd
+Comment=Projects, machines and Loyd in one terminal window
+Exec=hihi-window
+Icon=hihi-window
+Terminal=false
+Categories=Utility;
+Keywords=loyd;hihi;projects;terminal;
+StartupNotify=true
+StartupWMClass=xyz.hihilabs.Window

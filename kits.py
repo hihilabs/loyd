@@ -28,6 +28,11 @@ Rules (enforced at load — a bad kit fails loudly, it never half-loads):
   * "verified": false commands are NOT offered as tools until a human checks them
     against the real system and flips the flag; calling one is refused.
   * timeout defaults to 30 s, capped at 600 s.
+  * "needs" (optional) lists the programs a command runs; with LOYD_HIDE_MISSING=on a
+    command whose program isn't installed here is left off the menu (tools.py).
+  * "host": true (optional) marks a command that describes the machine it runs on (its
+    addresses, its open ports). Inside Loyd's own container it would describe the container,
+    so LOYD_HIDE_MISSING=on leaves it off there too.
 """
 import json
 import os
@@ -115,6 +120,11 @@ def load_kit(path, reserved=()):
             raise KitError(f"{name}.{cname}: 'run' command line required")
         if not c.get("description"):
             raise KitError(f"{name}.{cname}: 'description' required")
+        needs = c.get("needs", [])
+        if not isinstance(needs, list) or not all(isinstance(n, str) and n.strip() for n in needs):
+            raise KitError(f"{name}.{cname}: 'needs' must be a list of program names")
+        if not isinstance(c.get("host", False), bool):
+            raise KitError(f"{name}.{cname}: 'host' must be true or false")
         t = c.get("timeout", 30)
         if not isinstance(t, int) or not 1 <= t <= MAX_TIMEOUT:
             raise KitError(f"{name}.{cname}: timeout must be 1..{MAX_TIMEOUT} seconds")

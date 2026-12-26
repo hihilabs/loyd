@@ -1,0 +1,475 @@
+#!/usr/bin/env bash
+# Hi Hi: click the icon, get a Loyd. (2026-12-21)
+#
+# First run: checks Docker (and NVIDIA's container toolkit for an NVIDIA card; AMD and Intel Arc
+# cards need nothing extra), offers to
+# install what is missing (asks before every sudo), stops a retired Hi Hi GPU helper if one
+# is still running, then starts a standalone Loyd (deploy/standalone/up.sh).
+# After that: a small menu to talk to Loyd, check on him, update, connect, stop or start.
+#
+#   HIHI_HOME    where Hi Hi keeps Loyd (default ~/.local/share/hihi)
+#   HIHI_BRANCH  which Loyd branch to run (default main)
+#   HIHI_REPO    default https://github.com/hihilabs/loyd.git
+[ -n "${HIHI_DEBUG:-}" ] && { exec 2>>"${TMPDIR:-/tmp}/hihi-debug.log"; set -x; }   # HIHI_DEBUG=1 hihi: trace to /tmp/hihi-debug.log
+set -u   # no pipefail: many checks are `cmd | grep -q`, which pipefail can turn false at random
+
+HIHI_HOME="${HIHI_HOME:-$HOME/.local/share/hihi}"
+HIHI_REPO="${HIHI_REPO:-https://github.com/hihilabs/loyd.git}"
+HIHI_BRANCH="${HIHI_BRANCH:-main}"
+LOYD_DIR="$HIHI_HOME/loyd"
+STACK="$LOYD_DIR/deploy/standalone"
+
+c()    { printf '\033[%sm%s\033[0m' "$1" "$2"; }
+say()  { printf '%s %s\n' "$(c 36 '▸')" "$*"; }
+ok()   { printf '%s %s\n' "$(c 32 '✓')" "$*"; }
+warn() { printf '%s %s\n' "$(c 33 '!')" "$*"; }
+bad()  { printf '%s %s\n' "$(c 31 '✗')" "$*"; }
+ask()  { local a; read -r -p "$(c 33 "? $1 [y/N] ")" a </dev/tty; [[ "$a" =~ ^[Yy] ]]; }
+pause(){ read -r -p "$(c 2 'Press Enter to go on…')" _ </dev/tty; }
+
+LOGO_LINES=7      # the art below plus one blank line
+PINNED=0
+ART_TEXT='   _   _ _   _   _ _
+  | | | (_) | | | (_)
+  | |_| |_  | |_| |_
+  |  _  | | |  _  | |
+  |_| |_|_| |_| |_|_|   Loyd, on your own box'
+logo() { printf '\033[35m%s\033[0m\n\n' "$ART_TEXT"; }
+
+# While Hi Hi waits on Docker, the logo glows (pinned logo) or a spinner turns (small
+# terminal). One small background loop, stopped as soon as the answer is in.
+GLOW_PID=""
+glow_start() {
+  printf '%s' "$(c 2 'Checking on Loyd…')"
+  [ -t 1 ] || return 0
+  (
+    trap 'exit 0' TERM
+    shades=(161 162 168 204 205 211 212 218 212 211 205 204 168 162)
+    spin='|/-\'
+    i=0
+    while :; do
+      if [ "$PINNED" = 1 ]; then
+        printf '\0337\033[1;1H\033[38;5;%sm%s\033[0m\0338' "${shades[i % ${#shades[@]}]}" "$ART_TEXT"
+      else
+        printf '\r%s %s' "$(c 2 'Checking on Loyd…')" "${spin:i % 4:1}"
+      fi
+      i=$((i + 1)); sleep 0.1
+    done
+  ) &
+  GLOW_PID=$!
+}
+glow_stop() {
+  if [ -n "$GLOW_PID" ]; then
+    kill "$GLOW_PID" 2>/dev/null; wait "$GLOW_PID" 2>/dev/null; GLOW_PID=""
+    [ "$PINNED" = 1 ] && printf '\0337\033[1;1H\033[35m%s\033[0m\0338' "$ART_TEXT"   # back to its steady colour
+  fi
+  printf '\r\033[K'
+}
+
+unpin() { [ "$PINNED" = 1 ] && printf '\033[r'; PINNED=0; }
+# The logo stays put at the top when the terminal is tall enough: everything else scrolls
+# in the region under it (a terminal scroll region). Small terminals get the plain redraw.
+banner() {
+  local rows; rows="$(tput lines 2>/dev/null || echo 0)"
+  if [ -t 1 ] && [ "$rows" -ge 30 ]; then
+    if [ "$PINNED" = 0 ]; then
+      clear 2>/dev/null || printf '\033[2J'
+      printf '\033[H'; logo
+      printf '\033[%d;%dr' "$((LOGO_LINES + 1))" "$rows"
+      PINNED=1
+    fi
+    printf '\033[%d;1H\033[J' "$((LOGO_LINES + 1))"     # clear only under the logo
+  else
+    unpin; clear 2>/dev/null || true; logo
+  fi
+}
+trap 'glow_stop >/dev/null; unpin' EXIT
+trap 'glow_stop >/dev/null; unpin; PINNED=0; exit 130' INT TERM
+trap 'unpin' WINCH     # resized: the next banner pins again at the new size
+
+# Docker, through sudo only when this user isn't allowed to use it yet.
+DOCKER=(docker)
+# Loyd lives on this machine. If the account's Docker points at another one (a remote
+# context or DOCKER_HOST), use this machine's Docker instead, for Hi Hi and up.sh only.
+local_docker() {
+  command -v docker >/dev/null 2>&1 || return 0
+  local host="${DOCKER_HOST:-}" name=""
+  if [ -z "$host" ]; then
+    host="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" || return 0
+    name="$(docker context show 2>/dev/null)"
+  fi
+  case "$host" in ""|unix://*) return 0 ;; esac
+  unset DOCKER_HOST; export DOCKER_CONTEXT=default
+  say "Your Docker points at another machine (${name:-$host}). Hi Hi uses this machine's Docker."
+}
+docker_ok() { "${DOCKER[@]}" info >/dev/null 2>&1; }
+dc() { (cd "$STACK" && "${DOCKER[@]}" compose "$@"); }
+# Quick look: never reads the terminal, gives up after 15 s.
+dq() {
+  local d=("${DOCKER[@]}"); [ "${d[0]}" = sudo ] && d=(sudo -n docker)   # never a hidden password prompt
+  (cd "$STACK" && timeout 15 "${d[@]}" compose "$@" </dev/null 2>/dev/null)
+}
+# `docker compose exec -T` can sit reading the terminal after the command ends on some
+# Compose versions (seen on binsky-box 2026-12-21), so status checks never give it stdin.
+
+need_docker() {
+  if ! command -v docker >/dev/null 2>&1; then
+    warn "Docker isn't installed."
+    if command -v apt-get >/dev/null 2>&1 && ask "Install Docker from Ubuntu's own packages (sudo apt install docker.io docker-compose-v2)?"; then
+      sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 || { bad "Docker install failed."; return 1; }
+      sudo systemctl enable --now docker
+    else
+      bad "Hi Hi needs Docker: https://docs.docker.com/engine/install/ubuntu/"; return 1
+    fi
+  fi
+  if ! docker_ok; then
+    local me; me="$(id -un)"
+    if [ -S /var/run/docker.sock ] && [ ! -w /var/run/docker.sock ]; then
+      warn "Your user ($me) isn't allowed to use Docker yet."
+      if ask "Add $me to the docker group (works from your next login; this time Hi Hi uses sudo)?"; then
+        sudo usermod -aG docker "$me"
+      fi
+      DOCKER=(sudo docker)
+    fi
+    if ! docker_ok; then
+      warn "Docker isn't running."
+      ask "Start it (sudo systemctl enable --now docker)?" && sudo systemctl enable --now docker
+      docker_ok || { bad "Docker still isn't answering. Try: sudo systemctl status docker"; return 1; }
+    fi
+  fi
+  "${DOCKER[@]}" compose version >/dev/null 2>&1 || {
+    warn "Docker Compose v2 is missing."
+    ask "Install it (sudo apt install docker-compose-v2)?" && sudo apt-get install -y docker-compose-v2
+    "${DOCKER[@]}" compose version >/dev/null 2>&1 || { bad "Hi Hi needs 'docker compose'."; return 1; }
+  }
+  if [ "${DOCKER[0]}" = sudo ]; then
+    if id -nG "$(id -un)" | grep -qw docker || ! getent group docker | grep -qw "$(id -un)"; then :; else
+      say "You're in the docker group, but this login started before that. Log out and back in once and Hi Hi stops needing sudo."
+    fi
+    say "Using sudo for Docker this time."
+    sudo -v || { bad "sudo didn't accept the password."; return 1; }
+  fi
+  ok "Docker is ready."
+}
+
+gpu_check() {
+  # NVIDIA cards need NVIDIA's container toolkit for Docker. AMD and Intel Arc cards need
+  # nothing extra (gpu.sh picks ROCm or Vulkan once Loyd's code is here).
+  if ! command -v nvidia-smi >/dev/null 2>&1 || ! nvidia-smi -L >/dev/null 2>&1; then
+    return 0
+  fi
+  local gpu; gpu="$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | head -1)"
+  if "${DOCKER[@]}" info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
+    ok "GPU ready for Docker: $gpu"; return 0
+  fi
+  warn "Found $gpu, but Docker can't use it yet (it needs NVIDIA's container toolkit)."
+  echo "  Installing it adds NVIDIA's package source, installs the toolkit and restarts Docker,"
+  echo "  which restarts any containers you already run."
+  if ask "Install the NVIDIA container toolkit now?"; then
+    curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
+      | sudo gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg &&
+    curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+      | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
+      | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list >/dev/null &&
+    sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit &&
+    sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker &&
+    ok "GPU ready for Docker: $gpu" || warn "Toolkit install didn't finish: Loyd will use the CPU for now."
+  else
+    say "Fine: Loyd uses the CPU. Once the toolkit is in, pick 4 (Update) to switch to the card."
+  fi
+}
+
+retire_old_helper() {
+  # The old Hi Hi GPU helper (lend-a-GPU guide, container hihi-worker). Its key is already off.
+  local dir
+  "${DOCKER[@]}" ps --format '{{.Names}}' 2>/dev/null | grep -qx hihi-worker || return 0
+  warn "The old Hi Hi GPU helper (hihi-worker) is still running. Hi Hi switched its key off on 2026-12-21."
+  dir="$("${DOCKER[@]}" inspect hihi-worker --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null)"
+  if ask "Stop and remove it${dir:+ (in $dir)}? Its folder and model files stay."; then
+    if [ -n "$dir" ] && [ -d "$dir" ]; then (cd "$dir" && "${DOCKER[@]}" compose down)
+    else "${DOCKER[@]}" rm -f hihi-worker >/dev/null; fi
+    ok "Old helper stopped."
+  fi
+}
+
+free_port() {
+  local p=8848
+  while ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$p\$"; do p=$((p + 1)); done
+  echo "$p"
+}
+
+install_loyd() {
+  command -v git >/dev/null 2>&1 || { ask "git is missing. Install it (sudo apt install git)?" && sudo apt-get install -y git; }
+  mkdir -p "$HIHI_HOME"
+  if [ ! -d "$LOYD_DIR/.git" ]; then
+    say "Getting Loyd ($HIHI_BRANCH)…"
+    git clone -q --depth 1 --branch "$HIHI_BRANCH" "$HIHI_REPO" "$LOYD_DIR" || { bad "Couldn't download Loyd."; return 1; }
+  fi
+  if [ ! -f "$STACK/.env" ]; then
+    local port; port="$(free_port)"
+    [ "$port" = 8848 ] || say "Port 8848 is taken, so Loyd listens on $port."
+    (cd "$STACK" && LOYD_FIRST_PORT="$port" bash -c '
+      t="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d " \n")"; umask 077
+      sed -e "s/^LOYD_MCP_TOKENS=owner:o:CHANGE_ME$/LOYD_MCP_TOKENS=owner:o:$t/" \
+          -e "s/^LOYD_PORT=8848$/LOYD_PORT=$LOYD_FIRST_PORT/" env.example > .env')
+    local k card; k="$(gpu_detect kind)"; k="${k:-cpu}"
+    gpu_use "$k"; card="$(env_get LOYD_GPU_NAME)"
+    case "$k" in
+      nvidia) ok "Loyd's model will use the NVIDIA card${card:+: $card}." ;;
+      amd)    ok "Loyd's model will use the AMD card${card:+ ($card)} through AMD's ROCm driver." ;;
+      vulkan) ok "Loyd's model will use${card:+ the $card} through Vulkan."
+              [ -e /dev/kfd ] || ! grep -q '^AMD' <<<"$card" || say "AMD's ROCm driver can make it faster; Hi Hi switches to it on Update once it's installed." ;;
+      *)      say "No graphics card Docker can use: Loyd's model runs on the CPU (slower, same answers)." ;;
+    esac
+  fi
+  say "Starting Loyd (the first start downloads his model, about 3 GB)…"
+  if [ "${DOCKER[0]}" = sudo ]; then (cd "$STACK" && sudo ./up.sh); else (cd "$STACK" && ./up.sh); fi
+}
+
+# One `docker compose ps` per screen: each Compose call costs a second or more.
+PS_ALL=""; FRESH=0
+look() { PS_ALL="$(dq ps -a --format '{{.Service}}\t{{.State}}\t{{.Status}}')"; FRESH=1; }
+running() { awk -F'\t' -v s="$1" '$1==s && $2=="running"{f=1} END{exit !f}' <<<"$PS_ALL"; }
+
+# True only when nvidia-smi itself says the card is gone, not when Docker is slow to answer.
+card_lost() { dq exec -T ollama sh -c 'nvidia-smi -L 2>&1 || true' | grep -qiE 'failed to initialize nvml|no devices'; }
+
+# After an update the card may need over a minute to prepare his model, once. Better now than
+# at your first question.
+warm_up() {
+  [ "$(gpu_now)" = cpu ] && return 0
+  say "Getting him warmed up (up to two minutes after a big update)…"
+  (cd "$STACK" && timeout 180 "${DOCKER[@]}" compose exec -T loyd loyd "hi" </dev/null >/dev/null 2>&1) \
+    && ok "He's ready." || warn "He didn't answer yet: his first reply may be slow."
+}
+
+# Update brings new code for Loyd; this brings the same version of Hi Hi itself (everything
+# install.sh puts in place). Only for a copy install.sh made. Restarts Hi Hi when it changed,
+# so call it last.
+refresh_app() {
+  local me new before; me="$(readlink -f "${BASH_SOURCE[0]}")"; new="$LOYD_DIR/deploy/desktop/install.sh"
+  [ "$me" = "$(readlink -f "$HOME/.local/bin/hihi")" ] && [ -f "$new" ] || return 0
+  before="$(cksum < "$me")"
+  HIHI_BRANCH="$HIHI_BRANCH" bash "$new" >/dev/null || { warn "Couldn't refresh the Hi Hi app itself."; return 0; }
+  [ "$(cksum < "$me")" = "$before" ] && return 0
+  ok "Hi Hi itself is updated too. Restarting it."; pause
+  unpin; exec "$me"
+}
+
+update_loyd() {
+  git -C "$LOYD_DIR" pull -q --ff-only || { bad "Couldn't get the update."; return 1; }
+  gpu_refresh
+  dc up -d --build || { bad "The update didn't start. Pick 5 to see the logs."; return 1; }
+  warm_up
+  ok "Updated."
+  refresh_app
+}
+
+status() {
+  if [ "$FRESH" != 1 ]; then glow_start; look; glow_stop; fi   # main() may have just looked
+  FRESH=0
+  if [ -n "$PS_ALL" ]; then awk -F'\t' '{printf "  %-8s %s\n", $1, $3}' <<<"$PS_ALL"
+  else warn "Docker didn't answer within 15 s."; fi
+  local m; m="$(sed -n 's/^OLLAMA_AI_MODEL=//p' "$STACK/.env" | tail -1)"
+  if running ollama; then
+    # Once the model is seen downloaded, remember it, so the menu doesn't ask Ollama every time.
+    local have=0
+    if grep -qxF "$m" "$HIHI_HOME/.model-ok" 2>/dev/null; then have=1
+    else
+      glow_start
+      if dq exec -T ollama ollama list | grep -q "^${m%%:*}"; then echo "$m" > "$HIHI_HOME/.model-ok"; have=1; fi
+      glow_stop
+    fi
+    if [ "$have" = 1 ]; then ok "Model $m is downloaded."
+    else warn "Model $m is still downloading: chat works once it's done."; fi
+  fi
+  local gk gn; gk="$(gpu_now)"; gn="$(env_get LOYD_GPU_NAME)"
+  if [ "$gk" = cpu ]; then say "Running on the CPU."; else ok "Running on $(gpu_word "$gk")${gn:+: $gn}."; fi
+  # .env says which card he should use; this asks whether his container can still reach it.
+  # A lost card is silent otherwise: the model just answers slowly from the CPU.
+  if [ "$gk" = nvidia ] && running ollama && card_lost; then
+    warn "He has lost the graphics card and answers slowly. Pick 6 (Stop), then 7 (Start) to get it back."
+  fi
+  local p; p="$(sed -n 's/^LOYD_PORT=//p' "$STACK/.env" | tail -1)"
+  local hn; hn="$(sed -n 's/^LOYD_HIVE_NAME=//p' "$STACK/.env" | tail -1)"
+  if [ -n "$hn" ] && running hive; then ok "In the Hi Hi hive as $hn."
+  elif [ -n "$hn" ]; then warn "Set up for the Hi Hi hive as $hn, but not checked in (pick 8)."; fi
+  say "MCP: http://127.0.0.1:${p:-8848}/mcp/"
+  say "Memory: $STACK/data/brain.db"
+}
+
+connect_info() {
+  local p; p="$(sed -n 's/^LOYD_PORT=//p' "$STACK/.env" | tail -1)"
+  cat <<MSG
+
+  Connect opencode, VS Code, Claude Code or Claude Desktop to Loyd:
+    address  http://127.0.0.1:${p:-8848}/mcp/
+    header   Authorization: Bearer <your token>
+
+  Your token is the part after "owner:o:" in:
+    $STACK/.env
+  Keep it like a password. More (other machines, the Claude apps, joining the
+  Hi Hi hive): $STACK/README.md
+MSG
+}
+
+env_set() {   # env_set KEY VALUE: replace or add one line in .env, keeping it private
+  local f="$STACK/.env" tmp; tmp="$(mktemp "$STACK/.env.XXXX")"
+  grep -v "^$1=" "$f" > "$tmp"; printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  chmod 600 "$tmp"; mv "$tmp" "$f"
+}
+env_del() { local f="$STACK/.env" tmp; tmp="$(mktemp "$STACK/.env.XXXX")"; grep -v "^$1=" "$f" > "$tmp"; chmod 600 "$tmp"; mv "$tmp" "$f"; }
+env_get() { sed -n "s/^$1=//p" "$STACK/.env" 2>/dev/null | tail -1; }
+
+# Graphics card: gpu.sh says which kind Docker can use (nvidia, amd, vulkan or cpu).
+gpu_detect() { GPU_DOCKER="${DOCKER[*]}" bash "$STACK/gpu.sh" "$@" 2>/dev/null; }
+gpu_word() {
+  case "$1" in
+    nvidia) echo "the NVIDIA card" ;; amd) echo "the AMD card (ROCm)" ;;
+    vulkan) echo "the graphics card (Vulkan)" ;; *) echo "the CPU" ;;
+  esac
+}
+gpu_now() {   # what .env says the model uses (older installs only have COMPOSE_FILE)
+  local k; k="$(env_get LOYD_GPU)"
+  if [ -z "$k" ]; then case "$(env_get COMPOSE_FILE)" in *compose.gpu.yml*|*compose.cdi.yml*) k=nvidia ;; *) k=cpu ;; esac; fi
+  echo "$k"
+}
+gpu_use() {   # gpu_use KIND: point .env at that kind (Loyd restarts on the next `up`)
+  local k="$1" card files; card="$(gpu_detect name "$k")"; files="$(gpu_detect files "$k")"
+  env_set LOYD_GPU "$k"
+  if [ -n "$card" ]; then env_set LOYD_GPU_NAME "$card"; else env_del LOYD_GPU_NAME; fi
+  if [ -n "$files" ]; then env_set COMPOSE_FILE "$files"; else env_del COMPOSE_FILE; fi
+  env_del LOYD_GPU_SKIP
+}
+gpu_refresh() {   # on Update: offer a card that wasn't there (or usable) before
+  local was new card; was="$(gpu_now)"; new="$(gpu_detect kind)"
+  [ -n "$new" ] || return 0
+  if [ "$new" = "$was" ]; then
+    [ -n "$(env_get LOYD_GPU)" ] || env_set LOYD_GPU "$was"
+    # Same card, better way to reach it (CDI). Only swaps Hi Hi's own default choice.
+    if [ "$was" = nvidia ] && [ "$(env_get COMPOSE_FILE)" = docker-compose.yml:compose.gpu.yml ]; then
+      env_set COMPOSE_FILE "$(gpu_detect files nvidia)"
+    fi
+    return 0
+  fi
+  [ "$(env_get LOYD_GPU_SKIP)" = "$new" ] && return 0
+  card="$(gpu_detect name "$new")"
+  if ask "Loyd's model uses $(gpu_word "$was"), and this box can now use $(gpu_word "$new")${card:+: $card}. Switch?"; then
+    gpu_use "$new"; ok "Switched to $(gpu_word "$new")."
+  else
+    env_set LOYD_GPU_SKIP "$new"; say "Staying on $(gpu_word "$was"). Hi Hi won't ask again for this."
+  fi
+}
+
+join_hive() {
+  cat <<MSG
+
+  Joining the Hi Hi hive lets Hi Hi send this Loyd work (from your phone too), and
+  shows this box in the hive. He keeps his own memory and model.
+
+  1. In Hi Hi, add this machine as a worker. Your own machine: Workers, add a
+     machine (it can take any work, Loyd's chats too). Someone else's: Your access,
+     Lend my GPU (only that project's shared work). Hi Hi shows a config block once.
+  2. From that block, give me WORKER_NAME and HIHI_WORKER_KEY below.
+     The key stays in $STACK/.env and is never shown again.
+
+MSG
+  local name key gpu
+  read -r -p "$(c 36 'WORKER_NAME: ')" name </dev/tty
+  [[ "$name" =~ ^[A-Za-z0-9._-]{2,64}$ ]] || { bad "That name doesn't look right."; return 1; }
+  read -r -s -p "$(c 36 'HIHI_WORKER_KEY (hidden): ')" key </dev/tty; echo
+  [[ "$key" =~ ^[A-Fa-f0-9]{32,128}$ ]] || { bad "That key doesn't look right (it's a long hex string)."; key=""; return 1; }
+  env_set LOYD_HIVE_URL "${HIHI_HIVE_URL:-https://hihilabs.xyz/workers}"
+  env_set LOYD_HIVE_NAME "$name"
+  env_set LOYD_HIVE_KEY "$key"; key=""
+  gpu=""; [ "$(gpu_now)" != cpu ] && gpu="$(env_get LOYD_GPU_NAME)"
+  if [ -z "$gpu" ] && [ "$(gpu_now)" = nvidia ] && command -v nvidia-smi >/dev/null 2>&1; then
+    gpu="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)"
+  fi
+  if [ -n "$gpu" ]; then env_set LOYD_HIVE_GPU "$gpu"; else env_del LOYD_HIVE_GPU; fi
+  local prof; prof="$(sed -n 's/^COMPOSE_PROFILES=//p' "$STACK/.env" | tail -1)"
+  [[ ",$prof," == *,hive,* ]] || env_set COMPOSE_PROFILES "${prof:+$prof,}hive"
+  say "Starting the hive link…"
+  dc up -d hive </dev/null >/dev/null 2>&1
+  local i
+  for i in $(seq 1 20); do
+    if dq logs hive | grep -q "checked in with Hi Hi"; then ok "Checked in with Hi Hi as $name."; return 0; fi
+    if dq logs hive | grep -q "heartbeat refused"; then bad "Hi Hi refused the name or key. Pick 8 to try again."; return 1; fi
+    sleep 1
+  done
+  warn "No check-in yet. Pick 5 to watch the logs."
+}
+
+leave_hive() {
+  ask "Leave the Hi Hi hive? This box stops taking Hi Hi's work; Loyd and his memory stay." || return 0
+  dc stop hive </dev/null >/dev/null 2>&1; dc rm -f hive </dev/null >/dev/null 2>&1
+  local prof; prof="$(sed -n 's/^COMPOSE_PROFILES=//p' "$STACK/.env" | tail -1)"
+  prof="$(tr ',' '\n' <<<"$prof" | grep -vx hive | paste -sd, -)"
+  env_set COMPOSE_PROFILES "$prof"
+  env_del LOYD_HIVE_KEY; env_del LOYD_HIVE_NAME; env_del LOYD_HIVE_URL; env_del LOYD_HIVE_GPU
+  ok "Left the hive. In Hi Hi you can also press Stop lending, or remove the machine, so its key stops working."
+}
+
+# The window is its own app (hihi-window). It is opened from here too, because this menu is
+# where people look for it (binsky, 2026-12-26: "dont see any of that").
+window() {
+  local w="$LOYD_DIR/deploy/desktop/hihi-window"
+  if [ ! -f "$w" ]; then warn "This Loyd is older than the window. Pick 4 (Update) first."; return 1; fi
+  HIHI_HOME="$HIHI_HOME" bash "$w" "$@" && [ $# = 0 ] && ok "The window is opening."
+}
+
+menu() {
+  while true; do
+    banner
+    status
+    echo
+    echo "  $(c 1 w)  Open the Hi Hi window (your projects, a terminal and Loyd)"
+    echo "  $(c 1 p)  Put the window on your phone"
+    echo "  $(c 1 1)  Talk to Loyd"
+    echo "  $(c 1 2)  Ask Loyd one thing"
+    echo "  $(c 1 3)  How to connect your Claude or opencode"
+    echo "  $(c 1 4)  Update Loyd"
+    echo "  $(c 1 5)  Watch the logs"
+    echo "  $(c 1 6)  Stop Loyd"
+    echo "  $(c 1 7)  Start Loyd"
+    if grep -q '^LOYD_HIVE_NAME=' "$STACK/.env"; then echo "  $(c 1 8)  Leave the Hi Hi hive"
+    else echo "  $(c 1 8)  Join the Hi Hi hive"; fi
+    echo "  $(c 1 q)  Close"
+    echo
+    local k; read -r -p "$(c 36 'Pick one: ')" k </dev/tty
+    case "$k" in
+      w|W) window; pause ;;
+      p|P) window phone; pause ;;
+      1) dc exec loyd loyd; pause ;;
+      2) local q; read -r -p "$(c 36 'Ask: ')" q </dev/tty; [ -n "$q" ] && dc exec loyd loyd "$q"; pause ;;
+      3) connect_info; pause ;;
+      4) update_loyd; pause ;;
+      5) say "Ctrl-C to go back."; dc logs -f --tail 50 || true ;;
+      6) dc stop && ok "Stopped. His memory stays in $STACK/data."; pause ;;
+      7) dc up -d && ok "Started."; pause ;;
+      8) if grep -q '^LOYD_HIVE_NAME=' "$STACK/.env"; then leave_hive; else join_hive; fi; pause ;;
+      q|Q|"") exit 0 ;;
+    esac
+  done
+}
+
+main() {
+  banner
+  local_docker
+  need_docker || { pause; exit 1; }
+  if [ -f "$STACK/.env" ]; then glow_start; look; glow_stop; fi
+  if [ -n "$PS_ALL" ] && awk -F'\t' '$1=="loyd"{f=1} END{exit !f}' <<<"$PS_ALL"; then
+    running loyd || { say "Loyd is stopped. Starting him…"; dc up -d </dev/null >/dev/null 2>&1; FRESH=0; }
+    menu
+  fi
+  say "First time here: setting up a Loyd of your own."
+  gpu_check
+  retire_old_helper
+  install_loyd || { pause; exit 1; }
+  echo
+  ok "Done. Next time, clicking Hi Hi opens the menu."
+  pause
+  menu
+}
+
+main "$@"

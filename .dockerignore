@@ -8,3 +8,4 @@ audits/*
 !audits/README.md
 tests
 evals
+deploy

@@ -12,6 +12,7 @@ Shelves: a note's folder is its shelf ('kb', 'kb/runbooks'; the repo docs are 'd
 folder's `_shelf.txt` holds a one-line label of what is on it. Results carry the whole path
 (note › heading › sub-heading), and `shelf=` keeps a search to one shelf.
   LOYD_KB_DIRS   extra directories, colon-separated (default: ./kb next to this file)
+  LOYD_KB_BUILTIN  "off" = leave out the shipped ./kb (it describes the Hi Hi stack)
 Stdlib-only ranked keyword search (BM25 over heading sections).
 """
 import math
@@ -28,6 +29,10 @@ _STOP = set("the a an and or of to in on for is are be it this that with as at b
 
 def kb_dirs():
     extra = [d for d in os.getenv("LOYD_KB_DIRS", "").split(":") if d.strip()]
+    # LOYD_KB_BUILTIN=off leaves out the shipped kb/ (notes about the Hi Hi stack on
+    # Tokyo7), for a Loyd on someone else's box; his own docs stay searchable.
+    if os.getenv("LOYD_KB_BUILTIN", "").strip().lower() == "off":
+        return extra
     return [os.path.join(_HERE, "kb")] + extra
 
 

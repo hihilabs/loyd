@@ -12,8 +12,10 @@ Reusable: a CLI drives it today; the worker's ai_task handler can import LoydAge
 and call .run(task) tomorrow. No third-party deps (stdlib urllib only).
 """
 import json
+import os
 import re
 import time
+import urllib.error
 import urllib.request
 
 import gpumode
@@ -51,6 +53,12 @@ def build_system(acts="local", mode="readonly"):
         "plainly and answer with what you know — don't keep exploring.\n"
         "5. When you already have what you need, reply with a short, direct final answer and "
         "NO tool call.\n"
+        "6. Greetings, thanks, small talk and 'what can you do?' get a short, friendly reply in "
+        "words with NO tool call. Don't go looking for words from a greeting on disk.\n"
+        "7. Never run a tool just to say something (no echo): your reply is the message.\n"
+        "WHAT YOU CAN DO: check this machine (disk, memory, containers, logs, network), search "
+        "your notes, and, when those tools are on your menu, keep project memory: projects, "
+        "memories, notes, tasks and handoffs.\n"
         "Be concise and practical."
     )
 
@@ -130,16 +138,33 @@ class LoydAgent:
     def __init__(self, model="qwen2.5-coder:7b",
                  ollama_url="http://localhost:11434",
                  tool_schemas=None, execute=None,
-                 system=DEFAULT_SYSTEM, max_iters=8, num_ctx=8192,
+                 system=DEFAULT_SYSTEM, max_iters=8, num_ctx=None,
                  on_event=None, timeout=180,
-                 confirm=None, write_tools=None, should_confirm=None):
+                 confirm=None, write_tools=None, should_confirm=None, api=None, think=None):
         self.model = model
-        self.url = ollama_url.rstrip("/") + "/api/chat"
+        # Which server speaks to the model (2026-12-22, standalone Loyd): "ollama" (its
+        # /api/chat) or "openai" (/v1/chat/completions: llama.cpp's llama-server, Basalt,
+        # vLLM, LM Studio, LocalAI). LOYD_LLM_API picks it; the default stays ollama.
+        self.api = (api or os.getenv("LOYD_LLM_API", "") or "ollama").strip().lower()
+        if self.api not in ("ollama", "openai"):
+            raise ValueError(f"LOYD_LLM_API must be ollama or openai, not {self.api!r}")
+        base = ollama_url.rstrip("/")
+        if self.api == "openai":
+            base = base[:-3] if base.endswith("/v1") else base
+            self.url = base + "/v1/chat/completions"
+        else:
+            self.url = base + "/api/chat"
+        # LOYD_LLM_THINK=off asks a thinking model (qwen3.5, Qwen4) to answer straight
+        # away: several times faster on a CPU, and tool choice held up in the 2026-12-18 tests.
+        t = (think if think is not None else os.getenv("LOYD_LLM_THINK", "")).strip().lower()
+        self.think = None if t in ("", "default") else t not in ("off", "0", "false", "no")
         self.tool_schemas = tool_schemas or []
         self.execute = execute            # fn(name, args) -> str
         self.system = system
         self.max_iters = max_iters
-        self.num_ctx = num_ctx
+        # Ollama's context window. LOYD_NUM_CTX sets it; the standalone profile uses 16K, because
+        # his instructions and tool menu alone can fill more than half of 8K.
+        self.num_ctx = int(num_ctx or os.getenv("LOYD_NUM_CTX", "").strip() or 8192)
         self.timeout = timeout
         self.on_event = on_event or (lambda kind, data: None)  # (kind, data) hook for UI
         self.confirm = confirm            # fn(name, args) -> bool, operator's yes/no gate
@@ -152,21 +177,68 @@ class LoydAgent:
         self.last_outcome = None
 
     def _chat(self, messages, tools=None):
+        tools = self.tool_schemas if tools is None else tools
+        if self.api == "openai":
+            return self._chat_openai(messages, tools)
         payload = {
-            "model": self.model, "stream": False,
-            "tools": self.tool_schemas if tools is None else tools,
+            "model": self.model, "stream": False, "tools": tools,
             "options": {"num_ctx": self.num_ctx}, "messages": messages,
         }
+        if self.think is not None:
+            payload["think"] = self.think
         ka = gpumode.keep_alive()          # GPU mode online: don't camp on vision's VRAM
         if ka:
             payload["keep_alive"] = ka
-        body = json.dumps(payload).encode()
-        req = urllib.request.Request(self.url, data=body,
-                                     headers={"Content-Type": "application/json"})
         t0 = time.time()
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            data = json.loads(r.read())
+        data = self._post(payload)
         return data.get("message", {}), time.time() - t0
+
+    def _post(self, payload):
+        req = urllib.request.Request(self.url, data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            # Say what the server said ("model 'x' not found, try pulling it first"), not just 404.
+            try:
+                body = e.read().decode("utf-8", "replace").strip()
+            except Exception:
+                body = ""
+            raise RuntimeError(f"{self.api} server at {self.url} answered {e.code}: {body[:300] or e.reason}") from None
+
+    def _chat_openai(self, messages, tools):
+        """One turn on an OpenAI-style server. The loop keeps Ollama-shaped messages;
+        this turns them into OpenAI ones (tool-call ids, string arguments) and back."""
+        out, last_id = [], None
+        for m in messages:
+            m = dict(m)
+            if m.get("tool_calls"):
+                calls = []
+                for i, c in enumerate(m["tool_calls"][:1]):           # the loop runs one call a step
+                    f = c.get("function", {})
+                    a = f.get("arguments", {})
+                    last_id = c.get("id") or f"call_{len(out)}_{i}"
+                    calls.append({"id": last_id, "type": "function", "function": {
+                        "name": f.get("name"), "arguments": a if isinstance(a, str) else json.dumps(a)}})
+                m["tool_calls"] = calls
+            elif m.get("role") == "tool":
+                m = {"role": "tool", "tool_call_id": m.get("tool_call_id") or last_id or "call_0",
+                     "content": m.get("content", "")}
+            out.append(m)
+        payload = {"model": self.model, "stream": False, "messages": out}
+        if tools:
+            payload["tools"] = tools
+        if self.think is False:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}   # llama.cpp / vLLM
+            payload["reasoning_effort"] = "none"
+        t0 = time.time()
+        data = self._post(payload)
+        msg = ((data.get("choices") or [{}])[0].get("message") or {})
+        res = {"role": "assistant", "content": msg.get("content") or ""}
+        if msg.get("tool_calls"):
+            res["tool_calls"] = msg["tool_calls"]
+        return res, time.time() - t0
 
     def run(self, user_message):
         """Run the agent loop for one user turn. Returns the final text answer."""

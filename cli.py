@@ -426,8 +426,9 @@ def main():
     m = mode()
     mtag = f"{RED}OPERATOR{RST}{DIM}" if m == "operator" else "read-only"
     shown = {s["function"]["name"] for s in TOOL_SCHEMAS}
-    print(f"{DIM}Loyd · {(f'profile={PROFILE} · ' if PROFILE else '')}{args.claude_model} · "
-          f"fallback brain={args.model} @ {args.url} · "
+    brains = (f"brain={args.model} @ {args.url}" if local_only
+              else f"{args.claude_model} · fallback brain={args.model} @ {args.url}")
+    print(f"{DIM}Loyd · {(f'profile={PROFILE} · ' if PROFILE else '')}{brains} · "
           f"acts={where()} · mode={mtag} · brain={brain.policy()[0]} · "
           f"{len(TOOL_SCHEMAS)} tools ({len(WRITE_TOOLS & shown)} write, confirm-gated) · {key}{RST}",
           file=sys.stderr)
