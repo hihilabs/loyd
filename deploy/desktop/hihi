@@ -292,7 +292,7 @@ gpu_word() {
 }
 gpu_now() {   # what .env says the model uses (older installs only have COMPOSE_FILE)
   local k; k="$(env_get LOYD_GPU)"
-  if [ -z "$k" ]; then case "$(env_get COMPOSE_FILE)" in *compose.gpu.yml*) k=nvidia ;; *) k=cpu ;; esac; fi
+  if [ -z "$k" ]; then case "$(env_get COMPOSE_FILE)" in *compose.gpu.yml*|*compose.cdi.yml*) k=nvidia ;; *) k=cpu ;; esac; fi
   echo "$k"
 }
 gpu_use() {   # gpu_use KIND: point .env at that kind (Loyd restarts on the next `up`)
@@ -305,7 +305,14 @@ gpu_use() {   # gpu_use KIND: point .env at that kind (Loyd restarts on the next
 gpu_refresh() {   # on Update: offer a card that wasn't there (or usable) before
   local was new card; was="$(gpu_now)"; new="$(gpu_detect kind)"
   [ -n "$new" ] || return 0
-  if [ "$new" = "$was" ]; then [ -n "$(env_get LOYD_GPU)" ] || env_set LOYD_GPU "$was"; return 0; fi
+  if [ "$new" = "$was" ]; then
+    [ -n "$(env_get LOYD_GPU)" ] || env_set LOYD_GPU "$was"
+    # Same card, better way to reach it (CDI). Only swaps Hi Hi's own default choice.
+    if [ "$was" = nvidia ] && [ "$(env_get COMPOSE_FILE)" = docker-compose.yml:compose.gpu.yml ]; then
+      env_set COMPOSE_FILE "$(gpu_detect files nvidia)"
+    fi
+    return 0
+  fi
   [ "$(env_get LOYD_GPU_SKIP)" = "$new" ] && return 0
   card="$(gpu_detect name "$new")"
   if ask "Loyd's model uses $(gpu_word "$was"), and this box can now use $(gpu_word "$new")${card:+: $card}. Switch?"; then

@@ -138,7 +138,7 @@ class LoydAgent:
     def __init__(self, model="qwen2.5-coder:7b",
                  ollama_url="http://localhost:11434",
                  tool_schemas=None, execute=None,
-                 system=DEFAULT_SYSTEM, max_iters=8, num_ctx=8192,
+                 system=DEFAULT_SYSTEM, max_iters=8, num_ctx=None,
                  on_event=None, timeout=180,
                  confirm=None, write_tools=None, should_confirm=None, api=None, think=None):
         self.model = model
@@ -162,7 +162,9 @@ class LoydAgent:
         self.execute = execute            # fn(name, args) -> str
         self.system = system
         self.max_iters = max_iters
-        self.num_ctx = num_ctx
+        # Ollama's context window. LOYD_NUM_CTX sets it; the standalone profile uses 16K, because
+        # his instructions and tool menu alone can fill more than half of 8K.
+        self.num_ctx = int(num_ctx or os.getenv("LOYD_NUM_CTX", "").strip() or 8192)
         self.timeout = timeout
         self.on_event = on_event or (lambda kind, data: None)  # (kind, data) hook for UI
         self.confirm = confirm            # fn(name, args) -> bool, operator's yes/no gate

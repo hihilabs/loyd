@@ -576,6 +576,17 @@ try:                                                  # LOYD_TOOLS / LOYD_MAX_TO
     _menu, _hidden = _profiles.trim_menu(TOOL_SCHEMAS, set(KITS))
 except _profiles.ProfileError as _e:
     raise SystemExit(f"Loyd tool menu: {_e}")
+# LOYD_HIDE_MISSING=on (the standalone profile): a tool whose program isn't installed where
+# Loyd acts can only fail, so it is left off the menu. Skipped when he acts on another box
+# (LOYD_REMOTE): what is installed here says nothing about there.
+_CORE_NEEDS = {"get_container_status": ["docker"], "restart_container": ["docker"], "prune_images": ["docker"],
+               "run_in_tmux": ["tmux"], "job_output": ["tmux"], "tmux_read": ["tmux"]}
+MISSING_TOOLS = {}                                    # tool -> the program it lacks
+if not _REMOTE and os.getenv("LOYD_HIDE_MISSING", "").strip().lower() in ("on", "1", "true", "yes"):
+    _needs = {**_CORE_NEEDS, **{t: cmd.get("needs", []) for t, (_kit, cmd) in KITS.items()}}
+    MISSING_TOOLS = {t: gone[0] for t, progs in _needs.items()
+                     if (gone := [p for p in progs if not shutil.which(p)])}
+    _menu = [s for s in _menu if s["function"]["name"] not in MISSING_TOOLS]
 TOOL_SCHEMAS[:] = _menu                               # in place: importers hold this list
 HIDDEN_TOOLS = set(_hidden)                           # off the menu: not offered and not runnable
 
@@ -595,6 +606,8 @@ def execute_tool(name: str, args: dict, actor: str = "local", readonly: bool = F
         result = f"ERROR: unknown tool '{name}'. Available: {', '.join(_IMPL)}"
     elif name in HIDDEN_TOOLS:
         result = f"DENIED: '{name}' is not on this profile's tool menu (LOYD_TOOLS)."
+    elif name in MISSING_TOOLS:
+        result = f"ERROR: '{name}' can't run here: {MISSING_TOOLS[name]} isn't installed where Loyd runs."
     elif not isinstance(args, dict):
         result = f"ERROR: tool arguments must be an object, got {type(args).__name__}"
     elif readonly and name in WRITE_TOOLS:

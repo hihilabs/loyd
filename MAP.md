@@ -107,6 +107,8 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `OLLAMA_AI_MODEL`, `OLLAMA_URL` | the local model and where it is served |
 | `LOYD_LLM_API` | `ollama` (default) or `openai` for llama.cpp, vLLM, LM Studio, Basalt |
 | `LOYD_LLM_THINK` | `off` asks a thinking model to answer straight away (faster on a CPU) |
+| `LOYD_NUM_CTX` | context window asked of Ollama, in tokens (8192; the standalone profile uses 16384) |
+| `LOYD_HIDE_MISSING` | `on` leaves tools off the menu when their program (docker, dig...) is not installed where Loyd runs |
 | `LOYD_BRAIN_DB` | Loyd's own memory file; ignored when `LOYD_BRAIN_CMD` joins the hive |
 | `LOYD_REMOTE` | act on another host over SSH |
 | `LOYD_NO_MODEL=1` | same as `--no-model` |
