@@ -90,3 +90,32 @@ def test_it_says_what_to_do_when_loyd_is_missing_or_old(box):
     (box.stack / ".env").unlink()
     p, _ = box()
     assert p.returncode == 1 and "Click Hi Hi first" in p.stderr
+
+
+def menu_window(box, *args):
+    """Run the menu's own window() from deploy/desktop/hihi, without opening the menu."""
+    home = box.stack.parents[2]
+    code = (f'source <(sed \'/^main "\\$@"$/d\' "{ROOT}/deploy/desktop/hihi"); window {" ".join(args)}')
+    return subprocess.run(["bash", "-c", code], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                          env={"PATH": f"{home.parent}/bin:/usr/bin:/bin", "HOME": str(home.parent), "HIHI_HOME": str(home),
+                               "LOG": str(home.parent / "log"), "PORT_NOW": str(box.port)})
+
+
+def test_the_menu_opens_the_window_too(box):
+    log = box.stack.parents[3] / "log"
+    assert "pick 4 (update) first" in menu_window(box).stdout.lower()       # an older Loyd without it
+    desk = box.stack.parent / "desktop"
+    desk.mkdir()
+    with open(SCRIPT) as f:
+        (desk / "hihi-window").write_text(f.read())
+    p = menu_window(box)
+    assert "The window is opening." in p.stdout, p.stdout + p.stderr
+    assert wait_for(log, "chrome --app=")
+    assert "THE-QR" in menu_window(box, "phone").stdout
+
+
+def test_every_menu_pick_is_shown():
+    with open(os.path.join(ROOT, "deploy", "desktop", "hihi")) as f:
+        body = f.read().split("\nmenu() {")[1]
+    for key in ("w", "p", *"12345678", "q"):
+        assert f"$(c 1 {key})" in body, key

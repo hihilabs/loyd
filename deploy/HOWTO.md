@@ -59,6 +59,8 @@ free port, starts him and downloads his model. After that, every click opens the
 
 | Pick | What it does |
 |---|---|
+| w Open the Hi Hi window | your projects, a terminal and Loyd in one window (below) |
+| p Put the window on your phone | turns on a private address and shows a code to scan |
 | 1 Talk to Loyd | a chat in the terminal |
 | 2 Ask Loyd one thing | one question, one answer |
 | 3 How to connect | the address and where your token is, for opencode, VS Code, Claude Code or Claude Desktop |
@@ -69,8 +71,8 @@ free port, starts him and downloads his model. After that, every click opens the
 
 ## The window (and your phone)
 
-**Hi Hi Window** in the app grid opens your projects, a terminal and Loyd in one window. To
-have the same on your phone, run `hihi-window phone` and point the phone's camera at the
+`w` in the Hi Hi menu, or **Hi Hi Window** in the app grid, opens your projects, a terminal and Loyd in one window. To
+have the same on your phone, pick `p` (or run `hihi-window phone`) and point the phone's camera at the
 code. It uses Tailscale, so only your own devices can reach it.
 
 On Windows, or a server with no desktop, run this in `deploy/standalone`, then open
