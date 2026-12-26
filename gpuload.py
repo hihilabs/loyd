@@ -14,7 +14,7 @@ import time
 import urllib.request
 
 SETTLE_S = 2.0        # nvidia-smi averages up to the last second; give it a clean one
-BUSY_PCT = 15         # a desktop alone idles below this
+BUSY_PCT = 30         # a desktop with browsers can touch 18% on its own (Binsky-Box)
 
 
 def own_models(url=None, timeout=2):
