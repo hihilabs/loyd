@@ -9,3 +9,4 @@ Terminal=false
 Categories=Utility;
 Keywords=loyd;hihi;projects;terminal;
 StartupNotify=true
+StartupWMClass=xyz.hihilabs.Window
