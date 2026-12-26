@@ -45,6 +45,7 @@ ships, add a row here in the same change.
 |---|---|---|---|
 | **CLI** | `loyd` | a model picks tools; you approve writes | daily use at a terminal or over SSH |
 | **MCP server** | `loyd_mcp.py` | Claude (apps, Desktop, VS Code) picks tools; per-user tokens, read-only or operator | using Loyd from a phone or another machine |
+| **Window** | `gui.py` | the local model picks tools; you approve changes | your projects, machines and Loyd on a desktop or a phone |
 | **No model** | `loyd --no-model` | you pick tools from a menu | no cloud, no GPU, or when you just know what you want |
 
 ## Which brain answers
@@ -81,6 +82,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `cli.py`, `nomodel.py` | the terminal app, and its no-model mode |
 | `loyd_core.py`, `claude_backend.py`, `brain.py` | the local agent loop, the Claude agent loop, the router between them |
 | `loyd_mcp.py` | the MCP server (OAuth, tokens, rate limit) |
+| `gui.py`, `gui/` | the Hi Hi window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
 | `profiles.py`, `profiles/` | device profiles |
 | `gpuload.py` | "is the GPU busy?" without counting Loyd's own model |
 | `kb.py`, `kb/` | notes and runbooks, searched offline |

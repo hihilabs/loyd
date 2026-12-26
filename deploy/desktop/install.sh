@@ -14,9 +14,12 @@ get() {   # from this checkout when run from one, else from GitHub
 get hihi "$BIN/hihi"
 sed -i "s|^HIHI_BRANCH=\"\${HIHI_BRANCH:-main}\"|HIHI_BRANCH=\"\${HIHI_BRANCH:-$BRANCH}\"|" "$BIN/hihi"
 chmod 755 "$BIN/hihi"
+get hihi-window "$BIN/hihi-window"; chmod 755 "$BIN/hihi-window"
 get hihi.svg "$ICONS/hihi.svg"
 get hihi.desktop "$APPS/hihi.desktop"
 sed -i "s|^Exec=hihi$|Exec=$BIN/hihi|" "$APPS/hihi.desktop"
+get hihi-window.desktop "$APPS/hihi-window.desktop"
+sed -i "s|^Exec=hihi-window$|Exec=$BIN/hihi-window|" "$APPS/hihi-window.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
-printf '\033[32m✓ Hi Hi is in your apps.\033[0m Open the app grid and click Hi Hi (or run: hihi).\n'
+printf '\033[32m✓ Hi Hi is in your apps.\033[0m Open the app grid and click Hi Hi (or run: hihi).\nOnce Loyd is set up, Hi Hi Window opens your projects in a window (or run: hihi-window).\n'

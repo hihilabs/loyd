@@ -1,0 +1,13 @@
+// Lets the phone install Hi Hi, and says so plainly when the computer can't be reached.
+// Nothing is kept for later: the page and your projects always come from your own computer.
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+const AWAY = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Hi Hi</title>
+<body style="background:#120c1f;color:#ece6f7;font:16px/1.6 monospace;padding:15vh 24px">
+<h1 style="color:#ff5fa8;font-size:22px">Can't reach your computer</h1>
+<p>Check that it is on, that Hi Hi is running there, and that Tailscale is connected on this phone.</p>
+<p><a href="/" style="color:#5fd4ff">Try again</a></p>`;
+self.addEventListener('fetch', e => {
+  if (e.request.mode !== 'navigate') return;
+  e.respondWith(fetch(e.request).catch(() => new Response(AWAY, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })));
+});

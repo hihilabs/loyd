@@ -14,6 +14,7 @@ Joining the Hi Hi hive later is a setting, not a reinstall.
 | **Tools** | inside Loyd's container | notes search, read-only shell, `ops` and `netdiag` kits. Read-only by default. |
 | **MCP server** | `http://127.0.0.1:8848/mcp/` | Bearer token from `.env`. Every call goes in `data/audit.jsonl`. |
 | **Terminal chat** | `docker compose exec loyd loyd` | Talks to the local model only, never the cloud. |
+| **Window** | `http://127.0.0.1:8849/` | Projects, a terminal and Loyd, on this computer or your phone (below). |
 | **Your notes** | `data/notes/*.md` | Loyd searches them with `search_kb`. |
 
 ## Start it
@@ -71,6 +72,33 @@ to it first.
 On Windows, Docker Desktop lends containers NVIDIA cards only, so the Hi Hi app runs the
 model in Ollama for Windows for an AMD Radeon or Intel Arc card (it offers to install it)
 and points Loyd at `http://host.docker.internal:11434`.
+
+## The window, on this computer and your phone
+
+`hihi-window` (or the **Hi Hi Window** icon) opens it signed in. Without the desktop app:
+`docker compose exec gui python gui.py code` prints a one-time code for
+`http://127.0.0.1:8849/`. Your Loyd token signs in too.
+
+- **Left:** projects on this computer, in Hi Hi if this box joined its memory
+  (`LOYD_BRAIN_CMD`), and on every machine you connect.
+- **Middle:** a terminal for each project or machine. Plain text asks Loyd, who already
+  knows the open project. `Ctrl+J` or `!` runs a shell command. `/` lists the rest.
+- **Right:** the project's hard stops, tasks, memory and notes.
+
+**Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
+The token is kept in `data/gui-places.json`, readable only by you. Give this window a
+read-only (`r`) token if you only want to look.
+
+**On a phone:** run `hihi-window phone` once. It needs Tailscale on this computer and the
+phone, turns on a private https address, and shows a QR code. In Chrome, Add to Home screen
+keeps it as an app. Later phones: the window's Phone button.
+
+What it will and won't do: anything that changes a machine is shown first and waits for your
+yes. On other machines Loyd himself can only look. The shell acts where Loyd's tools act:
+inside his container, unless `LOYD_REMOTE` points him at a machine. Each command runs on its
+own, so full-screen programs (vim, top) don't work. Loyd in the window is always the local
+model, never the cloud. If Hi Hi shows no projects, `LOYD_BRAIN_CMD` isn't set: joining the
+hive as a worker does not share them.
 
 ## Connect a client
 

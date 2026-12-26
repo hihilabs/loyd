@@ -67,6 +67,21 @@ free port, starts him and downloads his model. After that, every click opens the
 | 6 Stop / 7 Start | stop him or start him again |
 | 8 Join / Leave the Hi Hi hive | see below |
 
+## The window (and your phone)
+
+**Hi Hi Window** in the app grid opens your projects, a terminal and Loyd in one window. To
+have the same on your phone, run `hihi-window phone` and point the phone's camera at the
+code. It uses Tailscale, so only your own devices can reach it.
+
+On Windows, or a server with no desktop, run this in `deploy/standalone`, then open
+`http://127.0.0.1:8849/` and type the code it prints:
+
+```
+docker compose exec gui python gui.py code
+```
+
+More: `deploy/standalone/README.md`, "The window".
+
 ## Connect your Claude or opencode
 
 Add a remote MCP server at `http://127.0.0.1:8848/mcp/` with the header
