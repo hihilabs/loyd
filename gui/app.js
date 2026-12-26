@@ -597,7 +597,9 @@ $('add-phone').addEventListener('click', async () => {
     dialog('Hi Hi on your phone', el('p', {}, 'With Tailscale on, point the phone\'s camera at this:'),
       r.qr && el('img', { src: r.qr, alt: 'QR code that opens Hi Hi on your phone' }),
       el('p', { class: 'hint' }, `Or open ${r.url} and type this code. It works once, for 10 minutes.`), el('p', { class: 'bigcode' }, r.code),
-      el('p', { class: 'hint' }, 'Then, in Chrome\'s menu, pick Add to Home screen to keep it as an app.'));
+      el('p', { class: 'hint' }, 'Then, in Chrome\'s menu, pick Add to Home screen to keep it as an app.'),
+      el('p', { class: 'hint' }, 'Use the hihi app? ', el('a', { target: '_blank', rel: 'noopener noreferrer',
+        href: 'https://hihilabs.xyz/device/remote/?url=' + encodeURIComponent(r.url) }, 'Add it to the hihi app'), ' and it is there under Remote work.'));
   } catch (x) { dialog('Hi Hi on your phone', el('p', { class: 'err' }, x.message)); }
 });
 
@@ -620,7 +622,7 @@ async function start() {
 }
 (async () => {
   document.querySelectorAll('.logo').forEach(l => { l.textContent = LOGO; });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && !/HiHiWindow/.test(navigator.userAgent)) navigator.serviceWorker.register('sw.js').catch(() => {});
   const m = /^#c=([A-Za-z0-9-]+)$/.exec(decodeURIComponent(location.hash));
   if (m) {
     history.replaceState(null, '', '/');               // a used code has no business in the history

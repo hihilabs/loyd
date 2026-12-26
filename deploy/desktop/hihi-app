@@ -1,0 +1,224 @@
+#!/usr/bin/python3
+"""Hi Hi Window as an app of its own, no browser needed (2026-12-26, asked for by binsky).
+
+Shows the same page gui.py serves, in a GTK window, with the web engine Ubuntu ships for
+desktop apps (WebKitGTK). hihi-window starts it; run by hand it needs the address:
+
+  HIHI_URL=http://127.0.0.1:8849/#c=<one-time code> hihi-app
+  hihi-app --check      exit 0 if this computer has what the app needs
+
+The address comes in the environment, not as an argument, so the code in it stays out of
+`ps`. Nothing is written to disk but the window's size: signing in lasts until you close it.
+Needs python3-gi, gir1.2-gtk-3.0 and gir1.2-webkit2-4.1. GTK 3 on purpose: Ubuntu 26.04 on
+Binsky-Box already had all three, and the GTK 4 engine would have been one more install.
+"""
+import json
+import os
+import sys
+from urllib.parse import urlsplit
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("WebKit2", "4.1")
+    from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2 as WebKit
+except (ImportError, ValueError) as e:
+    print(f"This computer is missing a part the app needs: {e}", file=sys.stderr)
+    sys.exit(3)
+
+APP_ID = "xyz.hihilabs.Window"                      # hihi-window.desktop's StartupWMClass
+STATE = os.path.join(GLib.get_user_state_dir(), "hihi-window.json")
+WAITING = """<!doctype html><meta charset="utf-8"><title>Hi Hi</title>
+<body style="background:#120c1f;color:#ece6f7;font:15px/1.6 monospace;display:grid;place-content:center;height:90vh">
+<h1 style="color:#ff5fa8;font-size:20px">Waiting for Loyd</h1>
+<p>The window comes back by itself once he is running.<br>If he is stopped, open Hi Hi and pick 7 (Start).</p>"""
+
+
+def origin(url):
+    u = urlsplit(url or "")
+    return u.scheme, u.hostname, u.port
+
+
+def local(url):
+    u = urlsplit(url or "")
+    return u.scheme == "http" and u.hostname == "127.0.0.1"
+
+
+class App(Gtk.Application):
+    def __init__(self, url):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
+        self.url, self.home = url, url.split("#")[0]
+        self.win = self.view = None
+        self.retry = 0
+
+    # A second click on the icon lands in the window that is already open, with a fresh code
+    # it needs only if that window has been signed out meanwhile.
+    def again(self, url):
+        self.activate()
+        if local(url):
+            self.view.evaluate_javascript("document.getElementById('signin')?.hidden === false", -1, None, None, None,
+                                          self.on_signed_out, url)
+
+    def on_signed_out(self, view, result, url):
+        try:
+            if view.evaluate_javascript_finish(result).to_boolean():
+                self.home = url.split("#")[0]
+                view.load_uri("about:blank")            # or a new #c= alone would not load the page again
+                GLib.idle_add(view.load_uri, url)
+        except GLib.Error:
+            pass
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        a = Gio.SimpleAction.new("again", GLib.VariantType.new("s"))
+        a.connect("activate", lambda _a, v: self.again(v.get_string()))
+        self.add_action(a)
+
+    def do_activate(self):
+        if self.win is None:
+            self.build()
+        self.win.show_all()
+        self.win.present_with_time(Gdk.CURRENT_TIME)
+
+    def build(self):
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+        size = self.size()
+        self.win = Gtk.ApplicationWindow(application=self, title="Hi Hi", icon_name="hihi-window",
+                                         default_width=size["w"], default_height=size["h"])
+        if size["max"]:
+            self.win.maximize()
+        self.view = WebKit.WebView.new_with_context(WebKit.WebContext.new_ephemeral())
+        dark = Gdk.RGBA()
+        dark.parse("#120c1f")
+        self.view.set_background_color(dark)            # no white flash before the page is there
+        s = self.view.get_settings()
+        s.set_enable_developer_extras(False)
+        s.set_user_agent_with_application_details("HiHiWindow", "1")    # the page leaves out the phone's offline helper
+        s.set_enable_back_forward_navigation_gestures(False)
+        self.view.connect("decide-policy", self.on_policy)
+        self.view.connect("load-failed", self.on_failed)
+        self.view.connect("web-process-terminated", lambda *_: self.wait())
+        self.view.connect("permission-request", lambda _v, r: r.deny() or True)
+        self.view.connect("context-menu", self.on_menu)
+        self.win.add(self.view)
+        self.win.connect("delete-event", self.on_close)
+        for name, keys, fn in (("reload", ["<Ctrl>r", "F5"], self.reload),
+                               ("close", ["<Ctrl>q", "<Ctrl>w"], self.win.close),
+                               ("bigger", ["<Ctrl>plus", "<Ctrl>equal"], lambda: self.zoom(0.1)),
+                               ("smaller", ["<Ctrl>minus"], lambda: self.zoom(-0.1)),
+                               ("normal", ["<Ctrl>0"], lambda: self.zoom(0)),
+                               ("full", ["F11"], self.full)):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", lambda _a, _p, f=fn: f())
+            self.add_action(a)
+            self.set_accels_for_action(f"app.{name}", keys)
+        self.view.load_uri(self.url)
+
+    # keys
+    def reload(self):
+        self.view.load_uri(self.home)
+
+    def zoom(self, by):
+        self.view.set_zoom_level(min(2.5, max(0.6, self.view.get_zoom_level() + by)) if by else 1.0)
+
+    def full(self):
+        state = self.win.get_window().get_state()
+        (self.win.unfullscreen if state & Gdk.WindowState.FULLSCREEN else self.win.fullscreen)()
+
+    # Only Hi Hi's own page is shown here. Any other link opens in your browser.
+    def on_policy(self, _view, decision, kind):
+        if kind == WebKit.PolicyDecisionType.RESPONSE:
+            return False
+        url = decision.get_navigation_action().get_request().get_uri()
+        if kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION and (origin(url) == origin(self.home) or url == "about:blank"):
+            return False
+        decision.ignore()
+        if urlsplit(url or "").scheme == "https":
+            Gtk.show_uri_on_window(self.win, url, Gdk.CURRENT_TIME)
+        return True
+
+    def on_menu(self, _view, menu, _event, _hit):
+        """Right-click keeps copy, paste and the like, and loses the browser's own items."""
+        keep = {WebKit.ContextMenuAction.COPY, WebKit.ContextMenuAction.CUT, WebKit.ContextMenuAction.PASTE,
+                WebKit.ContextMenuAction.SELECT_ALL, WebKit.ContextMenuAction.COPY_LINK_TO_CLIPBOARD}
+        for item in menu.get_items():
+            if item.get_stock_action() not in keep:
+                menu.remove(item)
+        return menu.get_n_items() == 0
+
+    # Loyd stopped or updating: say so, and come back when he does.
+    def on_failed(self, _view, _event, url, error):
+        # A page load replaced by another one, or a link sent to the browser, isn't trouble.
+        if (error.domain, error.code) in (("WebKitNetworkError", int(WebKit.NetworkError.CANCELLED)),
+                                          ("WebKitPolicyError",
+                                           int(WebKit.PolicyError.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))):
+            return True
+        self.wait()
+        return True
+
+    def wait(self):
+        self.view.load_alternate_html(WAITING, self.home, self.home)
+        if not self.retry:
+            self.retry = GLib.timeout_add_seconds(2, self.knock)
+
+    def knock(self):
+        u = urlsplit(self.home)
+        try:
+            Gio.SocketClient(timeout=1).connect_to_host(u.hostname, u.port or 80, None).close()
+        except GLib.Error:
+            return True
+        self.retry = 0
+        self.reload()
+        return False
+
+    # the window's size, kept for next time
+    @staticmethod
+    def size():
+        out = {"w": 1280, "h": 820, "max": False}
+        try:
+            with open(STATE) as f:
+                got = json.load(f)
+            out.update(w=min(8000, max(360, int(got["w"]))), h=min(8000, max(300, int(got["h"]))), max=got["max"] is True)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return out
+
+    def on_close(self, win, _event):
+        w, h = win.get_size()
+        if win.is_maximized():                          # keep the size it goes back to
+            old = self.size()
+            w, h = old["w"], old["h"]
+        try:
+            os.makedirs(os.path.dirname(STATE), exist_ok=True)
+            with open(STATE, "w") as f:
+                json.dump({"w": w, "h": h, "max": win.is_maximized()}, f)
+        except OSError:
+            pass
+        return False
+
+
+def main():
+    if sys.argv[1:] == ["--check"]:
+        return 0 if Gtk.init_check([])[0] else 4
+    url = os.environ.pop("HIHI_URL", "")
+    if not local(url):
+        print("Start it with hihi-window.", file=sys.stderr)
+        return 2
+    GLib.set_prgname(APP_ID)
+    GLib.set_application_name("Hi Hi")
+    app = App(url)
+    try:
+        app.register(None)
+    except GLib.Error as e:
+        print(f"The app couldn't start: {e.message}", file=sys.stderr)
+        return 1
+    if app.get_is_remote():
+        app.activate_action("again", GLib.Variant("s", url))
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).flush_sync(None)
+        return 0
+    return app.run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

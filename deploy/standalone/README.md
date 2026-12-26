@@ -75,7 +75,10 @@ and points Loyd at `http://host.docker.internal:11434`.
 
 ## The window, on this computer and your phone
 
-`hihi-window` (or the **Hi Hi Window** icon) opens it signed in. Without the desktop app:
+`hihi-window` (or the **Hi Hi Window** icon) opens it signed in, as an app of its own
+(`deploy/desktop/hihi-app`: GTK and WebKitGTK, which Ubuntu desktops normally have). Where
+those are missing it opens in a browser and says what to install; `HIHI_BROWSER=1` always
+uses the browser. Without a desktop:
 `docker compose exec gui python gui.py code` prints a one-time code for
 `http://127.0.0.1:8849/`. Your Loyd token signs in too.
 

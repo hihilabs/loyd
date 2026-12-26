@@ -49,9 +49,9 @@ def box(tmp_path):
         (bins / name).write_text(text)
         (bins / name).chmod(0o755)
 
-    def run(*args, **env):
-        p = subprocess.run(["bash", SCRIPT, *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
-                           env={"PATH": f"{bins}:/usr/bin:/bin", "HOME": str(tmp_path), "HIHI_HOME": str(tmp_path / "hihi"),
+    def run(*args, script=SCRIPT, **env):
+        p = subprocess.run(["bash", script, *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                           env={"PATH": f"{bins}:/usr/bin:/bin", "HOME": str(tmp_path), "HIHI_HOME": str(tmp_path / "hihi"), "HIHI_BROWSER": "1",
                                 "LOG": str(log), "PORT_NOW": str(srv.server_port), **env})
         return p, log
     run.port, run.stack = srv.server_port, stack
@@ -71,6 +71,39 @@ def test_it_opens_a_signed_in_window(box):
     p, log = box()
     assert p.returncode == 0, p.stderr
     assert wait_for(log, f"chrome --app=http://127.0.0.1:{box.port}/#c=ABCDE-FGHJK")
+
+
+def with_app(box, tmp_path, check):
+    """hihi-window beside a stand-in for the desktop app."""
+    d = tmp_path / "installed"
+    d.mkdir()
+    with open(SCRIPT) as f:
+        (d / "hihi-window").write_text(f.read())
+    (d / "hihi-app").write_text(f'#!/bin/sh\n[ "$1" = --check ] && exit {check}\necho "app args=[$*] url=$HIHI_URL" >> "$LOG"\n')
+    (d / "hihi-app").chmod(0o755)
+    return box(HIHI_BROWSER="", script=str(d / "hihi-window"))
+
+
+def test_it_opens_as_its_own_app_and_keeps_the_code_off_the_command_line(box, tmp_path):
+    p, log = with_app(box, tmp_path, check=0)
+    assert p.returncode == 0, p.stderr
+    assert wait_for(log, f"app args=[] url=http://127.0.0.1:{box.port}/#c=ABCDE-FGHJK")
+    assert "chrome" not in log.read_text()
+
+
+def test_it_uses_the_browser_when_the_app_cannot_run_here(box, tmp_path):
+    p, log = with_app(box, tmp_path, check=3)
+    assert "gir1.2-webkit2-4.1" in p.stdout
+    assert wait_for(log, "chrome --app=")
+
+
+def test_the_app_only_takes_an_address_on_this_computer():
+    app = os.path.join(ROOT, "deploy", "desktop", "hihi-app")
+    if subprocess.run([app, "--check"], capture_output=True).returncode == 3:
+        pytest.skip("WebKitGTK isn't installed here")
+    for url in ("", "https://127.0.0.1/", "http://127.0.0.1.example.com/", "file:///etc/passwd"):
+        p = subprocess.run([app], capture_output=True, text=True, timeout=20, env={**os.environ, "HIHI_URL": url})
+        assert p.returncode == 2 and "hihi-window" in p.stderr, url
 
 
 def test_it_uses_this_machines_docker(box):
@@ -97,7 +130,7 @@ def menu_window(box, *args):
     home = box.stack.parents[2]
     code = (f'source <(sed \'/^main "\\$@"$/d\' "{ROOT}/deploy/desktop/hihi"); window {" ".join(args)}')
     return subprocess.run(["bash", "-c", code], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
-                          env={"PATH": f"{home.parent}/bin:/usr/bin:/bin", "HOME": str(home.parent), "HIHI_HOME": str(home),
+                          env={"PATH": f"{home.parent}/bin:/usr/bin:/bin", "HOME": str(home.parent), "HIHI_HOME": str(home), "HIHI_BROWSER": "1",
                                "LOG": str(home.parent / "log"), "PORT_NOW": str(box.port)})
 
 
@@ -130,3 +163,4 @@ def test_install_puts_both_apps_and_their_own_icons_in_place(tmp_path):
         assert f"Exec={tmp_path}/.local/bin/{app}\n" in entry and f"Icon={app}\n" in entry
         assert (share / f"icons/hicolor/scalable/apps/{app}.svg").is_file()
         assert os.access(tmp_path / f".local/bin/{app}", os.X_OK)
+    assert os.access(tmp_path / ".local/bin/hihi-app", os.X_OK)
