@@ -37,6 +37,8 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - DAC_OVERRIDE                  # ./data and ./ssh belong to whoever ran up.sh, not to root
 
   # In the Hi Hi hive (optional, `Join the Hi Hi hive` in the Hi Hi app, or README): checks in
   # with Hi Hi as a worker node and answers its ai_task jobs with this box's model.
@@ -57,6 +59,8 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - DAC_OVERRIDE                  # ./data and ./ssh belong to whoever ran up.sh, not to root
     healthcheck:
       disable: true
     depends_on:

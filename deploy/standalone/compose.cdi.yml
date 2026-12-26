@@ -3,6 +3,10 @@
 # the card survives a systemd reload, such as an Ubuntu update.
 services:
   ollama:
+    environment:
+      # The driver compiles its code for the card once, about 80 s. Kept beside the models so a
+      # rebuilt container doesn't do it again.
+      CUDA_CACHE_PATH: /root/.ollama/cuda-cache
     devices:
       - nvidia.com/gpu=all
   loyd:

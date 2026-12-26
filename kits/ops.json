@@ -12,7 +12,7 @@
      "run": "free -m && uptime"},
     {"name": "gpu_status", "mode": "read", "verified": true, "needs": ["nvidia-smi"],
      "description": "Per-GPU memory, utilisation, temperature and power, and which processes hold GPU memory.",
-     "run": "nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw --format=csv && nvidia-smi --query-compute-apps=pid,used_memory,process_name --format=csv"},
+     "run": "nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw --format=csv && nvidia-smi --query-compute-apps=pid,used_memory,process_name --format=csv && echo 'note: if Loyd answers with a local model on this card, that model is part of these numbers'"},
     {"name": "containers", "mode": "read", "verified": true, "needs": ["docker"],
      "description": "All containers with image and status (running and stopped).",
      "run": "docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}'"},
