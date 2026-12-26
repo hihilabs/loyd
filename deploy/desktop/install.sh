@@ -16,6 +16,7 @@ sed -i "s|^HIHI_BRANCH=\"\${HIHI_BRANCH:-main}\"|HIHI_BRANCH=\"\${HIHI_BRANCH:-$
 chmod 755 "$BIN/hihi"
 get hihi-window "$BIN/hihi-window"; chmod 755 "$BIN/hihi-window"
 get hihi.svg "$ICONS/hihi.svg"
+get hihi-window.svg "$ICONS/hihi-window.svg"
 get hihi.desktop "$APPS/hihi.desktop"
 sed -i "s|^Exec=hihi$|Exec=$BIN/hihi|" "$APPS/hihi.desktop"
 get hihi-window.desktop "$APPS/hihi-window.desktop"

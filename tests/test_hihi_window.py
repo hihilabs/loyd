@@ -119,3 +119,14 @@ def test_every_menu_pick_is_shown():
         body = f.read().split("\nmenu() {")[1]
     for key in ("w", "p", *"12345678", "q"):
         assert f"$(c 1 {key})" in body, key
+
+
+def test_install_puts_both_apps_and_their_own_icons_in_place(tmp_path):
+    subprocess.run(["bash", os.path.join(ROOT, "deploy", "desktop", "install.sh")], check=True, capture_output=True,
+                   env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    share = tmp_path / ".local/share"
+    for app in ("hihi", "hihi-window"):
+        entry = (share / f"applications/{app}.desktop").read_text()
+        assert f"Exec={tmp_path}/.local/bin/{app}\n" in entry and f"Icon={app}\n" in entry
+        assert (share / f"icons/hicolor/scalable/apps/{app}.svg").is_file()
+        assert os.access(tmp_path / f".local/bin/{app}", os.X_OK)
