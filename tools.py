@@ -559,6 +559,11 @@ KITS = _kits.install(TOOL_SCHEMAS, _IMPL, WRITE_TOOLS, _run_kit_command,
                      names=[k for k in _SELECTED_KITS if k != "audit"])
 
 
+import gpuload as _gpuload                            # noqa: E402
+if "ops_gpu_status" in KITS and not _REMOTE:          # "is the GPU busy?": his own model apart from the rest
+    _IMPL["ops_gpu_status"] = _gpuload.wrap(_IMPL["ops_gpu_status"])
+
+
 def _audit_exec(cmd: str, timeout: int):
     p = _exec(cmd, timeout=timeout)
     return p.returncode, p.stdout or "", p.stderr or ""
@@ -581,12 +586,17 @@ except _profiles.ProfileError as _e:
 # (LOYD_REMOTE): what is installed here says nothing about there.
 _CORE_NEEDS = {"get_container_status": ["docker"], "restart_container": ["docker"], "prune_images": ["docker"],
                "run_in_tmux": ["tmux"], "job_output": ["tmux"], "tmux_read": ["tmux"]}
-MISSING_TOOLS = {}                                    # tool -> the program it lacks
+MISSING_TOOLS = {}                                    # tool -> why it can't work here
+_IN_CONTAINER = os.path.exists("/.dockerenv")
 if not _REMOTE and os.getenv("LOYD_HIDE_MISSING", "").strip().lower() in ("on", "1", "true", "yes"):
     _needs = {**_CORE_NEEDS, **{t: cmd.get("needs", []) for t, (_kit, cmd) in KITS.items()}}
-    MISSING_TOOLS = {t: gone[0] for t, progs in _needs.items()
+    MISSING_TOOLS = {t: f"{gone[0]} isn't installed where Loyd runs" for t, progs in _needs.items()
                      if (gone := [p for p in progs if not shutil.which(p)])}
+    if _IN_CONTAINER:
+        MISSING_TOOLS.update({t: "it would describe Loyd's own container, not this machine"
+                              for t, (_kit, cmd) in KITS.items() if cmd.get("host")})
     _menu = [s for s in _menu if s["function"]["name"] not in MISSING_TOOLS]
+ALL_SCHEMAS = list(TOOL_SCHEMAS)                      # the menu before trimming (eval_tools checks cases with it)
 TOOL_SCHEMAS[:] = _menu                               # in place: importers hold this list
 HIDDEN_TOOLS = set(_hidden)                           # off the menu: not offered and not runnable
 
@@ -607,7 +617,7 @@ def execute_tool(name: str, args: dict, actor: str = "local", readonly: bool = F
     elif name in HIDDEN_TOOLS:
         result = f"DENIED: '{name}' is not on this profile's tool menu (LOYD_TOOLS)."
     elif name in MISSING_TOOLS:
-        result = f"ERROR: '{name}' can't run here: {MISSING_TOOLS[name]} isn't installed where Loyd runs."
+        result = f"ERROR: '{name}' can't run here: {MISSING_TOOLS[name]}."
     elif not isinstance(args, dict):
         result = f"ERROR: tool arguments must be an object, got {type(args).__name__}"
     elif readonly and name in WRITE_TOOLS:

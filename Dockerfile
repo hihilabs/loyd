@@ -7,8 +7,10 @@
 FROM python:3.12-slim
 
 # procps: `free` and `uptime` for the ops kit when Loyd checks his own container (2026-12-22)
+# The rest is for the netdiag kit's checks (2026-12-26): ping, traceroute, dig, curl, openssl, ip.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client procps \
+      iputils-ping traceroute bind9-dnsutils curl openssl iproute2 \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/loyd

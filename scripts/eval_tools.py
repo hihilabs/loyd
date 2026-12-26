@@ -266,9 +266,15 @@ def run(model, url, set_names, core=True, max_tools=0, eval_dir=EVAL_DIR, kits_d
     schemas = kit_tools + (core_tools if core else [])
     known = kit_tools + core_tools        # eval lines are checked against every tool, whatever the menu
     system = build_system()
-    report = {"model": model, "tools_in_menu": len(schemas), "max_tools": max_tools, "kits": {}}
+    import tools
+    gone = set(tools.MISSING_TOOLS)       # LOYD_HIDE_MISSING: score the menu this box really shows
+    schemas = [s for s in schemas if s["function"]["name"] not in gone]
+    known += [s for s in tools.ALL_SCHEMAS if s["function"]["name"] in gone - {k["function"]["name"] for k in known}]
+    report = {"model": model, "tools_in_menu": len(schemas), "max_tools": max_tools, "kits": {}, "skipped": 0}
     for name in set_names:
-        cases = load_evals(paths[name], known, strict_accept=False)
+        every = load_evals(paths[name], known, strict_accept=False)
+        cases = [c for c in every if not gone & set(_expected_tools(c))]
+        report["skipped"] += len(every) - len(cases)
         report["kits"][name] = _tally([run_case(c, url, model, system, menu_for(c, schemas, max_tools), timeout)
                                        for c in cases])
     report["total"] = _tally([r for k in report["kits"].values() for r in k["cases"]])
@@ -298,7 +304,8 @@ def _line(label, k):
 
 def render(report):
     out = [f"model {report['model']} · {report['tools_in_menu']} tools in the menu"
-           + (f" (cut to {report['max_tools']})" if report["max_tools"] else "")]
+           + (f" (cut to {report['max_tools']})" if report["max_tools"] else "")
+           + (f" · {report['skipped']} cases skipped: their tool can't run here" if report.get("skipped") else "")]
     for name, k in report["kits"].items():
         out.append(_line(name, k))
         for r in k["cases"]:

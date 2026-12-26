@@ -231,6 +231,40 @@ PS_ALL=""; FRESH=0
 look() { PS_ALL="$(dq ps -a --format '{{.Service}}\t{{.State}}\t{{.Status}}')"; FRESH=1; }
 running() { awk -F'\t' -v s="$1" '$1==s && $2=="running"{f=1} END{exit !f}' <<<"$PS_ALL"; }
 
+# True only when nvidia-smi itself says the card is gone, not when Docker is slow to answer.
+card_lost() { dq exec -T ollama sh -c 'nvidia-smi -L 2>&1 || true' | grep -qiE 'failed to initialize nvml|no devices'; }
+
+# After an update the card may need over a minute to prepare his model, once. Better now than
+# at your first question.
+warm_up() {
+  [ "$(gpu_now)" = cpu ] && return 0
+  say "Getting him warmed up (up to two minutes after a big update)…"
+  (cd "$STACK" && timeout 180 "${DOCKER[@]}" compose exec -T loyd loyd "hi" </dev/null >/dev/null 2>&1) \
+    && ok "He's ready." || warn "He didn't answer yet: his first reply may be slow."
+}
+
+# Update brings new code for Loyd; this brings the same version of Hi Hi itself (everything
+# install.sh puts in place). Only for a copy install.sh made. Restarts Hi Hi when it changed,
+# so call it last.
+refresh_app() {
+  local me new before; me="$(readlink -f "${BASH_SOURCE[0]}")"; new="$LOYD_DIR/deploy/desktop/install.sh"
+  [ "$me" = "$(readlink -f "$HOME/.local/bin/hihi")" ] && [ -f "$new" ] || return 0
+  before="$(cksum < "$me")"
+  HIHI_BRANCH="$HIHI_BRANCH" bash "$new" >/dev/null || { warn "Couldn't refresh the Hi Hi app itself."; return 0; }
+  [ "$(cksum < "$me")" = "$before" ] && return 0
+  ok "Hi Hi itself is updated too. Restarting it."; pause
+  unpin; exec "$me"
+}
+
+update_loyd() {
+  git -C "$LOYD_DIR" pull -q --ff-only || { bad "Couldn't get the update."; return 1; }
+  gpu_refresh
+  dc up -d --build || { bad "The update didn't start. Pick 5 to see the logs."; return 1; }
+  warm_up
+  ok "Updated."
+  refresh_app
+}
+
 status() {
   if [ "$FRESH" != 1 ]; then glow_start; look; glow_stop; fi   # main() may have just looked
   FRESH=0
@@ -251,6 +285,11 @@ status() {
   fi
   local gk gn; gk="$(gpu_now)"; gn="$(env_get LOYD_GPU_NAME)"
   if [ "$gk" = cpu ]; then say "Running on the CPU."; else ok "Running on $(gpu_word "$gk")${gn:+: $gn}."; fi
+  # .env says which card he should use; this asks whether his container can still reach it.
+  # A lost card is silent otherwise: the model just answers slowly from the CPU.
+  if [ "$gk" = nvidia ] && running ollama && card_lost; then
+    warn "He has lost the graphics card and answers slowly. Pick 6 (Stop), then 7 (Start) to get it back."
+  fi
   local p; p="$(sed -n 's/^LOYD_PORT=//p' "$STACK/.env" | tail -1)"
   local hn; hn="$(sed -n 's/^LOYD_HIVE_NAME=//p' "$STACK/.env" | tail -1)"
   if [ -n "$hn" ] && running hive; then ok "In the Hi Hi hive as $hn."
@@ -392,7 +431,7 @@ menu() {
       1) dc exec loyd loyd; pause ;;
       2) local q; read -r -p "$(c 36 'Ask: ')" q </dev/tty; [ -n "$q" ] && dc exec loyd loyd "$q"; pause ;;
       3) connect_info; pause ;;
-      4) git -C "$LOYD_DIR" pull -q --ff-only && gpu_refresh && dc up -d --build && ok "Updated."; pause ;;
+      4) update_loyd; pause ;;
       5) say "Ctrl-C to go back."; dc logs -f --tail 50 || true ;;
       6) dc stop && ok "Stopped. His memory stays in $STACK/data."; pause ;;
       7) dc up -d && ok "Started."; pause ;;
