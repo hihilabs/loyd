@@ -89,6 +89,19 @@ trap 'unpin' WINCH     # resized: the next banner pins again at the new size
 
 # Docker, through sudo only when this user isn't allowed to use it yet.
 DOCKER=(docker)
+# Loyd lives on this machine. If the account's Docker points at another one (a remote
+# context or DOCKER_HOST), use this machine's Docker instead, for Hi Hi and up.sh only.
+local_docker() {
+  command -v docker >/dev/null 2>&1 || return 0
+  local host="${DOCKER_HOST:-}" name=""
+  if [ -z "$host" ]; then
+    host="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" || return 0
+    name="$(docker context show 2>/dev/null)"
+  fi
+  case "$host" in ""|unix://*) return 0 ;; esac
+  unset DOCKER_HOST; export DOCKER_CONTEXT=default
+  say "Your Docker points at another machine (${name:-$host}). Hi Hi uses this machine's Docker."
+}
 docker_ok() { "${DOCKER[@]}" info >/dev/null 2>&1; }
 dc() { (cd "$STACK" && "${DOCKER[@]}" compose "$@"); }
 # Quick look: never reads the terminal, gives up after 15 s.
@@ -384,6 +397,7 @@ menu() {
 
 main() {
   banner
+  local_docker
   need_docker || { pause; exit 1; }
   if [ -f "$STACK/.env" ]; then glow_start; look; glow_stop; fi
   if [ -n "$PS_ALL" ] && awk -F'\t' '$1=="loyd"{f=1} END{exit !f}' <<<"$PS_ALL"; then
