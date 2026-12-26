@@ -4,5 +4,7 @@
   "mode": "readonly",
   "kits": ["ops", "netdiag"],
   "model": "qwen3.5:4b",
-  "think": "off"
+  "think": "off",
+  "num_ctx": 16384,
+  "hide_missing": "on"
 }

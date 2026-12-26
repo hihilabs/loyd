@@ -63,9 +63,14 @@ short() {
   case "$m" in "") echo "${id:+$id }$n" ;; AMD*|Intel*) echo "$m" ;; *) echo "${id:+$id }$m" ;; esac
 }
 
+# NVIDIA's cards by CDI name, when Docker lists them. A container that gets the card this way
+# keeps it when systemd reloads (an Ubuntu update does that); one that gets it from the older
+# runtime hook can lose it and quietly fall back to the CPU (Binsky-Box, 2026-12-25).
+cdi() { grep -q 'nvidia\.com/gpu=all' <<<"$(docker_cmd info --format '{{json .DiscoveredDevices}}' 2>/dev/null)"; }
+
 files() {
   case "${1:-$(kind)}" in
-    nvidia) echo "docker-compose.yml:compose.gpu.yml" ;;
+    nvidia) if cdi; then echo "docker-compose.yml:compose.cdi.yml"; else echo "docker-compose.yml:compose.gpu.yml"; fi ;;
     amd)    echo "docker-compose.yml:compose.amd.yml" ;;
     vulkan) echo "docker-compose.yml:compose.vulkan.yml" ;;
     *)      echo "" ;;

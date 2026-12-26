@@ -51,11 +51,15 @@ choice to `.env` (`LOYD_GPU`, `LOYD_GPU_NAME`, `COMPOSE_FILE`):
 
 | Card | How | Compose file | Needs on the host |
 |---|---|---|---|
-| NVIDIA | CUDA | `compose.gpu.yml` | NVIDIA driver + NVIDIA container toolkit |
+| NVIDIA | CUDA | `compose.cdi.yml` when Docker lists `nvidia.com/gpu=all`, else `compose.gpu.yml` | NVIDIA driver + NVIDIA container toolkit |
 | AMD Radeon RX 6800 and newer, with ROCm | Ollama's ROCm build (`ollama/ollama:rocm`) | `compose.amd.yml` | AMD's ROCm driver (`/dev/kfd` exists) |
 | Other AMD Radeon, or AMD without ROCm | Vulkan | `compose.vulkan.yml` | nothing: Linux's own driver |
 | Intel Arc | Vulkan | `compose.vulkan.yml` | nothing: Linux's own driver |
 | none, or the graphics built into a CPU | CPU | none | nothing |
+
+With `compose.gpu.yml`, a systemd reload (Ubuntu updates do one) can take the card away from a
+running container, and the model then falls back to the CPU: Stop and Start Loyd to get it back.
+`compose.cdi.yml` avoids that. An older install moves to it on Update in the Hi Hi app.
 
 Force a choice with `LOYD_GPU=cpu|nvidia|amd|vulkan ./up.sh` on a new install. In the Hi Hi
 app, Update (pick 4) looks again and offers a card that became usable (say ROCm was
@@ -89,6 +93,9 @@ and points Loyd at `http://host.docker.internal:11434`.
   `OLLAMA_URL=http://<host>:<port>` and `OLLAMA_AI_MODEL=<its model name>`.
 - `LOYD_LLM_THINK=off` (the default here) asks thinking models to answer straight away,
   which is several times faster on a CPU.
+- `LOYD_NUM_CTX` is the context window, 16384 here. Tools whose program isn't in the
+  container (docker, ping, dig...) stay off his menu (`LOYD_HIDE_MISSING=on`) unless
+  `LOYD_REMOTE` points him at a machine.
 - How fast: on 8 CPU cores (Tokyo7, 2026-12-21) `qwen3.5:4b` took 1.5 to 2 minutes per
   question, each one using two to four tools, and got all four test questions right
   (projects, disk, saving a memory, recalling it). A GPU is many times faster. Through MCP
