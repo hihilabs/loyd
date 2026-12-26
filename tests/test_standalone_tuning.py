@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 
+import gpuload
 import kits
 import loyd_core
 import profiles
@@ -67,3 +68,76 @@ def test_nvidia_goes_through_cdi_only_when_docker_lists_it(tmp_path):
                              check=True, env={"PATH": f"{bin_}:/usr/bin:/bin"}).stdout.strip()
         assert out == f"docker-compose.yml:{want}"
         assert os.path.exists(os.path.join(STACK, want))
+
+
+def test_container_only_views_are_marked():
+    cmds = {c["name"]: c for c in kits.load_kit(os.path.join(ROOT, "kits", "netdiag.json"))["commands"]}
+    assert [n for n, c in cmds.items() if c.get("host")] == ["interfaces", "neighbors", "listening"]
+
+
+SMI = ("index, name, memory.used [MiB], memory.total [MiB], utilization.gpu [%], temperature.gpu, power.draw [W]\n"
+       "0, NVIDIA GeForce RTX 4060 Ti, {used} MiB, 16380 MiB, {util} %, 45, 30.00 W\n")
+MINE = [("qwen3.5:4b", 4_600_000_000)]
+
+
+def test_gpu_answer_leaves_loyds_own_model_out():
+    idle = gpuload.summary(SMI.format(used=5700, util=3), MINE)
+    assert "NOT busy" in idle and "holds 4.3 GB and everything else 1.3 GB" in idle
+    assert "BUSY with other programs" in gpuload.summary(SMI.format(used=9000, util=80), MINE)
+
+
+def test_gpu_answer_stays_quiet_when_it_cannot_tell():
+    one = SMI.format(used=5700, util=3)
+    assert gpuload.summary(one, []) == ""                                   # no local model on the card
+    assert gpuload.summary(one + one.splitlines()[1] + "\n", MINE) == ""    # two cards: which is his?
+    assert gpuload.summary(SMI.format(used=900, util=3), MINE) == ""        # his model isn't on this card
+    assert gpuload.summary("nvidia-smi: not found", MINE) == ""
+
+
+def test_eval_scores_the_menu_this_box_shows(monkeypatch):
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import eval_tools as ev
+    import tools
+    seen = []
+    monkeypatch.setattr(ev, "chat", lambda url, model, messages, schemas, *a, **k: seen.append(schemas) or {"content": "x"})
+    full = ev.run("m", "http://x", ["ops"])
+    monkeypatch.setattr(tools, "MISSING_TOOLS", {"ops_containers": "docker isn't installed"})
+    cut = ev.run("m", "http://x", ["ops"])
+    assert full["skipped"] == 0 and cut["skipped"] > 0
+    assert cut["total"]["n"] == full["total"]["n"] - cut["skipped"]
+    assert "ops_containers" not in {s["function"]["name"] for s in seen[-1]}
+
+
+def app(tmp_path, body, **env):
+    """Run one snippet with Hi Hi's functions loaded, but not its main."""
+    src = open(os.path.join(ROOT, "deploy", "desktop", "hihi")).read().replace('\nmain "$@"', "")
+    (tmp_path / "app.sh").write_text(src + "\n" + body)
+    return subprocess.run(["bash", str(tmp_path / "app.sh")], capture_output=True, text=True, timeout=20,
+                          env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "TERM": "dumb", **env}).stdout
+
+
+def test_app_notices_a_lost_card(tmp_path):
+    for said, want in (("Failed to initialize NVML: Unknown Error", "lost"), ("GPU 0: RTX 4060 Ti", "fine"), ("", "fine")):
+        assert app(tmp_path, f'dq() {{ echo "{said}"; }}; card_lost && echo lost || echo fine').strip() == want
+
+
+def test_update_refreshes_the_app_itself_once(tmp_path):
+    """An old launcher is replaced by the checkout's; an up-to-date one is left alone."""
+    home, desk = tmp_path / "h", tmp_path / "h" / ".local/share/hihi/loyd/deploy/desktop"
+    desk.mkdir(parents=True)
+    bin_ = home / ".local/bin"
+    bin_.mkdir(parents=True)
+    real = os.path.join(ROOT, "deploy", "desktop")
+    for f in os.listdir(real):
+        (desk / f).write_bytes(open(os.path.join(real, f), "rb").read())
+    src = (desk / "hihi").read_text().replace('\nmain "$@"', '\npause() { :; }; [ -n "${ONCE:-}" ] && { echo restarted; exit; }\n'
+                                              'export ONCE=1; refresh_app; echo same')
+    (desk / "hihi").write_text(src)
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "TERM": "dumb"}
+    (bin_ / "hihi").write_text(src + "\n# old copy\n")
+    old = subprocess.run(["bash", str(bin_ / "hihi")], capture_output=True, text=True, timeout=20,
+                         env={**env, "HIHI_BRANCH": "dev"})
+    assert "restarted" in old.stdout, old.stderr
+    assert '${HIHI_BRANCH:-dev}' in (bin_ / "hihi").read_text()
+    again = subprocess.run(["bash", str(bin_ / "hihi")], capture_output=True, text=True, timeout=20, env=env)
+    assert again.stdout.strip() == "same"

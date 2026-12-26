@@ -16,7 +16,7 @@
           "description": "optional hostname to check last, e.g. hihilabs.xyz"
         }
       },
-      "run": "gw=$(ip route 2>/dev/null | awk '/^default/ {print $3; exit}')\necho \"1 this device: $(hostname), gateway ${gw:-none}\"\n[ -n \"$gw\" ] || { echo \"STOP at 1: no default route. Check Wi-Fi or cable.\"; exit 1; }\nif ping -c 2 -W 2 \"$gw\" >/dev/null 2>&1; then echo \"2 gateway $gw: answering\"; else echo \"STOP at 2: gateway $gw not answering. Router or local link is down.\"; exit 1; fi\nif getent hosts one.one.one.one >/dev/null 2>&1; then echo \"3 DNS via $(awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf): resolving\"; else\n  if dig @1.1.1.1 +short +time=2 +tries=1 one.one.one.one 2>/dev/null | grep -q .; then echo \"STOP at 3: local DNS server is failing, but the internet works (1.1.1.1 answers).\"; else echo \"STOP at 3: DNS failing, and 1.1.1.1 does not answer either. Internet is probably down.\"; fi; exit 1; fi\nif ping -c 2 -W 3 1.1.1.1 >/dev/null 2>&1 || curl -sS -m 6 -o /dev/null https://1.1.1.1 2>/dev/null; then echo \"4 internet: reachable\"; else echo \"STOP at 4: no route to the internet (gateway and DNS fine). ISP or upstream outage.\"; exit 1; fi\nsvc={service}\nif [ -n \"$svc\" ]; then\n  ip=$(getent hosts \"$svc\" | awk '{print $1; exit}')\n  case \"$ip\" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.*) where=LAN/tailnet;; \"\") where=unresolved;; *) where=public;; esac\n  code=$(curl -sS -m 8 -o /dev/null -w '%{http_code}' \"https://$svc\" 2>/dev/null)\n  echo \"5 $svc: resolves to ${ip:-nothing} ($where), HTTPS status ${code:-no answer}\"\nfi\necho \"OK: every layer checked is up.\""
+      "run": "gw=$(ip route 2>/dev/null | awk '/^default/ {print $3; exit}')\necho \"1 this device: $(hostname), gateway ${gw:-none}\"\n[ -e /.dockerenv ] && echo \"(from inside Loyd's container: the gateway here is Docker's, so your router is not checked by itself)\"\n[ -n \"$gw\" ] || { echo \"STOP at 1: no default route. Check Wi-Fi or cable.\"; exit 1; }\nif ping -c 2 -W 2 \"$gw\" >/dev/null 2>&1; then echo \"2 gateway $gw: answering\"; else echo \"STOP at 2: gateway $gw not answering. Router or local link is down.\"; exit 1; fi\nif getent hosts one.one.one.one >/dev/null 2>&1; then echo \"3 DNS via $(awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf): resolving\"; else\n  if dig @1.1.1.1 +short +time=2 +tries=1 one.one.one.one 2>/dev/null | grep -q .; then echo \"STOP at 3: local DNS server is failing, but the internet works (1.1.1.1 answers).\"; else echo \"STOP at 3: DNS failing, and 1.1.1.1 does not answer either. Internet is probably down.\"; fi; exit 1; fi\nif ping -c 2 -W 3 1.1.1.1 >/dev/null 2>&1 || curl -sS -m 6 -o /dev/null https://1.1.1.1 2>/dev/null; then echo \"4 internet: reachable\"; else echo \"STOP at 4: no route to the internet (gateway and DNS fine). ISP or upstream outage.\"; exit 1; fi\nsvc={service}\nif [ -n \"$svc\" ]; then\n  ip=$(getent hosts \"$svc\" | awk '{print $1; exit}')\n  case \"$ip\" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.*) where=LAN/tailnet;; \"\") where=unresolved;; *) where=public;; esac\n  code=$(curl -sS -m 8 -o /dev/null -w '%{http_code}' \"https://$svc\" 2>/dev/null)\n  echo \"5 $svc: resolves to ${ip:-nothing} ($where), HTTPS status ${code:-no answer}\"\nfi\necho \"OK: every layer checked is up.\""
     },
     {
       "name": "ping", "needs": ["ping"],
@@ -164,7 +164,7 @@
       "run": "echo | openssl s_client -connect {host}:{port} -servername {host} 2>/dev/null | openssl x509 -noout -subject -issuer -enddate"
     },
     {
-      "name": "interfaces", "needs": ["ip"],
+      "name": "interfaces", "needs": ["ip"], "host": true,
       "mode": "read",
       "verified": true,
       "timeout": 15,
@@ -172,7 +172,7 @@
       "run": "ip -brief addr; echo; ip route; echo; grep -v '^#' /etc/resolv.conf"
     },
     {
-      "name": "neighbors", "needs": ["ip"],
+      "name": "neighbors", "needs": ["ip"], "host": true,
       "mode": "read",
       "verified": true,
       "timeout": 15,
@@ -180,7 +180,7 @@
       "run": "ip neigh"
     },
     {
-      "name": "listening", "needs": ["ss"],
+      "name": "listening", "needs": ["ss"], "host": true,
       "mode": "read",
       "verified": true,
       "timeout": 15,
