@@ -1,0 +1,1063 @@
+#!/usr/bin/env python3
+"""
+The Hi Hi window (2026-12-26): a graphical terminal for Loyd and your projects, in a
+desktop window or installed on a phone (binsky: "a gui terminal version of hihi, local
+projects and remote if connected to vps or the nodes connected", then "same for pixel").
+
+One page (gui/), one small server (this file). It shows projects from three kinds of place:
+
+  local   this box: Loyd's own memory (localbrain.py), his tools, his local model
+  hive    Hi Hi's projects, when LOYD_BRAIN_CMD joins this box to them (hihibrain.py)
+  node    another Loyd, reached at his MCP address with a token (the VPS, Tokyo7, a friend's
+          box). Added in the window, kept in gui-places.json beside the memory, 0600.
+
+In each place you can talk to Loyd about a project, or run shell commands one at a time.
+Loyd here is always the LOCAL model: this window never calls the cloud.
+
+SECURITY: whoever signs in here has Loyd's tools, so
+  * every /api call needs a session. You get one with a LOYD_MCP_TOKENS token, or with a
+    one-time code (`python gui.py code`, 10 minutes). The cookie is signed with a key made
+    from that token, so changing the token signs every window and phone out.
+  * r (read-only) tokens stay read-only everywhere, whatever a node's own token allows.
+  * anything that changes a machine is shown first and runs only after a yes. On a node
+    Loyd himself can only look (no shell); changes there are typed by a person.
+  * node tokens never leave this server, and are never sent anywhere but their own address.
+  * every call is audited as gui:<user>, like the CLI and MCP.
+  * it binds 127.0.0.1 unless told otherwise. For a phone, put Tailscale's https in front
+    (deploy/desktop/hihi-window phone), never a public port.
+
+Env:  LOYD_GUI_HOST (127.0.0.1)  LOYD_GUI_PORT (8849)
+Run:  python gui.py                 the server
+      python gui.py code            print a one-time sign-in code
+      python gui.py url https://…  remember the address phones use
+      python gui.py phone          that address and a code, as a QR code
+Stdlib only, except segno (draws the QR code; without it the window shows the address).
+"""
+import base64
+import concurrent.futures
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shlex
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlsplit
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+# A person reads this output, not a 4B model: allow far more than the CLI does. What goes
+# back to the model is trimmed separately (for_model).
+os.environ.setdefault("LOYD_MAX_OUTPUT_CHARS", "60000")
+os.environ.setdefault("LOYD_MAX_OUTPUT_LINES", "1500")
+import profiles                                    # noqa: E402
+profiles.apply()                                   # before tools reads the environment
+import audit                                       # noqa: E402
+import hihibrain                                   # noqa: E402
+import localbrain                                  # noqa: E402
+import tools                                       # noqa: E402
+from loyd_core import LoydAgent, build_system      # noqa: E402
+
+VERSION = "hihi-gui/1"
+STATIC = os.path.join(HERE, "gui")
+COOKIE = "hihi"
+SESSION_S = 30 * 86400
+CODE_S = 600
+CONFIRM_S = 180
+MAX_BODY = 256 * 1024
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"        # no I, L, O, U, 0, 1: easy to retype
+
+# Tools that belong to a project's memory, wherever that memory lives.
+PROJECT_READS = {"list_projects", "get_project", "project_brief", "task_brief", "list_open_gaps", "search_history"}
+PROJECT_WRITES = {"create_project", "create_project_memory", "create_project_note", "create_task", "update_task",
+                  "log_handoff", "log_gap"}
+PROJECT_TOOLS = PROJECT_READS | PROJECT_WRITES
+SHELL_TOOLS = {"run_shell", "run_in_tmux"}
+# On a node, only these run without asking. A name this list doesn't know asks first.
+LOOK_TOOLS = re.compile(r"^(ops_(?!restart|prune)\w+|netdiag_\w+|get_container_status|read_file|read_kb|search_kb|"
+                        r"job_output|tmux_read|audit_tail|calendar_agenda)$")
+GLANCE = ("ops_disk_usage", "ops_memory", "ops_gpu_status", "ops_containers")
+# A node may trust our token more than we trust a read-only person here, and it can't tell
+# them apart. So they get this much of a node and no more.
+VIEWER_ON_NODE = PROJECT_READS | set(GLANCE)
+
+
+class Oops(Exception):
+    """A problem to show the person, in plain words."""
+
+    def __init__(self, text, status=400):
+        super().__init__(text)
+        self.status = status
+
+
+# ── state beside the memory ──────────────────────────────────────────────────
+
+_state_lock = threading.Lock()
+
+
+def state_dir():
+    db = localbrain.db_path()
+    return os.path.dirname(db) if db else os.path.expanduser("~/.loyd")
+
+
+def _load(name, default):
+    try:
+        with open(os.path.join(state_dir(), name)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _save(name, value):
+    os.makedirs(state_dir(), exist_ok=True)
+    path = os.path.join(state_dir(), name)
+    tmp = f"{path}.{secrets.token_hex(4)}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(value, f, indent=1)
+    os.replace(tmp, path)
+
+
+# ── signing in ───────────────────────────────────────────────────────────────
+
+def users():
+    """LOYD_MCP_TOKENS 'user:role:token,...' -> {token: (user, operator)}."""
+    out = {}
+    for entry in os.getenv("LOYD_MCP_TOKENS", "").split(","):
+        parts = [p.strip() for p in entry.split(":")]
+        if len(parts) == 3 and all(parts) and parts[1].lower() in ("r", "o") and parts[2] != "CHANGE_ME":
+            out[parts[2]] = (parts[0], parts[1].lower() == "o")
+    return out
+
+
+def _b64(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _mac(token, body):
+    key = hashlib.sha256(b"hihi-gui-session-v1:" + token.encode()).digest()
+    return _b64(hmac.new(key, body.encode(), hashlib.sha256).digest())
+
+
+def make_session(token):
+    body = _b64(json.dumps({"exp": int(time.time()) + SESSION_S, "n": secrets.token_hex(6)}).encode())
+    return f"{body}.{_mac(token, body)}"
+
+
+def read_session(value):
+    """Cookie value -> {user, operator, token, exp} or None."""
+    body, _, mac = (value or "").partition(".")
+    if not body or not mac:
+        return None
+    for token, (user, operator) in users().items():
+        if hmac.compare_digest(_mac(token, body).encode(), mac.encode()):
+            try:
+                exp = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))["exp"]
+            except (ValueError, KeyError, TypeError):
+                return None
+            return {"user": user, "operator": operator, "token": token, "exp": exp} if exp > time.time() else None
+    return None
+
+
+def _code_hash(code):
+    return hashlib.sha256(b"hihi-gui-code-v1:" + code.encode()).hexdigest()
+
+
+def clean_code(code):
+    return re.sub(r"[^A-Z0-9]", "", str(code or "").upper())
+
+
+def make_code(token=None):
+    """A one-time sign-in code. It signs in as `token`'s user, or the first operator."""
+    known = users()
+    if token is None:
+        token = next((t for t, (_u, op) in known.items() if op), next(iter(known), None))
+    if token not in known:
+        raise Oops("Loyd has no token yet (LOYD_MCP_TOKENS), so nobody can sign in.")
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(10))
+    with _state_lock:
+        now = time.time()
+        codes = {h: c for h, c in _load("gui-codes.json", {}).items() if c["exp"] > now}
+        # The token itself stays out of the file: a fingerprint is enough to find it again.
+        codes[_code_hash(code)] = {"exp": now + CODE_S, "who": _code_hash(token)}
+        _save("gui-codes.json", codes)
+    return f"{code[:5]}-{code[5:]}"
+
+
+def use_code(code):
+    """-> the token the code stands for, once; None if it is wrong, used or old."""
+    h = _code_hash(clean_code(code))
+    with _state_lock:
+        codes = _load("gui-codes.json", {})
+        hit = codes.pop(h, None)
+        if hit:
+            _save("gui-codes.json", codes)
+    if not hit or hit["exp"] < time.time():
+        return None
+    return next((t for t in users() if _code_hash(t) == hit["who"]), None)
+
+
+class Throttle:
+    """At most `most` wrong sign-ins per `window` seconds, over everyone: behind a proxy
+    every caller has the same address, and one household never needs more."""
+
+    def __init__(self, most=10, window=600):
+        self.most, self.window, self.fails, self.lock = most, window, [], threading.Lock()
+
+    def blocked(self):
+        with self.lock:
+            self.fails = [t for t in self.fails if time.time() - t < self.window]
+            return len(self.fails) >= self.most
+
+    def fail(self):
+        with self.lock:
+            self.fails.append(time.time())
+
+
+# ── places ───────────────────────────────────────────────────────────────────
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the token to another address, so it is an error instead."""
+
+    def redirect_request(self, *a, **k):
+        return None
+
+
+_opener = urllib.request.build_opener(NoRedirect)
+
+
+def check_url(url):
+    """The MCP address of a node. https anywhere; plain http only inside your own network."""
+    url = (url or "").strip()
+    try:
+        u = urlsplit(url)
+        host = u.hostname or ""
+        u.port                                          # raises on a bad port
+    except ValueError:
+        raise Oops("That address doesn't look right.")
+    if u.scheme not in ("http", "https") or not host or u.username or u.password or u.query or u.fragment:
+        raise Oops("Give the address like https://loyd.example.com/mcp/ (the token goes in its own box).")
+    if u.scheme == "http":
+        try:
+            ip = ipaddress.ip_address(host)
+            near = ip.is_loopback or ip.is_private or ip in ipaddress.ip_network("100.64.0.0/10")   # Tailscale
+        except ValueError:
+            near = host in ("localhost", "host.docker.internal") or host.endswith(".ts.net") or "." not in host
+        if not near:
+            raise Oops("Use https for that address: over plain http anyone on the way could read the token.")
+    path = u.path.rstrip("/") or "/mcp"
+    return f"{u.scheme}://{u.netloc}{path}/"
+
+
+def _json(text):
+    """A tool's answer as data. Loyd's tools say ERROR/DENIED in words when they can't."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise Oops((text or "no answer").strip()[:400], 502)
+    if isinstance(data, dict) and data.get("error") and len(data) <= 3:
+        raise Oops(str(data["error"])[:400], 502)
+    return data
+
+
+class Local:
+    """This box."""
+    id, kind, name = "local", "local", "This computer"
+
+    def names(self):
+        out = {s["function"]["name"] for s in tools.TOOL_SCHEMAS} - set(tools.BRAIN_TOOLS)
+        return out | ({s["function"]["name"] for s in localbrain.TOOL_SCHEMAS} if localbrain.enabled() else set())
+
+    def schemas(self):
+        rest = [s for s in tools.TOOL_SCHEMAS if s["function"]["name"] not in tools.BRAIN_TOOLS]
+        return rest + (localbrain.TOOL_SCHEMAS if localbrain.enabled() else [])
+
+    def call(self, name, args, actor, readonly):
+        if name in PROJECT_TOOLS:                       # his own memory, also when the box joined Hi Hi
+            return _audited(actor, name, args, readonly, lambda: localbrain.call(name, args, readonly))
+        return tools.execute_tool(name, args, actor=actor, readonly=readonly)
+
+    def acts(self):
+        where = tools.where()
+        if where not in ("local", "", None):
+            return where
+        return "Loyd's container" if os.path.exists("/.dockerenv") else "this computer"
+
+
+class HiHi:
+    """Hi Hi's own projects, through the brain door."""
+    id, kind, name = "hihi", "hive", "Hi Hi"
+
+    def names(self):
+        return set(hihibrain.ALLOWED)
+
+    def schemas(self):
+        return hihibrain.discover()
+
+    def call(self, name, args, actor, readonly):
+        return _audited(actor, name, args, readonly, lambda: hihibrain._guarded(name, args, readonly))
+
+    def acts(self):
+        return "Hi Hi"
+
+
+class Node:
+    """Another Loyd, over MCP."""
+    kind = "node"
+
+    def __init__(self, rec):
+        self.id, self.name, self.url, self._token = rec["id"], rec["name"], rec["url"], rec["token"]
+        self._tools, self._tools_at = None, 0
+
+    def rpc(self, method, params, timeout=90):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+        req = urllib.request.Request(self.url, data=body, method="POST", headers={
+            "Authorization": f"Bearer {self._token}", "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream", "User-Agent": VERSION})
+        try:
+            with _opener.open(req, timeout=timeout) as r:
+                raw = r.read(8 * 1024 * 1024).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise Oops(f"{self.name} refused the token ({e.code}).", 502)
+            if e.code in (301, 302, 303, 307, 308):
+                raise Oops(f"{self.name} sent us to another address. Check that the address ends in /mcp/.", 502)
+            raise Oops(f"{self.name} answered {e.code}.", 502)
+        except (OSError, ValueError) as e:
+            raise Oops(f"Can't reach {self.name}: {getattr(e, 'reason', None) or e}", 502)
+        if raw.lstrip().startswith(("event:", "data:", ":")):
+            raw = "".join(ln[5:].strip() for ln in raw.splitlines() if ln.startswith("data:"))
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            raise Oops(f"{self.name} doesn't answer like a Loyd. Check the address.", 502)
+        if msg.get("error"):
+            raise Oops(f"{self.name}: {(msg['error'] or {}).get('message') or 'refused'}"[:400], 502)
+        return msg.get("result") or {}
+
+    def _list(self):
+        if self._tools is None or time.time() - self._tools_at > 600:
+            self._tools = self.rpc("tools/list", {}, timeout=20).get("tools") or []
+            self._tools_at = time.time()
+        return self._tools
+
+    def names(self):
+        return {t["name"] for t in self._list()}
+
+    def schemas(self):
+        return [{"type": "function", "function": {
+            "name": t["name"], "description": str(t.get("description") or "")[:600],
+            "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}}} for t in self._list()]
+
+    def call(self, name, args, actor, readonly):
+        def go():
+            res = self.rpc("tools/call", {"name": name, "arguments": args or {}})
+            text = "\n".join(c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text")
+            return f"ERROR: {text}" if res.get("isError") and not text.startswith("ERROR") else text
+        return _audited(f"{actor}@{self.name}", name, args, readonly, go)
+
+    def acts(self):
+        return self.name
+
+
+def _audited(actor, name, args, readonly, fn):
+    t0 = time.time()
+    result = None
+    try:
+        result = fn()
+        return result
+    finally:
+        text = result if isinstance(result, str) else "ERROR"
+        audit.record(actor, name, args or {}, audit.outcome_of(text), len(text), time.time() - t0, readonly)
+
+
+class Places:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.nodes = {}
+        for rec in _load("gui-places.json", []):
+            self.nodes[rec["id"]] = Node(rec)
+
+    def all(self):
+        out = [Local()]
+        if hihibrain.command():
+            out.append(HiHi())
+        with self.lock:
+            return out + list(self.nodes.values())
+
+    def get(self, pid):
+        for p in self.all():
+            if p.id == pid:
+                return p
+        raise Oops("That place isn't here any more.", 404)
+
+    def _store(self):
+        _save("gui-places.json", [{"id": n.id, "name": n.name, "url": n.url, "token": n._token}
+                                  for n in self.nodes.values()])
+
+    def add(self, name, url, token):
+        name = " ".join(str(name or "").split())[:40]
+        token = str(token or "").strip()
+        if not name:
+            raise Oops("Give it a name.")
+        if not token or re.search(r"\s", token) or not token.isascii():
+            raise Oops("Paste the token for that Loyd.")
+        node = Node({"id": "n" + secrets.token_hex(4), "name": name, "url": check_url(url), "token": token})
+        found = node.names()                            # refuses here if the address or token is wrong
+        with self.lock:
+            if any(n.name.lower() == name.lower() for n in self.nodes.values()):
+                raise Oops(f"There is already a place called {name}.")
+            self.nodes[node.id] = node
+            self._store()
+        return node, found
+
+    def remove(self, pid):
+        with self.lock:
+            if self.nodes.pop(pid, None) is None:
+                raise Oops("Only a place you added can be removed.", 404)
+            self._store()
+
+
+# ── what needs a yes ─────────────────────────────────────────────────────────
+
+def changes(place, name, args):
+    """Does this call change a machine or someone else's records? (Notes and tasks a person
+    types in their own words are what they are for, so those don't count here.)"""
+    if name in PROJECT_TOOLS:
+        return False
+    if name in SHELL_TOOLS:
+        return tools.is_destructive(str((args or {}).get("command", "")))
+    if place.kind == "local":
+        return tools.needs_confirm(name, args or {}) or name == "write_file"
+    return not LOOK_TOOLS.match(name)
+
+
+def person_call(place, name, args, ident, confirmed):
+    """A tool a person asked for by hand. -> {"text"} or {"confirm"}: ask, then call again."""
+    if name not in place.names():
+        raise Oops(f"{place.name} has no tool called {name}.", 404)
+    readonly = not ident["operator"]
+    if readonly and place.kind == "node" and name not in VIEWER_ON_NODE:
+        return {"text": f"DENIED: signed in read-only, you can see {place.name}'s projects and health, not use its tools."}
+    if changes(place, name, args):
+        if readonly:
+            return {"text": f"DENIED: {name} changes something, and you are signed in read-only."}
+        # A read-only Loyd refuses by himself: asking first would only promise what he won't do.
+        refuses = place.kind == "local" and name in SHELL_TOOLS and tools.mode() != "operator"
+        if not confirmed and not refuses:
+            shown = args.get("command") if name in SHELL_TOOLS else \
+                f"{name} " + " ".join(f"{k}={json.dumps(v)}" for k, v in args.items())
+            return {"confirm": {"where": place.acts(), "what": str(shown)[:2000]}}
+    return {"text": place.call(name, args, f"gui:{ident['user']}", readonly)}
+
+
+_CD = re.compile(r"^cd(?:\s+(?P<to>[^;&|<>`$()\n]+))?$")
+
+
+def shell(place, command, cwd, ident, confirmed):
+    """One command, in the folder the terminal is in. Each command is its own process, so
+    `cd` is remembered here rather than by a shell that stays open."""
+    command = str(command or "").strip()
+    if not command:
+        raise Oops("Empty command.")
+    if "run_shell" not in place.names():
+        raise Oops(f"{place.name} keeps projects only: there is no shell to use there.")
+    prefix = f"cd {shlex.quote(cwd)} && " if cwd else ""
+    m = _CD.match(command)
+    if m:
+        out = person_call(place, "run_shell", {"command": f"{prefix}cd {(m['to'] or '~').strip()} && pwd"}, ident, confirmed)
+        text = out.get("text", "").strip()
+        if text.startswith("/") and "\n" not in text:
+            return {"text": "", "cwd": text}
+        return out
+    return person_call(place, "run_shell", {"command": prefix + command}, ident, confirmed)
+
+
+# ── projects, in one shape wherever they come from ───────────────────────────
+
+def _first(d, *keys, default=None):
+    for k in keys:
+        if d.get(k) not in (None, ""):
+            return d[k]
+    return default
+
+
+def list_projects(place, ident):
+    if "list_projects" not in place.names():
+        return []
+    data = _json(place.call("list_projects", {}, f"gui:{ident['user']}", True))
+    out = []
+    for p in data.get("projects") or []:
+        doing, blocked = int(p.get("tasks_doing") or 0), int(p.get("tasks_blocked") or 0)
+        n_open = p.get("open_tasks")
+        out.append({"id": p["id"], "name": p.get("name") or f"#{p['id']}", "status": p.get("status") or "active",
+                    "client": p.get("client") or "",
+                    "open": int(n_open) if n_open is not None else int(p.get("tasks_todo") or 0) + doing + blocked,
+                    "doing": doing, "blocked": blocked})
+    return out
+
+
+def get_project(place, pid, ident):
+    names, actor = place.names(), f"gui:{ident['user']}"
+    asks = [t for t in ("project_brief", "get_project") if t in names]
+    if not asks:
+        raise Oops(f"{place.name} doesn't share its projects.")
+    with concurrent.futures.ThreadPoolExecutor(2) as ex:
+        got = dict(zip(asks, ex.map(lambda t: _json(place.call(t, {"project_id": pid}, actor, True)), asks)))
+    brief, full = got.get("project_brief", {}), got.get("get_project", {})
+    core = full.get("project") if isinstance(full.get("project"), dict) else full
+    order = {"doing": 0, "blocked": 1, "todo": 2, "done": 4}
+    tasks = sorted(({"id": t["id"], "title": t.get("title") or "", "status": t.get("status") or "todo",
+                     "priority": t.get("priority") or "", "due": t.get("due_date"), "url": t.get("url")}
+                    for t in full.get("tasks") or []), key=lambda t: order.get(t["status"], 3))
+    notes = (brief.get("pinned_notes") or []) + (brief.get("recent_notes") or [])
+    stops = brief.get("hard_stops") or []
+    stop_ids = {s.get("id") for s in stops if isinstance(s, dict)}      # shown once, at the top
+    return {
+        "id": pid,
+        "name": _first(brief, "project") or _first(core, "name", default=f"#{pid}"),
+        "status": _first(brief, "status") or _first(core, "status", default=""),
+        "description": _first(brief, "description") or _first(core, "description", default=""),
+        "url": brief.get("url"),
+        "stops": [{"title": _first(s, "title", default=""), "text": _first(s, "text", "content", default="")}
+                  if isinstance(s, dict) else {"title": str(s), "text": ""} for s in stops],
+        "tasks": tasks,
+        "memory": [{"id": m["id"], "title": m.get("title") or "", "updated": m.get("updated") or "",
+                    "text": m.get("text") or ""} for m in brief.get("memory") or [] if m["id"] not in stop_ids],
+        "notes": [{"id": n["id"], "text": n.get("text") or "", "author": n.get("author") or "", "date": n.get("date") or ""}
+                  for n in notes],
+        "handoffs": [{"title": h.get("title") or "", "agent": h.get("agent") or "", "date": h.get("created") or "",
+                      "next": h.get("next") or ""} for h in brief.get("recent_handoffs") or []],
+        "gaps": [_first(g, "title", "summary", default="") for g in
+                 brief.get("open_gaps") or brief.get("open_gaps_on_this_project") or []],
+        "can": sorted(names & PROJECT_WRITES),
+    }
+
+
+def brief_for_model(place, project, limit=6000):
+    """The open project, short enough for a small model. Hard stops always go in whole."""
+    out = [f"THE OPEN PROJECT is '{project['name']}' (project_id {project['id']}) in {place.name}.",
+           "Questions here are about it unless they say otherwise."]
+    if project["stops"]:
+        out.append("HARD STOPS (if the request touches one, stop and say so):")
+        out += [f"- {s['title']}: {s['text']}" for s in project["stops"]]
+    room = limit - sum(map(len, out))
+    rest = [f"About: {project['description'][:600]}"] if project["description"] else []
+    live = [t for t in project["tasks"] if t["status"] != "done"]
+    if live:
+        rest.append("Open tasks:")
+        rest += [f"- #{t['id']} [{t['status']}] {t['title']}" for t in live[:25]]
+    if project["memory"]:
+        rest.append("What is written down about it:")
+        rest += [f"- {m['title']}: {' '.join(m['text'].split())[:500]}" for m in project["memory"]]
+    for line in rest:
+        room -= len(line) + 1
+        if room < 0:
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
+def for_model(text, most=2500):
+    if len(text) <= most:
+        return text
+    head = most * 2 // 3
+    return f"{text[:head]}\n... [{len(text) - most} chars left out] ...\n{text[-(most - head):]}"
+
+
+# ── talking to Loyd ──────────────────────────────────────────────────────────
+
+class Stopped(Exception):
+    pass
+
+
+class Chat:
+    """One question to Loyd, streamed to the page as it happens."""
+    model_lock = threading.Lock()                       # one card, one question at a time
+    live = {}
+
+    def __init__(self, ident, emit):
+        self.id, self.ident, self.emit = secrets.token_urlsafe(9), ident, emit
+        self.stop = threading.Event()
+        self.waiting = {}                               # confirm id -> [Event, answer]
+        Chat.live[self.id] = self
+
+    def close(self):
+        self.stop.set()
+        Chat.live.pop(self.id, None)
+
+    def on_event(self, kind, data):
+        if self.stop.is_set():
+            raise Stopped()
+        if kind == "tool_call":
+            self.emit({"kind": "tool", "name": data["name"], "args": data["args"]})
+        elif kind == "tool_result":
+            self.emit({"kind": "result", "name": data["name"], "text": for_model(data["result"])})
+        elif kind == "tool_declined":
+            self.emit({"kind": "note", "text": f"Not run: {data['name']}"})
+        elif kind == "final":
+            self.emit({"kind": "answer", "text": data["text"] or "(Loyd had nothing to say. Try asking another way.)"})
+        elif kind == "error":
+            self.emit({"kind": "error", "text": data["text"]})
+
+    def ask_person(self, where, name, args):
+        cid, slot = secrets.token_urlsafe(6), [threading.Event(), False]
+        self.waiting[cid] = slot
+        what = args.get("command") if name in SHELL_TOOLS else \
+            f"{name} " + " ".join(f"{k}={json.dumps(v)}" for k, v in args.items())
+        self.emit({"kind": "confirm", "chat": self.id, "id": cid, "where": where, "what": str(what)[:2000]})
+        t0 = time.time()
+        while not slot[0].wait(0.5):
+            if self.stop.is_set():
+                raise Stopped()
+            if time.time() - t0 > CONFIRM_S:
+                break
+        self.waiting.pop(cid, None)
+        return slot[1]
+
+    def run(self, place, project, text, history):
+        readonly = not self.ident["operator"]
+        actor = f"gui:{self.ident['user']}"
+        here = Local()
+        if place.kind == "node":                        # look at that machine, change nothing on it
+            # No shell for him here: a list of forbidden commands is never complete, and a small
+            # model with an operator's token on a live server is not the place to find the gap.
+            schemas = [s for s in place.schemas() if s["function"]["name"] in
+                       (VIEWER_ON_NODE if readonly else PROJECT_TOOLS) or
+                       (not readonly and LOOK_TOOLS.match(s["function"]["name"]))]
+            system = build_system(place.name, "readonly")
+        else:
+            brain = [s for s in place.schemas() if s["function"]["name"] in PROJECT_TOOLS]
+            schemas = [s for s in here.schemas() if s["function"]["name"] not in PROJECT_TOOLS] + brain
+            system = build_system(tools.where(), tools.mode())
+        offered = {s["function"]["name"] for s in schemas}
+        if project:
+            system += "\n\n" + brief_for_model(place, project)
+        for turn in (history or [])[-3:]:
+            system += (f"\n\nEarlier in this chat they asked: {str(turn.get('q', ''))[:500]}"
+                       f"\nYou answered: {str(turn.get('a', ''))[:900]}")
+
+        def target(name):
+            return place if place.kind == "node" or name in PROJECT_TOOLS else here
+
+        def execute(name, args):
+            if name not in offered:                     # a small model invents names now and then
+                return f"ERROR: unknown tool '{name}'."
+            args = args if isinstance(args, dict) else {}
+            try:
+                return for_model(target(name).call(name, args, actor, readonly))
+            except Oops as e:
+                return f"ERROR: {e}"
+
+        def should_confirm(name, args):
+            if name not in offered or readonly:
+                return False                            # refused below anyway
+            if name in PROJECT_WRITES:
+                return place.kind != "local"            # Hi Hi's and other people's records
+            return target(name).kind == "local" and changes(here, name, args) and \
+                not (name in SHELL_TOOLS and tools.mode() != "operator")
+
+        agent = LoydAgent(model=os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
+                          ollama_url=os.getenv("OLLAMA_URL", "http://localhost:11434"),
+                          system=system, tool_schemas=schemas, execute=execute, max_iters=8, timeout=600,
+                          on_event=self.on_event, should_confirm=should_confirm,
+                          confirm=lambda n, a: self.ask_person(target(n).acts(), n, a))
+        if not Chat.model_lock.acquire(blocking=False):
+            self.emit({"kind": "note", "text": "Loyd is answering another question. Yours is next."})
+            while not Chat.model_lock.acquire(timeout=0.5):
+                if self.stop.is_set():
+                    raise Stopped()
+        try:
+            agent.run(text)
+        finally:
+            Chat.model_lock.release()
+
+
+# ── the web server ───────────────────────────────────────────────────────────
+
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml",
+         ".webmanifest": "application/manifest+json"}
+HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                               "connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; "
+                               "form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+}
+
+
+def phone_url(host_header, proto):
+    """The address a phone can use: the saved one, or the one this window is already on."""
+    saved = _load("gui-url.json", {}).get("url")
+    if saved:
+        return saved
+    host = urlsplit(f"//{host_header or ''}").hostname or ""
+    if proto == "https" and host not in ("localhost", "127.0.0.1", "::1"):
+        return f"https://{host_header}"
+    return None
+
+
+def save_url(url):
+    u = urlsplit((url or "").strip())
+    if u.scheme != "https" or not u.hostname or u.query or u.fragment:
+        raise Oops("The address for phones must start with https://")
+    _save("gui-url.json", {"url": f"https://{u.netloc}{u.path.rstrip('/')}"})
+
+
+def qr_image(text):
+    try:
+        import segno
+    except ImportError:
+        return None
+    return segno.make(text, error="m").svg_data_uri(scale=6, border=3, dark="#120c1f", light="#ffffff")
+
+
+def print_phone():
+    """The Phone button, for a terminal: `hihi-window phone` ends with this."""
+    url = _load("gui-url.json", {}).get("url")
+    if not url:
+        raise Oops("No address for phones yet. Run: hihi-window phone")
+    code = make_code()
+    try:
+        import segno
+        segno.make(f"{url}/#c={code}", error="m").terminal(compact=True)
+    except ImportError:
+        pass
+    print(f"\n  Point the phone's camera at that, or open {url}\n  and type this code (once, within 10 minutes): {code}\n")
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "hihi"
+    sys_version = ""
+    timeout = 120
+
+    def log_message(self, *a):                          # addresses and codes stay out of the logs
+        pass
+
+    # plumbing
+    def _head(self, status, ctype, length=None, extra=()):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        for k, v in {**HEADERS, **dict(extra)}.items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def _send(self, data, status=200, extra=()):
+        raw = json.dumps(data, default=str).encode()
+        self._head(status, "application/json", len(raw), {"Cache-Control": "no-store", **dict(extra)})
+        if self.command != "HEAD":
+            self.wfile.write(raw)
+
+    def _https(self):
+        return self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip() == "https"
+
+    def _cookie(self, value, age):
+        return {"Set-Cookie": f"{COOKIE}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax"
+                              + ("; Secure" if self._https() else "")}
+
+    def _ident(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE:
+                return read_session(v)
+        return None
+
+    def _body(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 <= n <= MAX_BODY:
+            self.close_connection = True
+            raise Oops("That's too much to send at once.", 413)
+        raw = self.rfile.read(n)
+        # A form on another site can't set this header, so it can't act with your cookie.
+        if self.headers.get("X-Hihi") != "1":
+            raise Oops("Not from the Hi Hi window.", 403)
+        try:
+            data = json.loads(raw or b"{}")
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise Oops("Expected JSON.")
+        return data
+
+    def _route(self, table):
+        path = urlsplit(self.path)
+        try:
+            q = {k: v[0] for k, v in parse_qs(path.query).items()}
+            body = self._body() if self.command == "POST" else q
+            fn = table.get(path.path)
+            if fn is None:
+                raise Oops("Nothing here.", 404)
+            if fn in (Handler.login, Handler.healthz):
+                return fn(self, body)
+            ident = self._ident()
+            if ident is None:
+                raise Oops("Sign in first.", 401)
+            return fn(self, body, ident)
+        except Oops as e:
+            self._send({"error": str(e)}, e.status)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as e:
+            print(f"{path.path}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            self._send({"error": "Something went wrong in the Hi Hi window. Its log says what."}, 500)
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path.startswith("/api/") or path == "/healthz":
+            return self._route(GETS)
+        name = "index.html" if path == "/" else path[1:]
+        file = os.path.join(STATIC, name)
+        if "/" in name or name.startswith(".") or not os.path.isfile(file):
+            return self._send({"error": "Nothing here."}, 404)
+        with open(file, "rb") as f:
+            raw = f.read()
+        self._head(200, TYPES.get(os.path.splitext(name)[1], "application/octet-stream"), len(raw),
+                   {"Cache-Control": "no-cache"})
+        if self.command != "HEAD":
+            self.wfile.write(raw)
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        self._route(POSTS)
+
+    # signing in
+    def healthz(self, _q):
+        self._send({"ok": True})
+
+    def login(self, body):
+        if self.server.throttle.blocked():
+            raise Oops("Too many wrong tries. Wait 10 minutes.", 429)
+        token = None
+        if body.get("code"):
+            token = use_code(body["code"])
+        elif body.get("token"):
+            given = str(body["token"]).strip().encode()
+            token = next((t for t in users() if hmac.compare_digest(t.encode(), given)), None)
+        if token is None:
+            self.server.throttle.fail()
+            raise Oops("That code or token isn't right. Codes work once, for 10 minutes.", 401)
+        self._send({"ok": True}, extra=self._cookie(make_session(token), SESSION_S))
+
+    def logout(self, _b, _i):
+        self._send({"ok": True}, extra=self._cookie("", 0))
+
+    def me(self, _q, ident):
+        extra = {}
+        if ident["exp"] - time.time() < SESSION_S / 2:  # a phone in use never has to sign in again
+            extra = self._cookie(make_session(ident["token"]), SESSION_S)
+        self._send({
+            "user": ident["user"], "operator": ident["operator"], "model": os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
+            "gpu": os.getenv("LOYD_GPU_NAME", "") or ("" if os.getenv("LOYD_GPU", "cpu") == "cpu" else os.getenv("LOYD_GPU")),
+            "changes": tools.mode() == "operator",
+            "places": [self._place(p) for p in self.server.places.all()]}, extra=extra)
+
+    @staticmethod
+    def _place(p):
+        return {"id": p.id, "name": p.name, "kind": p.kind, "acts": p.acts()}
+
+    # places and projects
+    def place_info(self, q, ident):
+        """Is it there, what does it have, which projects: one call per place, so a slow or
+        dead one never holds up the rest."""
+        p = self.server.places.get(q.get("place"))
+        names = p.names()
+        self._send({"projects": list_projects(p, ident), "shell": "run_shell" in names,
+                    "glance": [t for t in GLANCE if t in names], "can": sorted(names & PROJECT_WRITES)})
+
+    def add_place(self, b, ident):
+        self._operator(ident)
+        node, found = self.server.places.add(b.get("name"), b.get("url"), b.get("token"))
+        self._send({**self._place(node), "tools": len(found)})
+
+    def remove_place(self, b, ident):
+        self._operator(ident)
+        self.server.places.remove(b.get("place"))
+        self._send({"ok": True})
+
+    @staticmethod
+    def _operator(ident):
+        if not ident["operator"]:
+            raise Oops("You are signed in read-only.", 403)
+
+    @staticmethod
+    def _pid(v):
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            raise Oops("Which project?")
+
+    def project(self, q, ident):
+        self._send(get_project(self.server.places.get(q.get("place")), self._pid(q.get("id")), ident))
+
+    def memory(self, q, ident):
+        p = self.server.places.get(q.get("place"))
+        what = str(q.get("what") or "")
+        data = _json(p.call("project_brief", {"project_id": self._pid(q.get("id")), "expand": what},
+                            f"gui:{ident['user']}", True))
+        hit = data.get("expanded") or data.get("expanded_note") or {}
+        self._send({"title": hit.get("title") or "", "text": _first(hit, "content", "text", default="")})
+
+    def tool_list(self, q, ident):
+        p = self.server.places.get(q.get("place"))
+        self._send({"tools": [{"name": s["function"]["name"], "about": (s["function"].get("description") or "").split(". ")[0][:160],
+                               "args": list((s["function"].get("parameters") or {}).get("properties") or {})}
+                              for s in p.schemas()]})
+
+    def tool(self, b, ident):
+        args = b.get("args") or {}
+        if not isinstance(args, dict):
+            raise Oops("Tool settings must be name=value pairs.")
+        self._send(person_call(self.server.places.get(b.get("place")), str(b.get("name") or ""), args, ident,
+                               b.get("confirmed") is True))
+
+    def shell(self, b, ident):
+        self._send(shell(self.server.places.get(b.get("place")), b.get("command"), str(b.get("cwd") or ""), ident,
+                         b.get("confirmed") is True))
+
+    def glance(self, q, ident):
+        p = self.server.places.get(q.get("place"))
+        have = [t for t in GLANCE if t in p.names()]
+        with concurrent.futures.ThreadPoolExecutor(4) as ex:
+            texts = ex.map(lambda t: p.call(t, {}, f"gui:{ident['user']}", True), have)
+            self._send({"parts": [{"name": t, "text": x} for t, x in zip(have, texts)]})
+
+    # Loyd
+    def chat(self, b, ident):
+        place = self.server.places.get(b.get("place"))
+        text = str(b.get("text") or "").strip()
+        if not text:
+            raise Oops("Ask something.")
+        project = get_project(place, self._pid(b["project"]), ident) if b.get("project") is not None else None
+        history = b.get("history") if isinstance(b.get("history"), list) else []
+        history = [h for h in history if isinstance(h, dict)]
+        self.close_connection = True                    # the stream ends when the connection does
+        self._head(200, "application/x-ndjson", extra={"Cache-Control": "no-store", "Connection": "close",
+                                                       "X-Accel-Buffering": "no"})
+        lock = threading.Lock()
+
+        def emit(ev):
+            with lock:
+                try:
+                    self.wfile.write(json.dumps(ev, default=str).encode() + b"\n")
+                    self.wfile.flush()
+                except OSError:
+                    raise Stopped()                     # the window closed
+
+        c = Chat(ident, emit)
+        beat_done = threading.Event()
+
+        def beat():                                     # keeps proxies from dropping a slow answer
+            while not beat_done.wait(10):
+                try:
+                    emit({"kind": "beat"})
+                except Stopped:
+                    c.stop.set()
+                    return
+        threading.Thread(target=beat, daemon=True).start()
+        try:
+            emit({"kind": "start", "chat": c.id})
+            c.run(place, project, text[:8000], history)
+        except Stopped:
+            pass
+        except Oops as e:
+            self._last(emit, str(e))
+        except Exception as e:
+            print(f"chat: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            self._last(emit, "Loyd tripped over something. His log says what.")
+        finally:
+            beat_done.set()
+            c.close()
+
+    @staticmethod
+    def _last(emit, text):
+        try:
+            emit({"kind": "error", "text": text})
+        except Stopped:
+            pass
+
+    @staticmethod
+    def _chat_of(b, ident):
+        c = Chat.live.get(b.get("chat"))
+        return c if c and c.ident["user"] == ident["user"] else None
+
+    def answer(self, b, ident):
+        c = self._chat_of(b, ident)
+        slot = c and c.waiting.get(b.get("id"))
+        if not slot:
+            raise Oops("That question has passed.", 410)
+        slot[1] = b.get("ok") is True
+        slot[0].set()
+        self._send({"ok": True})
+
+    def stop(self, b, ident):
+        c = self._chat_of(b, ident)
+        if c:
+            c.stop.set()
+        self._send({"ok": True})
+
+    # phones
+    def phone(self, _b, ident):
+        self._operator(ident)
+        url = phone_url(self.headers.get("Host"), "https" if self._https() else "http")
+        if not url:
+            return self._send({"url": None})
+        code = make_code(ident["token"])
+        link = f"{url}/#c={quote(code)}"
+        self._send({"url": url, "code": code, "qr": qr_image(link)})
+
+
+GETS = {"/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
+        "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
+        "/api/glance": Handler.glance}
+POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
+         "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
+         "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
+         "/api/phone": Handler.phone}
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, addr):
+        super().__init__(addr, Handler)
+        self.places = Places()
+        self.throttle = Throttle()
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        if argv[:1] == ["code"]:
+            return print(make_code())
+        if argv[:1] == ["url"] and len(argv) == 2:
+            save_url(argv[1])
+            return print("Saved. The window's Phone button now shows this address.")
+        if argv == ["phone"]:
+            return print_phone()
+        if argv:
+            raise SystemExit("usage: gui.py [code | url https://address | phone]")
+    except Oops as e:
+        raise SystemExit(str(e))
+    host, port = os.getenv("LOYD_GUI_HOST", "127.0.0.1"), int(os.getenv("LOYD_GUI_PORT", "8849"))
+    if not users():
+        raise SystemExit("No LOYD_MCP_TOKENS, so nobody could sign in. Set it first.")
+    print(f"Hi Hi window on http://{host}:{port}/ · acts={tools.where()} · mode={tools.mode()}", file=sys.stderr, flush=True)
+    Server((host, port)).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

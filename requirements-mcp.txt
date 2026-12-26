@@ -3,4 +3,6 @@
 # <2: mcp 2.x removed the lowlevel Server decorators (@server.list_tools) loyd_mcp uses.
 mcp>=1.9,<2
 uvicorn>=0.30
+# The QR code the Hi Hi window (gui.py) shows to add a phone. Pure Python, no dependencies.
+segno>=1.6,<2
 # starlette + anyio come in as mcp deps; pinned transitively.

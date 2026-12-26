@@ -1,0 +1,446 @@
+"""The Hi Hi window (gui.py): who gets in, what asks first, and local, Hi Hi and node projects
+side by side. Another Loyd is faked with a tiny MCP server; the model with a tiny
+Ollama."""
+import http.client
+import json
+import os
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+import gui
+import localbrain
+import tools
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def serve(handler):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
+    return srv
+
+
+class Quiet(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def body(self):
+        return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+
+    def reply(self, data, status=200, **headers):
+        raw = json.dumps(data).encode()
+        self.send_response(status)
+        for k, v in {"Content-Length": str(len(raw)), **headers}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+@pytest.fixture
+def node():
+    """Another Loyd's MCP address. Remembers every tool call it ran."""
+    ran = []
+    names = ["list_projects", "get_project", "project_brief", "create_task", "run_shell", "restart_container",
+             "ops_disk_usage", "read_file", "mystery"]
+
+    class H(Quiet):
+        def do_POST(self):
+            m = self.body()
+            if self.headers.get("Authorization") != "Bearer nodetoken":
+                return self.reply({}, 401)
+            if self.path == "/moved/":
+                return self.reply({}, 307, Location="http://127.0.0.1:1/mcp/")
+            if m["method"] == "tools/list":
+                return self.reply({"jsonrpc": "2.0", "id": 1, "result": {"tools": [
+                    {"name": n, "description": n, "inputSchema": {"type": "object", "properties": {}}} for n in names]}})
+            name, args = m["params"]["name"], m["params"]["arguments"]
+            ran.append((name, args))
+            text = {"list_projects": json.dumps({"projects": [
+                        {"id": 7, "name": "Far", "status": "active", "client": "Dex", "tasks_todo": 2, "tasks_doing": 1, "tasks_blocked": 1}]}),
+                    "project_brief": json.dumps({"project": "Far", "status": "active", "description": "over there",
+                                                 "hard_stops": [{"id": 1, "title": "STOP: no", "text": "never"}],
+                                                 "memory": [{"id": 1, "title": "STOP: no", "text": "never"}, {"id": 2, "title": "m", "text": "t"}]}),
+                    "get_project": json.dumps({"id": 7, "tasks": [{"id": 1, "title": "a", "status": "todo"},
+                                                                  {"id": 2, "title": "b", "status": "doing"}]})}.get(name, f"ran {name}")
+            self.reply({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": text}]}})
+    srv = serve(H)
+    srv.ran, srv.url = ran, f"http://127.0.0.1:{srv.server_port}/mcp/"
+    yield srv
+    srv.shutdown()
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """A model that replays `script`: a (tool, args) pair calls it, a string answers."""
+    class H(Quiet):
+        def do_POST(self):
+            srv.asked.append(self.body())
+            step = srv.script.pop(0)
+            msg = {"role": "assistant", "content": step} if isinstance(step, str) else \
+                {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": step[0], "arguments": step[1]}}]}
+            self.reply({"message": msg})
+    srv = serve(H)
+    srv.asked, srv.script = [], []
+    monkeypatch.setenv("OLLAMA_URL", f"http://127.0.0.1:{srv.server_port}")
+    monkeypatch.setenv("LOYD_LLM_API", "ollama")
+    yield srv
+    srv.shutdown()
+
+
+class Window:
+    def __init__(self, port):
+        self.port, self.cookie = port, ""
+
+    def ask(self, method, path, body=None, headers=None, raw=False):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        h = {"X-Hihi": "1", "Content-Type": "application/json", "Cookie": self.cookie, **(headers or {})}
+        c.request(method, path, json.dumps(body) if body is not None else None, h)
+        r = c.getresponse()
+        data = r.read()
+        if r.getheader("Set-Cookie"):
+            self.set_cookie = r.getheader("Set-Cookie")
+            self.cookie = self.set_cookie.split(";")[0]
+        return r if raw else (r.status, json.loads(data))
+
+    def get(self, path):
+        return self.ask("GET", path)
+
+    def post(self, path, **body):
+        return self.ask("POST", path, body)
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOYD_BRAIN_DB", str(tmp_path / "brain.db"))
+    monkeypatch.setenv("LOYD_MCP_TOKENS", "andrew:o:mastertoken,eve:r:viewtoken")
+    monkeypatch.delenv("LOYD_BRAIN_CMD", raising=False)
+    srv = gui.Server(("127.0.0.1", 0))
+    threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
+    yield srv
+    srv.shutdown()
+
+
+@pytest.fixture
+def owner(server):
+    w = Window(server.server_port)
+    assert w.post("/api/login", token="mastertoken")[0] == 200
+    return w
+
+
+@pytest.fixture
+def viewer(server):
+    w = Window(server.server_port)
+    assert w.post("/api/login", token="viewtoken")[0] == 200
+    return w
+
+
+# ── who gets in ──────────────────────────────────────────────────────────────
+
+def test_nothing_under_api_answers_without_a_session(server):
+    w = Window(server.server_port)
+    for path in gui.GETS:
+        if path != "/healthz":
+            assert w.get(path)[0] == 401, path
+    for path in gui.POSTS:
+        if path != "/api/login":
+            assert w.post(path)[0] == 401, path
+
+
+def test_page_files_are_served_and_nothing_else_is(server):
+    w = Window(server.server_port)
+    for f in os.listdir(gui.STATIC):
+        assert w.ask("GET", "/" + f, raw=True).status == 200, f
+    r = w.ask("GET", "/", raw=True)
+    assert r.status == 200 and "script-src 'self'" in r.getheader("Content-Security-Policy")
+    for bad in ("/../gui.py", "/%2e%2e/gui.py", "/gui.py", "/.env", "//etc/passwd", "/gui/app.js"):
+        assert w.ask("GET", bad, raw=True).status == 404, bad
+
+
+def test_a_code_signs_in_once_and_only_for_ten_minutes(server, monkeypatch):
+    code = gui.make_code()
+    w = Window(server.server_port)
+    assert w.post("/api/login", code=code.lower().replace("-", " "))[0] == 200
+    assert "HttpOnly" in w.set_cookie and "Secure" not in w.set_cookie
+    assert w.get("/api/me")[1]["user"] == "andrew"
+    assert Window(server.server_port).post("/api/login", code=code)[0] == 401
+    late = gui.make_code()
+    now = gui.time.time()
+    monkeypatch.setattr(gui.time, "time", lambda: now + gui.CODE_S + 1)
+    assert gui.use_code(late) is None
+
+
+def test_no_token_or_code_is_written_down(server, tmp_path):
+    code = gui.make_code()
+    text = (tmp_path / "gui-codes.json").read_text()
+    assert gui.clean_code(code) not in text and "mastertoken" not in text
+    assert os.stat(tmp_path / "gui-codes.json").st_mode & 0o777 == 0o600
+
+
+def test_https_cookies_are_secure(server):
+    w = Window(server.server_port)
+    w.ask("POST", "/api/login", {"token": "mastertoken"}, {"X-Forwarded-Proto": "https"})
+    assert "; Secure" in w.set_cookie
+
+
+def test_wrong_tries_lock_the_door_but_not_whoever_is_in(server, owner):
+    w = Window(server.server_port)
+    assert [w.post("/api/login", token="x")[0] for _ in range(11)] == [401] * 10 + [429]
+    assert w.post("/api/login", token="mastertoken")[0] == 429
+    assert owner.get("/api/me")[0] == 200
+
+
+def test_changing_the_token_signs_everyone_out(owner, monkeypatch):
+    monkeypatch.setenv("LOYD_MCP_TOKENS", "andrew:o:newtoken")
+    assert owner.get("/api/me")[0] == 401
+
+
+def test_another_site_cannot_act_with_the_cookie(owner):
+    assert owner.ask("POST", "/api/tool", {"place": "local", "name": "create_project", "args": {"name": "x"}},
+                     {"X-Hihi": ""})[0] == 403
+
+
+def test_forged_and_broken_cookies_are_refused(owner):
+    good = owner.cookie
+    for bad in ("hihi=", "hihi=a.b", good[:-2] + "xx", good.replace("=", "=x", 1), "hihi=\xe9.\xe9"):
+        owner.cookie = bad
+        assert owner.get("/api/me")[0] == 401
+
+
+# ── projects on this computer ────────────────────────────────────────────────
+
+def test_local_projects_and_tasks(owner):
+    status, p = owner.get("/api/place?place=local")
+    assert status == 200 and [x["name"] for x in p["projects"]] == ["Getting started"] and p["projects"][0]["open"] == 1
+    pid = p["projects"][0]["id"]
+    assert "ERROR" not in owner.post("/api/tool", place="local", name="create_project_memory",
+                                     args={"project_id": pid, "title": "STOP: ask first", "content": "always"})[1]["text"]
+    d = owner.get(f"/api/project?place=local&id={pid}")[1]
+    assert [s["title"] for s in d["stops"]] == ["STOP: ask first"]
+    assert "STOP: ask first" not in [m["title"] for m in d["memory"]]       # shown once
+    assert "update_task" in d["can"] and d["tasks"][0]["status"] == "todo"
+    assert owner.get("/api/project?place=local&id=99")[0] == 502
+    assert owner.get("/api/project?place=local&id=x")[0] == 400
+
+
+def test_a_viewer_can_leave_a_note_but_not_a_hard_stop(viewer):
+    def save(title):
+        return viewer.post("/api/tool", place="local", name="create_project_memory",
+                           args={"project_id": 1, "title": title, "content": "c"})[1]["text"]
+    assert "created" in save("fact") and save("STOP: x").startswith("DENIED")
+
+
+# ── the shell ────────────────────────────────────────────────────────────────
+
+def test_shell_remembers_the_folder(owner, tmp_path):
+    (tmp_path / "in side").mkdir()
+    r = owner.post("/api/shell", place="local", command=f"cd '{tmp_path}/in side'", cwd="")[1]
+    assert r == {"text": "", "cwd": f"{tmp_path}/in side"}
+    assert owner.post("/api/shell", place="local", command="pwd", cwd=r["cwd"])[1]["text"] == r["cwd"]
+    assert owner.post("/api/shell", place="local", command="cd ..", cwd=r["cwd"])[1]["cwd"] == str(tmp_path)
+    assert "No such file" in owner.post("/api/shell", place="local", command="cd nope", cwd="")[1]["text"]
+
+
+def test_a_read_only_loyd_refuses_changes_without_asking(owner, tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "_MODE", "readonly")
+    f = tmp_path / "keep"
+    f.write_text("x")
+    for yes in (False, True):
+        r = owner.post("/api/shell", place="local", command=f"rm {f}", confirmed=yes)[1]
+        assert "confirm" not in r and f.exists()
+
+
+def test_an_operator_loyd_asks_then_runs(owner, viewer, tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "_MODE", "operator")
+    f = tmp_path / "gone"
+    f.write_text("x")
+    assert viewer.post("/api/shell", place="local", command=f"rm {f}", confirmed=True)[1]["text"].startswith("DENIED")
+    r = owner.post("/api/shell", place="local", command=f"rm {f}")[1]
+    assert r["confirm"]["what"] == f"rm {f}" and f.exists()
+    assert owner.post("/api/shell", place="local", command=f"rm {f}", confirmed="yes")[1].get("confirm") and f.exists()
+    owner.post("/api/shell", place="local", command=f"rm {f}", confirmed=True)
+    assert not f.exists()
+
+
+# ── other machines ───────────────────────────────────────────────────────────
+
+def add(w, node, **over):
+    return w.post("/api/places", **{"name": "Tokyo7", "url": node.url, "token": "nodetoken", **over})
+
+
+def test_connecting_a_machine_shows_its_projects(owner, node, tmp_path):
+    status, p = add(owner, node)
+    assert status == 200 and p["tools"] == 9
+    info = owner.get(f"/api/place?place={p['id']}")[1]
+    assert info["projects"] == [{"id": 7, "name": "Far", "status": "active", "client": "Dex", "open": 4, "doing": 1, "blocked": 1}]
+    d = owner.get(f"/api/project?place={p['id']}&id=7")[1]
+    assert [t["status"] for t in d["tasks"]] == ["doing", "todo"] and [m["title"] for m in d["memory"]] == ["m"]
+    assert "nodetoken" not in json.dumps([p, info, d, owner.get("/api/me")[1]])
+    assert os.stat(tmp_path / "gui-places.json").st_mode & 0o777 == 0o600
+    assert p["id"] in gui.Places().nodes                                    # still there after a restart
+    assert add(owner, node)[0] == 400                                       # same name twice
+    assert owner.post("/api/places/remove", place=p["id"])[0] == 200
+    assert gui.Places().nodes == {}
+
+
+def test_a_bad_address_or_token_is_never_saved(owner, viewer, node):
+    assert add(viewer, node)[0] == 403
+    assert "refused the token" in add(owner, node, token="wrong")[1]["error"]
+    assert "another address" in add(owner, node, url=node.url.replace("/mcp/", "/moved/"))[1]["error"]
+    assert "Can't reach" in add(owner, node, url="http://127.0.0.1:1/mcp/")[1]["error"]
+    assert gui.Places().nodes == {}
+
+
+def test_plain_http_is_only_for_your_own_network():
+    assert gui.check_url("https://loyd.example.com") == "https://loyd.example.com/mcp/"
+    for ok in ("http://192.168.0.5:8848/mcp", "http://100.72.1.2:8848/mcp/", "http://box.tail1.ts.net/mcp/", "http://tokyo7:8848/mcp/"):
+        assert gui.check_url(ok).startswith("http://")
+    for bad in ("http://loyd.example.com/mcp/", "http://8.8.8.8/mcp/", "ftp://x/mcp/", "https://u:p@x/mcp/", "https://x/mcp/?key=t", "nonsense", ""):
+        with pytest.raises(gui.Oops):
+            gui.check_url(bad)
+
+
+def test_changes_on_a_node_ask_first_and_unknown_tools_count_as_changes(owner, node):
+    pid = add(owner, node)[1]["id"]
+    for name, args in (("run_shell", {"command": "docker restart plex"}), ("restart_container", {"name": "plex"}), ("mystery", {})):
+        assert "confirm" in owner.post("/api/tool", place=pid, name=name, args=args)[1], name
+    assert node.ran == []
+    assert owner.post("/api/tool", place=pid, name="restart_container", args={"name": "plex"}, confirmed=True)[1]["text"] == "ran restart_container"
+    assert owner.post("/api/shell", place=pid, command="uptime")[1]["text"] == "ran run_shell"
+
+
+def test_a_viewer_never_borrows_the_nodes_token(owner, viewer, node):
+    pid = add(owner, node)[1]["id"]
+    for name in ("run_shell", "read_file", "restart_container", "mystery", "create_task"):
+        assert viewer.post("/api/tool", place=pid, name=name, args={"command": "ls"}, confirmed=True)[1]["text"].startswith("DENIED"), name
+    assert node.ran == []
+    assert viewer.get(f"/api/place?place={pid}")[1]["projects"]
+
+
+def test_a_dead_place_only_hurts_itself(owner, node):
+    pid = add(owner, node)[1]["id"]
+    node.shutdown()
+    node.server_close()
+    assert owner.get("/api/me")[0] == 200 and owner.get("/api/place?place=local")[0] == 200
+    owner.ask("GET", "/healthz")
+
+
+# ── Loyd ─────────────────────────────────────────────────────────────────────
+
+def chat(w, on=None, **body):
+    """Every event of one chat. `on(event)` runs as each arrives."""
+    c = http.client.HTTPConnection("127.0.0.1", w.port, timeout=20)
+    c.request("POST", "/api/chat", json.dumps(body), {"X-Hihi": "1", "Cookie": w.cookie})
+    r, out = c.getresponse(), []
+    assert r.status == 200
+    for line in r:
+        out.append(json.loads(line))
+        if on:
+            on(out[-1])
+    return out
+
+
+def kinds(events):
+    return [e["kind"] for e in events if e["kind"] != "beat"]
+
+
+def offered(model):
+    return {t["function"]["name"] for t in model.asked[0]["tools"]}
+
+
+def test_loyd_knows_the_open_project_and_what_was_just_said(owner, model):
+    localbrain.create_project_memory(1, "STOP: never on Sunday", "He rests.")
+    model.script[:] = [("project_brief", {"project_id": 1}), "All good."]
+    ev = chat(owner, place="local", project=1, text="how is it?", history=[{"q": "first q", "a": "first a"}])
+    assert kinds(ev) == ["start", "tool", "result", "answer"] and ev[-1]["text"] == "All good."
+    system = model.asked[0]["messages"][0]["content"]
+    for said in ("Getting started", "STOP: never on Sunday", "He rests.", "Tell Loyd about this box", "first a"):
+        assert said in system
+    assert gui.Chat.live == {}
+
+
+def test_loyd_can_only_look_at_a_node(owner, node, model):
+    pid = add(owner, node)[1]["id"]
+    model.script[:] = [("run_shell", {"command": "rm -rf /data"}), ("ops_disk_usage", {}), "Fine."]
+    chat(owner, place=pid, project=7, text="clean up")
+    assert not {"run_shell", "restart_container", "mystery"} & offered(model) and "ops_disk_usage" in offered(model)
+    ran = [n for n, _ in node.ran]
+    assert "run_shell" not in ran and "ops_disk_usage" in ran               # and it ran there, not here
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_loyd_asks_before_writing_somewhere_else(owner, node, model, yes):
+    pid = add(owner, node)[1]["id"]
+    model.script[:] = [("create_task", {"project_id": 7, "title": "t"}), "Done."]
+
+    def on(e):
+        if e["kind"] == "confirm":
+            assert "create_task" in e["what"] and e["where"] == "Tokyo7" and ("create_task", {"project_id": 7, "title": "t"}) not in node.ran
+            assert owner.post("/api/answer", chat=e["chat"], id=e["id"], ok=yes)[0] == 200
+    ev = chat(owner, on, place=pid, project=7, text="file it")
+    assert "confirm" in kinds(ev) and ("create_task" in [n for n, _ in node.ran]) is yes
+
+
+def test_only_the_person_asked_can_say_yes(owner, viewer, node, model):
+    pid = add(owner, node)[1]["id"]
+    model.script[:] = [("create_task", {"project_id": 7, "title": "t"}), "Done."]
+
+    def on(e):
+        if e["kind"] == "confirm":
+            assert viewer.post("/api/answer", chat=e["chat"], id=e["id"], ok=True)[0] == 410
+            owner.post("/api/stop", chat=e["chat"])
+    ev = chat(owner, on, place=pid, project=7, text="file it")
+    assert kinds(ev)[-1] == "confirm" and "create_task" not in [n for n, _ in node.ran]
+    assert not gui.Chat.model_lock.locked()                                 # a stopped chat frees Loyd
+
+
+def test_a_dead_model_says_so(owner, monkeypatch):
+    monkeypatch.setenv("OLLAMA_URL", "http://127.0.0.1:1")
+    assert kinds(chat(owner, place="local", text="hi"))[-1] == "error"
+    assert not gui.Chat.model_lock.locked()
+
+
+# ── phones ───────────────────────────────────────────────────────────────────
+
+def test_a_phone_gets_an_address_only_over_https(owner, viewer):
+    assert viewer.post("/api/phone")[0] == 403
+    assert owner.post("/api/phone")[1] == {"url": None}
+    with pytest.raises(gui.Oops):
+        gui.save_url("http://box.ts.net:8849")
+    gui.save_url("https://box.ts.net:8849/")
+    r = owner.post("/api/phone")[1]
+    assert r["url"] == "https://box.ts.net:8849"
+    assert Window(owner.port).post("/api/login", code=r["code"])[0] == 200
+
+
+def test_the_phone_can_install_it():
+    with open(os.path.join(gui.STATIC, "manifest.webmanifest")) as f:
+        m = json.load(f)
+    assert m["display"] == "standalone" and {"192x192", "512x512"} <= {i["sizes"] for i in m["icons"]}
+    for i in m["icons"]:
+        assert os.path.isfile(os.path.join(gui.STATIC, i["src"]))
+
+
+# ── the page ─────────────────────────────────────────────────────────────────
+
+def test_the_page_never_turns_text_into_html():
+    with open(os.path.join(gui.STATIC, "app.js")) as f:
+        js = f.read()
+    assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function", js)
+
+
+def test_the_page_calls_only_addresses_the_server_has():
+    with open(os.path.join(gui.STATIC, "app.js")) as f:
+        js = f.read()
+    called = {"/api/" + p for p in re.findall(r"api\('([a-z/]+)'", js)} | set(re.findall(r"fetch\('(/api/[a-z]+)'", js))
+    assert called == (set(gui.GETS) | set(gui.POSTS)) - {"/healthz"}
+
+
+def test_the_stack_and_the_image_carry_the_window():
+    with open(os.path.join(ROOT, "deploy", "standalone", "docker-compose.yml")) as f:
+        assert '"127.0.0.1:${LOYD_GUI_PORT:-8849}:8849"' in f.read()        # never on the network by itself
+    with open(os.path.join(ROOT, "Dockerfile")) as f:
+        assert "COPY gui ./gui" in f.read()

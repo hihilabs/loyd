@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#120c1f">
+<title>Hi Hi</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-view="term">
+
+<main id="signin" hidden>
+  <pre class="logo" aria-hidden="true"></pre>
+  <h1 class="sr">Hi Hi</h1>
+  <form id="signin-form">
+    <label for="code">Sign-in code</label>
+    <input id="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" required>
+    <p class="err" id="signin-err" role="alert"></p>
+    <button class="go">Sign in</button>
+    <p class="hint">Get a code from Hi Hi on your computer: the Phone button, or run <code>hihi-window code</code>. Your Loyd token works here too.</p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header id="phonebar">
+    <strong>Hi Hi</strong><span id="phonebar-where"></span>
+  </header>
+
+  <nav id="side" class="pane" aria-label="Projects">
+    <pre class="logo" aria-hidden="true"></pre>
+    <div class="find">
+      <input id="filter" type="search" placeholder="Find a project" aria-label="Find a project" autocapitalize="off" spellcheck="false">
+      <button id="show-all" type="button" aria-pressed="false" title="Show paused, done and archived projects too">All</button>
+    </div>
+    <div id="places"></div>
+    <div class="side-foot">
+      <button type="button" id="add-place">Connect a machine</button>
+      <button type="button" id="add-phone">Phone</button>
+      <button type="button" id="signout">Sign out</button>
+    </div>
+  </nav>
+
+  <section id="term" class="pane" aria-label="Terminal">
+    <div id="tabs" role="tablist" aria-label="Open terminals"></div>
+    <div id="screens"></div>
+    <div id="suggest" hidden></div>
+    <form id="line" autocomplete="off">
+      <button type="button" id="mode" title="Switch between Loyd and the shell"></button>
+      <textarea id="input" rows="1" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="Type here"></textarea>
+      <button id="send">Send</button>
+    </form>
+    <div id="keys" aria-label="Extra keys">
+      <button type="button" data-hist="-1" aria-label="Previous command">↑</button>
+      <button type="button" data-hist="1" aria-label="Next command">↓</button>
+      <button type="button" data-key="/">/</button>
+      <button type="button" data-key="-">-</button>
+      <button type="button" data-key="|">|</button>
+      <button type="button" data-key="~">~</button>
+      <button type="button" data-key="&quot;">"</button>
+      <button type="button" data-key="*">*</button>
+    </div>
+  </section>
+
+  <aside id="detail" class="pane" aria-label="Project"></aside>
+
+  <footer id="status"><span id="st-where"></span><span id="st-cwd"></span><span class="grow"></span><span id="st-model"></span></footer>
+
+  <nav id="views" aria-label="Screens">
+    <button type="button" data-view="side">Projects</button>
+    <button type="button" data-view="term">Terminal</button>
+    <button type="button" data-view="detail">Details</button>
+  </nav>
+</div>
+
+<dialog id="dialog"></dialog>
+<script src="app.js"></script>
+</body>
+</html>

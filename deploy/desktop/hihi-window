@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Hi Hi Window: opens your projects, a terminal and Loyd in a window. (2026-12-26)
+#   hihi-window          open it, signed in
+#   hihi-window phone    put it on your phone, through Tailscale
+#   hihi-window code     print a one-time sign-in code
+# Loyd has to be set up first (click Hi Hi once). HIHI_HOME as in `hihi`.
+set -u
+HIHI_HOME="${HIHI_HOME:-$HOME/.local/share/hihi}"
+STACK="$HIHI_HOME/loyd/deploy/standalone"
+
+say() { printf '\033[36m▸\033[0m %s\n' "$*"; }
+# Clicked from the app grid there is no terminal, so a problem has to show some other way.
+die() {
+  printf '\033[31m✗\033[0m %s\n' "$*" >&2
+  if [ ! -t 2 ]; then
+    if command -v zenity >/dev/null 2>&1; then zenity --error --title="Hi Hi" --text="$*" 2>/dev/null
+    elif command -v notify-send >/dev/null 2>&1; then notify-send -i hihi "Hi Hi" "$*"; fi
+  fi
+  exit 1
+}
+
+# Loyd lives on this machine, even when the account's Docker points at another one (as `hihi` does).
+local_docker() {
+  local host="${DOCKER_HOST:-}"
+  [ -n "$host" ] || host="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)"
+  case "$host" in ""|unix://*) return 0 ;; esac
+  unset DOCKER_HOST; export DOCKER_CONTEXT=default
+}
+dc() { (cd "$STACK" && docker compose "$@" </dev/null); }
+env_get() { sed -n "s/^$1=//p" "$STACK/.env" 2>/dev/null | tail -1; }
+env_set() {
+  local tmp; tmp="$(mktemp "$STACK/.env.XXXX")"
+  grep -v "^$1=" "$STACK/.env" > "$tmp"; printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  chmod 600 "$tmp"; mv "$tmp" "$STACK/.env"
+}
+running() { dc ps --status running --services 2>/dev/null | grep -qx "$1"; }
+taken() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1\$"; }
+
+ready() {
+  command -v docker >/dev/null 2>&1 && [ -f "$STACK/.env" ] || die "Loyd isn't set up yet. Click Hi Hi first, then come back."
+  local_docker
+  docker info >/dev/null 2>&1 || die "Docker isn't answering for your user. Click Hi Hi: it sorts that out."
+  dc config --services 2>/dev/null | grep -qx gui || die "This Loyd is older than the window. Click Hi Hi and pick 4 (Update), then come back."
+  PORT="$(env_get LOYD_GUI_PORT)"; PORT="${PORT:-8849}"
+  if ! running gui; then
+    local p="$PORT"; while taken "$p"; do p=$((p + 1)); done
+    [ "$p" = "$PORT" ] || { env_set LOYD_GUI_PORT "$p"; PORT="$p"; }
+    say "Starting the window…"
+    if running loyd; then dc up -d gui; else dc up -d; fi >/dev/null 2>&1 || die "The window didn't start. Click Hi Hi and pick 5 to see why."
+  fi
+  local i
+  for i in $(seq 1 40); do
+    curl -fsS -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && return 0
+    sleep 0.5
+  done
+  die "The window isn't answering on port $PORT. Click Hi Hi and pick 5 to see why."
+}
+code() { dc exec -T gui python gui.py code || die "Couldn't make a sign-in code."; }
+
+open_window() {
+  local c url b; c="$(code)" || exit 1
+  url="http://127.0.0.1:$PORT/#c=$c"                    # works once, for 10 minutes
+  # A Chrome-family browser gives it a window of its own; any other opens a tab.
+  for b in google-chrome google-chrome-stable chromium chromium-browser brave-browser microsoft-edge; do
+    command -v "$b" >/dev/null 2>&1 && { setsid "$b" --app="$url" >/dev/null 2>&1 & return 0; }
+  done
+  command -v xdg-open >/dev/null 2>&1 && { setsid xdg-open "$url" >/dev/null 2>&1 & return 0; }
+  echo "Open http://127.0.0.1:$PORT/ and sign in with this code: $c"
+}
+
+phone() {
+  command -v tailscale >/dev/null 2>&1 || die "Your phone reaches this computer through Tailscale. Install it here and on the phone, sign in to both with the same account, then run this again: https://tailscale.com/download"
+  local name ts=(tailscale)
+  # Self comes before the peers, so the first DNSName is this computer.
+  name="$(tailscale status --json 2>/dev/null | sed -n 's/^ *"DNSName": "\([^"]*[^".]\)\.\{0,1\}",*$/\1/p' | head -1)"
+  [ -n "$name" ] || die "Tailscale is installed but not signed in. Run: sudo tailscale up"
+  if ! tailscale serve status 2>/dev/null | grep -qF "http://127.0.0.1:$PORT"; then
+    echo "This lets your own Tailscale devices open Hi Hi at https://$name:8849"
+    echo "Nobody else can reach it, and signing in still needs a code."
+    local a; read -r -p "Turn that on? [y/N] " a </dev/tty
+    [[ "$a" =~ ^[Yy] ]] || exit 0
+    # Changing Tailscale needs admin rights unless this user is its operator.
+    "${ts[@]}" serve --bg --https=8849 "http://127.0.0.1:$PORT" || {
+      say "Trying again with sudo."; sudo tailscale serve --bg --https=8849 "http://127.0.0.1:$PORT"; } || die "Tailscale didn't accept that. What it said is above."
+  fi
+  dc exec -T gui python gui.py url "https://$name:8849" >/dev/null || die "Couldn't save the address."
+  dc exec -T gui python gui.py phone
+  echo "  On the Pixel: Chrome's menu, then Add to Home screen, keeps it as an app."
+  echo "  To turn this off:  tailscale serve --https=8849 off"
+}
+
+case "${1:-}" in
+  "")    ready; open_window ;;
+  phone) ready; phone ;;
+  code)  ready; code ;;
+  *)     echo "usage: hihi-window [phone | code]"; exit 2 ;;
+esac

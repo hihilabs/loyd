@@ -40,6 +40,41 @@ services:
     cap_add:
       - DAC_OVERRIDE                  # ./data and ./ssh belong to whoever ran up.sh, not to root
 
+  # The Hi Hi window (gui.py): projects, a terminal and Loyd, in a desktop window or on a
+  # phone. Only this machine can reach it; `hihi-window phone` puts Tailscale's https in
+  # front for your phone. Off with `docker compose stop gui`.
+  gui:
+    image: loyd:standalone
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *loyd-env
+      LOYD_GUI_HOST: 0.0.0.0           # inside the container; the port below decides who gets in
+      LOYD_GUI_PORT: "8849"
+    command: ["python", "gui.py"]
+    ports:
+      - "127.0.0.1:${LOYD_GUI_PORT:-8849}:8849"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/root/.loyd
+      - ./ssh:/root/.ssh:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE                  # ./data and ./ssh belong to whoever ran up.sh, not to root
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8849/healthz',timeout=4)"]
+      interval: 60s
+      timeout: 5s
+    depends_on:
+      - loyd
+
   # In the Hi Hi hive (optional, `Join the Hi Hi hive` in the Hi Hi app, or README): checks in
   # with Hi Hi as a worker node and answers its ai_task jobs with this box's model.
   # On with COMPOSE_PROFILES=ollama,hive and LOYD_HIVE_URL/NAME/KEY in .env.
