@@ -410,11 +410,21 @@ leave_hive() {
   ok "Left the hive. In Hi Hi you can also press Stop lending, or remove the machine, so its key stops working."
 }
 
+# The window is its own app (hihi-window). It is opened from here too, because this menu is
+# where people look for it (binsky, 2026-12-26: "dont see any of that").
+window() {
+  local w="$LOYD_DIR/deploy/desktop/hihi-window"
+  if [ ! -f "$w" ]; then warn "This Loyd is older than the window. Pick 4 (Update) first."; return 1; fi
+  HIHI_HOME="$HIHI_HOME" bash "$w" "$@" && [ $# = 0 ] && ok "The window is opening."
+}
+
 menu() {
   while true; do
     banner
     status
     echo
+    echo "  $(c 1 w)  Open the Hi Hi window (your projects, a terminal and Loyd)"
+    echo "  $(c 1 p)  Put the window on your phone"
     echo "  $(c 1 1)  Talk to Loyd"
     echo "  $(c 1 2)  Ask Loyd one thing"
     echo "  $(c 1 3)  How to connect your Claude or opencode"
@@ -428,6 +438,8 @@ menu() {
     echo
     local k; read -r -p "$(c 36 'Pick one: ')" k </dev/tty
     case "$k" in
+      w|W) window; pause ;;
+      p|P) window phone; pause ;;
       1) dc exec loyd loyd; pause ;;
       2) local q; read -r -p "$(c 36 'Ask: ')" q </dev/tty; [ -n "$q" ] && dc exec loyd loyd "$q"; pause ;;
       3) connect_info; pause ;;
