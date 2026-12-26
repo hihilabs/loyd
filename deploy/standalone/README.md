@@ -121,9 +121,11 @@ hive as a worker does not share them.
   `OLLAMA_URL=http://<host>:<port>` and `OLLAMA_AI_MODEL=<its model name>`.
 - `LOYD_LLM_THINK=off` (the default here) asks thinking models to answer straight away,
   which is several times faster on a CPU.
-- `LOYD_NUM_CTX` is the context window, 16384 here. Tools whose program isn't in the
-  container (docker, ping, dig...) stay off his menu (`LOYD_HIDE_MISSING=on`) unless
-  `LOYD_REMOTE` points him at a machine.
+- `LOYD_NUM_CTX` is the context window, 16384 here. Tools that can't work from his
+  container stay off his menu (`LOYD_HIDE_MISSING=on`) unless `LOYD_REMOTE` points him at a
+  machine: docker and tmux, and the ones that would describe the container instead of your
+  machine (its addresses, neighbors, open ports). Ping, trace, DNS, web and certificate checks
+  work out of the box.
 - How fast: on 8 CPU cores (Tokyo7, 2026-12-21) `qwen3.5:4b` took 1.5 to 2 minutes per
   question, each one using two to four tools, and got all four test questions right
   (projects, disk, saving a memory, recalling it). A GPU is many times faster. Through MCP

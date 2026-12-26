@@ -84,6 +84,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `loyd_mcp.py` | the MCP server (OAuth, tokens, rate limit) |
 | `gui.py`, `gui/` | the Hi Hi window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
 | `profiles.py`, `profiles/` | device profiles |
+| `gpuload.py` | "is the GPU busy?" without counting Loyd's own model |
 | `kb.py`, `kb/` | notes and runbooks, searched offline |
 | `audit.py`, `loydtrace.py` | what was run; what was asked and answered (opt-in) |
 | `evals/`, `scripts/eval_tools.py` | test tasks and the scorer for "did it pick the right tool" |
@@ -110,7 +111,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `LOYD_LLM_API` | `ollama` (default) or `openai` for llama.cpp, vLLM, LM Studio, Basalt |
 | `LOYD_LLM_THINK` | `off` asks a thinking model to answer straight away (faster on a CPU) |
 | `LOYD_NUM_CTX` | context window asked of Ollama, in tokens (8192; the standalone profile uses 16384) |
-| `LOYD_HIDE_MISSING` | `on` leaves tools off the menu when their program (docker, dig...) is not installed where Loyd runs |
+| `LOYD_HIDE_MISSING` | `on` leaves tools off the menu when their program (docker, dig...) is not installed where Loyd runs, or they would describe his container |
 | `LOYD_BRAIN_DB` | Loyd's own memory file; ignored when `LOYD_BRAIN_CMD` joins the hive |
 | `LOYD_REMOTE` | act on another host over SSH |
 | `LOYD_NO_MODEL=1` | same as `--no-model` |
