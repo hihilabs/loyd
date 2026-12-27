@@ -250,15 +250,27 @@ one call and ends (about 2.5 s, a Django boot); `LOYD_BRAIN_TIMEOUT` caps it (de
 ### Every LLM gets the same rules on connect
 
 `hihi_rules.md` is sent as the MCP server's `instructions` when a client connects, so any client
-that reads them (Claude Code sessions and Codex do; others not checked) starts with the same loop: brief first,
+that reads them (Claude Code, OpenCode and Codex say they do; others not checked) starts with the same loop: brief first,
 save decisions, hand off. Edit that one file and deploy; clients pick it up when they
 reconnect. It is guidance, not a lock: a client may ignore it, so hard limits stay in the
 token roles. Keep the brain loop in the first 512 characters, which is all some clients use.
 
-### Project folders (Claude projects, ChatGPT projects and the like)
+### Project folders (Claude projects, OpenCode, Codex)
 
-A folder holds a pointer to hihi, never a copy of the brief, so there is nothing to sync and
-nothing to go stale. Paste this into the folder's instructions, once:
+One owner per step: hihi owns the knowledge, Forge carries the copy, GitHub follows Forge, and
+nobody edits a folder by hand. `scripts/export_folders.py` writes the folder with no model:
+
+```bash
+LOYD_BRAIN_CMD=... python3 scripts/export_folders.py OUT_DIR --projects 24,129,171
+```
+
+It writes one card per named project (id, hard stops, memory titles) plus `CLAUDE.md` and
+`AGENTS.md`, which Claude and OpenCode/Codex read at the start of a session. The memories stay in
+hihi, read live with `project_brief`. Only the ids you name are written, because the copy reaches
+GitHub: leave client and private projects out. Text that looks like a secret is withheld, but that
+is a safety net, not a reason to add a sensitive project.
+
+For a folder that cannot hold a repository, paste this into its instructions once:
 
 > This is hihi project <id> (<name>). Before any work, call `project_brief` with that id on the
 > Loyd connector and follow its hard stops. hihi is right when anything here disagrees with it.

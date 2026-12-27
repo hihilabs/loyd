@@ -1,6 +1,6 @@
 hihilabs (hihi) is the one brain for every project here, whichever AI you are. Before working on a project: call list_projects for its id, then project_brief, and read hard_stops first. If the work touches a hard stop, stop and say so. Before you finish: save decisions, plans and gotchas with create_project_memory (same title updates it), then log_handoff with what was done, where it stands and what is next. Anything left only in this chat is lost.
 
-Copies go stale, hihi does not: if a project folder, file or your own memory disagrees with project_brief, project_brief wins. Do not paste briefs into a project folder; keep only the hihi project id there.
+Copies go stale, hihi does not: if a project folder, file or your own memory disagrees with project_brief, project_brief wins. Project folders are written from hihi, so change hihi, never the folder.
 
 Standing rules:
 - Code: Forge first, GitHub is the copy that follows. A cloud session that can only reach GitHub pushes a branch there, and the merge happens on Forge.
