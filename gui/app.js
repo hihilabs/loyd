@@ -263,13 +263,17 @@ async function runTool(s, name, args) {
   } catch (x) { busy(s, false); row(s, 'bad', x.message); return null; }
 }
 
-async function askLoyd(s, text) {
-  busy(s, true, 'Loyd is thinking');
-  let answer = null;
+// Loyd by default; `who` is a stand-in from me.helpers, asked for by hand when he fumbles.
+async function askLoyd(s, text, who = null) {
+  const by = who ? who.name : 'Loyd';
+  busy(s, true, `${by} is thinking`);
+  let answer = null, stopped = false;
+  const steps = [];
+  if (!who) s.lastQ = text;
   s.abort = new AbortController();
   try {
     const r = await fetch('/api/chat', { method: 'POST', signal: s.abort.signal, headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' },
-      body: JSON.stringify({ place: s.place, project: s.project, text, history: s.turns.slice(-3) }) });
+      body: JSON.stringify({ place: s.place, project: s.project, text, who: who && who.id, history: s.turns.slice(-4) }) });
     if (r.status === 401) { showSignIn(); return; }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Hi Hi answered ${r.status}.`);
     const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -286,20 +290,38 @@ async function askLoyd(s, text) {
           const args = Object.entries(ev.args || {}).map(([k, v]) => k === 'command' ? v : `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`).join(' ');
           tool = el('details', {}, el('summary', {}, `${ev.name} ${args}`.trim()));
           row(s, 'step', tool);
-        } else if (ev.kind === 'result') { if (tool) tool.append(el('pre', {}, clean(ev.text))); }
+        } else if (ev.kind === 'result') { steps.push(clean(ev.text).slice(0, 1500)); if (tool) tool.append(el('pre', {}, clean(ev.text))); }
         else if (ev.kind === 'confirm') {
           askFirst(s, ev, `Loyd wants to do this in ${ev.where}. Allow it?`).then(ok => api('answer', { chat: ev.chat, id: ev.id, ok }))
             .catch(x => row(s, 'bad', x.message));
-        } else if (ev.kind === 'answer') { answer = ev.text; row(s, 'ans', ...prose(ev.text)); }
+        } else if (ev.kind === 'answer') { answer = ev.text; row(s, 'ans', who && el('p', { class: 'meta' }, who.name), ...prose(ev.text)); }
         else if (ev.kind === 'note') row(s, 'note', ev.text);
         else if (ev.kind === 'error') row(s, 'bad', ev.text);
       }
     }
-    if (answer) s.turns.push({ q: text, a: answer });
-  } catch (x) { row(s, x.name === 'AbortError' ? 'note' : 'bad', x.name === 'AbortError' ? 'Stopped.' : x.message || 'The connection dropped.'); }
+  } catch (x) { stopped = x.name === 'AbortError'; row(s, x.name === 'AbortError' ? 'note' : 'bad', x.name === 'AbortError' ? 'Stopped.' : x.message || 'The connection dropped.'); }
   if (s.dropAsk) s.dropAsk();
   s.chat = null; busy(s, false);
+  // A failed try is kept too: it is what a stand-in most needs to see.
+  s.turns.push({ q: text, a: answer || '', by, steps: steps.slice(-4) });
+  if (!stopped) offerHelp(s, text, who, !answer);
   if (s.project) refreshProject(s);
+}
+
+function offerHelp(s, text, asked, failed) {
+  const others = (me.helpers || []).filter(h => !asked || h.id !== asked.id);
+  if (!others.length || (asked && !failed)) return;
+  for (const old of s.screen.querySelectorAll('.row.handover')) old.remove();
+  row(s, 'handover' + (failed ? ' failed' : ''), el('span', { class: 'meta' }, failed ? `${asked ? asked.name : 'Loyd'} fumbled that. Hand it to` : 'Not good enough? Ask'),
+    ...others.map(h => el('button', { type: 'button', title: `${h.about}. It can read files and answer, not change anything.`,
+      onclick: e => { if (s.busy) return; e.target.closest('.row').remove(); askLoyd(s, text, h); } }, h.name)));
+}
+
+function standIn(id, question) {
+  const s = cur, h = (me.helpers || []).find(x => x.id === id);
+  if (!h) return row(s, 'bad', `${id === 'claude' ? 'Claude' : 'OpenCode'} isn't available here. Open the window from Hi Hi on your computer.`);
+  if (!question && !s.lastQ) return row(s, 'bad', `Ask it something: /${id} <question>`);
+  return askLoyd(s, question || s.lastQ, h);
 }
 
 // ── commands ─────────────────────────────────────────────────────────────────
@@ -338,6 +360,8 @@ const COMMANDS = {
     const t = await runTool(s, m[1], args); if (t !== null) out(s, t);
   }],
   refresh: ['', 'Load the projects again', () => { for (const p of places.values()) loadPlace(p); if (cur.project) refreshProject(cur); }],
+  claude: ['<question>', 'Ask Claude Code instead (empty: your last question)', a => standIn('claude', a)],
+  opencode: ['<question>', 'Ask OpenCode instead (empty: your last question)', a => standIn('opencode', a)],
   clear: ['', 'Clear this terminal', () => { cur.screen.replaceChildren(); cur.turns = []; }],
   help: ['', 'What you can type', () => row(cur, 'out',
     Object.entries(COMMANDS).map(([k, [a, d]]) => `/${k} ${a}`.padEnd(26) + d).join('\n') +

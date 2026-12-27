@@ -108,6 +108,14 @@ own, so full-screen programs (vim, top) don't work. Loyd in the window is always
 model, never the cloud. If Hi Hi shows no projects, `LOYD_BRAIN_CMD` isn't set: joining the
 hive as a worker does not share them.
 
+**When Loyd fumbles:** if this computer has Claude Code or OpenCode, buttons under his answer
+hand the question to one of them, with what he already tried; `/claude` and `/opencode` do the
+same. Nothing goes to the cloud until you press. They can read files in one folder
+(`~/Documents`, or `HIHI_HELPERS_DIR`) and answer, but not run or change anything. Claude
+Code uses your claude.ai plan, OpenCode its free models, OpenCode Go or Ollama; API keys are
+never used. Settings go in `~/.local/share/hihi/helpers.env`; `hihi-helpers check` (in
+`deploy/desktop/`) says what it found. Free OpenCode models may keep what you send them.
+
 ## Connect a client
 
 - **opencode, VS Code, Claude Code, Claude Desktop**: add a remote MCP server at
