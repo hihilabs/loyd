@@ -93,3 +93,9 @@ def test_a_doctored_list_cannot_reach_outside(home):
     bad = {"moves": [{"folder": "Downloads", "name": "../secret.zip", "kind": "Archives", "size": 1, "mtime": 0}]}
     done, skipped, _ = tidy.apply(str(home), bad)
     assert done == 0 and skipped and (home / "secret.zip").exists()
+
+
+def test_a_file_an_app_launcher_runs_stays(home):
+    app = put(home / "Downloads" / "Tool Maker.AppImage")
+    put(home / ".local/share/applications/tool.desktop", f'[Desktop Entry]\nExec="{app}" %u\n')
+    assert tidy.plan(str(home), LATER)["moves"] == []

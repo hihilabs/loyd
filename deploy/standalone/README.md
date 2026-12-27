@@ -162,9 +162,9 @@ He stays read-only unless you set `LOYD_MODE=operator`, and every write asks fir
 
 `hihi-tidy` lists which loose files it would move into `Downloads/Sorted/<kind>/` and
 `Desktop/Sorted/<kind>/`, and changes nothing. `hihi-tidy apply` moves what was listed after
-you say yes; `hihi-tidy undo` puts them back. It never deletes, overwrites or opens a file,
+you say yes; `hihi-tidy undo` puts them back. It never deletes, overwrites a file,
 and leaves folders, links, hidden files, launchers, Ableton sets and the audio beside them,
-project and Syncthing folders, anything that looks like a key, and anything changed in the
+project and Syncthing folders, files an app launcher runs, anything that looks like a key, and anything changed in the
 last day. It sorts by fixed rules, not by the model, and runs on your desktop, not in
 Loyd's container.
 

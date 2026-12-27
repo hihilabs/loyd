@@ -7,8 +7,8 @@ hihi-tidy: sort the loose files in Downloads and Desktop, safely.
   hihi-tidy undo            put the last applied list back
 
 It only moves loose files into <folder>/Sorted/<kind>/. It never deletes or overwrites,
-never opens a file, and leaves folders, links, hidden files, launchers, Ableton sets,
-anything that looks like a key, and anything changed in the last day where it is.
+never opens a file it sorts, and leaves folders, links, hidden files, launchers, Ableton sets,
+anything that looks like a key, anything an app launcher runs, and anything changed in the last day where it is.
 Rules only, no model. Stdlib only, runs on the desktop itself (not in Loyd's container).
 """
 import json
@@ -54,7 +54,26 @@ def ext(name):
     return os.path.splitext(name)[1].lstrip(".").lower()
 
 
-def why_not(entry, has_set, now):
+def launchers(home):
+    """The text of every app launcher: a file one of them names by path stays put."""
+    text = []
+    for d in (".local/share/applications", ".config/autostart", "Desktop"):
+        d = os.path.join(home, d)
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            if n.endswith(".desktop"):
+                try:
+                    with open(os.path.join(d, n), errors="replace") as f:
+                        text.append(f.read(65536))
+                except OSError:
+                    pass
+    return "\n".join(text)
+
+
+def why_not(entry, has_set, now, used=""):
     """Why this file stays put, or None if it may move."""
     name = entry.name
     if name.startswith("."):
@@ -63,6 +82,8 @@ def why_not(entry, has_set, now):
         return "folder or link"
     if SECRET.search(name):
         return "looks like a key or secret"
+    if entry.path in used or entry.path.replace(" ", "\\s") in used:
+        return "an app launcher uses it"
     kind = KIND_OF.get(ext(name))
     if not kind:
         return "not a kind it sorts"
@@ -76,6 +97,7 @@ def why_not(entry, has_set, now):
 def plan(home, now=None):
     now = time.time() if now is None else now
     moves, left = [], {}
+    used = launchers(home)
     for folder in FOLDERS:
         base = os.path.join(home, folder)
         if not os.path.isdir(base) or os.path.islink(base):
@@ -87,7 +109,7 @@ def plan(home, now=None):
             continue
         has_set = any(ext(e.name) in SET_EXTS for e in entries)
         for e in entries:
-            reason = why_not(e, has_set, now)
+            reason = why_not(e, has_set, now, used)
             if reason:
                 left[reason] = left.get(reason, 0) + 1
                 continue
