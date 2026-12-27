@@ -16,7 +16,7 @@ RUN apt-get update \
 WORKDIR /opt/loyd
 COPY requirements-mcp.txt .
 RUN pip install --no-cache-dir -r requirements-mcp.txt
-COPY *.py ./
+COPY *.py hihi_rules.md ./
 COPY gui ./gui
 COPY kits ./kits
 COPY kb ./kb

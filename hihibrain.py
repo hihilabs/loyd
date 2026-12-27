@@ -49,6 +49,11 @@ ALLOWED = ("project_brief", "create_project_memory", "create_project_note", "cre
            "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history", "calendar_agenda",
            "project_admin")
 OPERATOR_ONLY = ("project_admin",)
+# hihi_rules.md (2026-12-27): Andrew wants every LLM that works with hihi to start the
+# same way, not only the Claude accounts where he pasted the rules by hand. MCP servers
+# hand clients an `instructions` text on connect; this file is that text. Clients may use
+# only the start of it (Codex: the first 512 characters), so the brain loop comes first.
+RULES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hihi_rules.md")
 _PROTOCOL = "2024-11-05"
 
 
@@ -132,6 +137,18 @@ def _rpc(requests, want_id, cmd=None):
     if "error" in msg:
         raise RuntimeError(str((msg["error"] or {}).get("message") or msg["error"])[:400])
     return msg.get("result") or {}
+
+
+def rules():
+    """The standing rules for any LLM on the connector; None when this box is not in the
+    hive, or the file is missing: Loyd starts without them."""
+    if not command():
+        return None
+    try:
+        with open(RULES_FILE, encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
 
 
 def discover(cmd=None):
