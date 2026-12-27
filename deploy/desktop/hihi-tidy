@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""
+hihi-tidy: sort the loose files in Downloads and Desktop, safely.
+
+  hihi-tidy                 show what would move (changes nothing) and save that list
+  hihi-tidy apply           move the files on the saved list, after you say yes
+  hihi-tidy undo            put the last applied list back
+
+It only moves loose files into <folder>/Sorted/<kind>/. It never deletes or overwrites,
+never opens a file, and leaves folders, links, hidden files, launchers, Ableton sets,
+anything that looks like a key, and anything changed in the last day where it is.
+Rules only, no model. Stdlib only, runs on the desktop itself (not in Loyd's container).
+"""
+import json
+import os
+import re
+import sys
+import time
+
+FOLDERS = ("Downloads", "Desktop")
+SORTED = "Sorted"
+FRESH = 24 * 3600
+
+KINDS = {
+    "Installers": "deb rpm appimage run exe msi dmg pkg flatpakref apk xpi",
+    "Archives": "zip tar gz tgz xz bz2 zst 7z rar iso",
+    "Images": "png jpg jpeg gif webp svg bmp tif tiff heic avif",
+    "Audio": "wav mp3 flac aif aiff m4a ogg opus mid midi",
+    "Video": "mp4 mkv mov webm avi m4v",
+    "Documents": "pdf doc docx odt rtf txt md xls xlsx ods csv ppt pptx odp epub",
+}
+KIND_OF = {ext: kind for kind, exts in KINDS.items() for ext in exts.split()}
+
+SECRET = re.compile(r"(?i)(secret|token|passw|credential|service.?account|adminsdk|google-services|"
+                    r"private|recovery|backup.?code|wallet|seed.?phrase|api.?key|id_(rsa|ed25519|ecdsa)|"
+                    r"\.(pem|key|p12|pfx|env|kdbx|keystore|jks|ovpn|asc|gpg|ppk)$)")
+# A folder holding any of these is a project or a synced library: nothing in it moves.
+PROJECT_MARKS = (".git", ".stfolder")
+SET_EXTS = ("als", "rpp", "bwproject", "flp")      # music sets point at the audio beside them
+
+
+def state_dir():
+    d = os.path.expanduser(os.environ.get("HIHI_TIDY_STATE", "~/.local/share/hihi/tidy"))
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def shown(name):
+    """A file name is data from anywhere: never let it drive the terminal."""
+    return "".join(c if c.isprintable() else "?" for c in name)
+
+
+def ext(name):
+    return os.path.splitext(name)[1].lstrip(".").lower()
+
+
+def why_not(entry, has_set, now):
+    """Why this file stays put, or None if it may move."""
+    name = entry.name
+    if name.startswith("."):
+        return "hidden"
+    if not entry.is_file(follow_symlinks=False):
+        return "folder or link"
+    if SECRET.search(name):
+        return "looks like a key or secret"
+    kind = KIND_OF.get(ext(name))
+    if not kind:
+        return "not a kind it sorts"
+    if kind == "Audio" and has_set:
+        return "audio beside a music set"
+    if now - entry.stat(follow_symlinks=False).st_mtime < FRESH:
+        return "changed in the last day"
+    return None
+
+
+def plan(home, now=None):
+    now = time.time() if now is None else now
+    moves, left = [], {}
+    for folder in FOLDERS:
+        base = os.path.join(home, folder)
+        if not os.path.isdir(base) or os.path.islink(base):
+            continue
+        with os.scandir(base) as it:
+            entries = sorted(it, key=lambda e: e.name.lower())
+        if any(e.name in PROJECT_MARKS for e in entries):
+            left["inside a project or synced folder"] = left.get("inside a project or synced folder", 0) + len(entries)
+            continue
+        has_set = any(ext(e.name) in SET_EXTS for e in entries)
+        for e in entries:
+            reason = why_not(e, has_set, now)
+            if reason:
+                left[reason] = left.get(reason, 0) + 1
+                continue
+            st = e.stat(follow_symlinks=False)
+            moves.append({"folder": folder, "name": e.name, "kind": KIND_OF[ext(e.name)],
+                          "size": st.st_size, "mtime": st.st_mtime_ns})
+    return {"made": int(now), "moves": moves, "left": left}
+
+
+def free_name(path):
+    stem, suffix = os.path.splitext(path)
+    n, out = 1, path
+    while os.path.lexists(out):
+        n += 1
+        out = f"{stem} ({n}){suffix}"
+    return out
+
+
+def move(src, dst):
+    """Move without ever replacing a file that is there."""
+    try:
+        os.link(src, dst)                       # fails if dst exists
+    except FileExistsError:
+        raise
+    except OSError:                             # a disk without hard links
+        if os.path.lexists(dst):
+            raise FileExistsError(dst)
+        os.rename(src, dst)
+        return
+    os.unlink(src)
+
+
+def apply(home, saved):
+    """Move what the saved list names, if each file is still the one that was listed."""
+    journal = os.path.join(state_dir(), f"done-{time.time_ns()}.jsonl")
+    done, skipped = 0, []
+    with open(journal, "x") as log:
+        for m in saved["moves"]:
+            if m["folder"] not in FOLDERS or os.path.basename(m["name"]) != m["name"] or m["kind"] not in KINDS:
+                skipped.append(m["name"])
+                continue
+            base = os.path.join(home, m["folder"])
+            src = os.path.join(base, m["name"])
+            try:
+                st = os.lstat(src)
+                if (st.st_size, st.st_mtime_ns) != (m["size"], m["mtime"]):
+                    raise OSError("changed since the list was made")
+                target = os.path.join(base, SORTED, m["kind"])
+                for d in (os.path.join(base, SORTED), target):
+                    if os.path.islink(d):
+                        raise OSError("the Sorted folder is a link")
+                os.makedirs(target, exist_ok=True)
+                dst = free_name(os.path.join(target, m["name"]))
+                log.write(json.dumps({"from": src, "to": dst}) + "\n")    # written first: undo can't miss one
+                log.flush()
+                os.fsync(log.fileno())
+                move(src, dst)
+                done += 1
+            except OSError:
+                skipped.append(m["name"])
+    return done, skipped, journal
+
+
+def undo():
+    """Put the newest applied list back. -> (restored, could not) or None if there is none."""
+    logs = sorted(f for f in os.listdir(state_dir()) if f.startswith("done-") and f.endswith(".jsonl"))
+    if not logs:
+        return None
+    journal = os.path.join(state_dir(), logs[-1])
+    with open(journal) as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+    back, stuck = 0, []
+    for r in reversed(rows):
+        if not os.path.lexists(r["to"]):
+            continue                            # never moved, or already put back or taken elsewhere
+        try:
+            move(r["to"], r["from"])
+            back += 1
+        except OSError:
+            stuck.append(r["to"])
+    if not stuck:
+        os.replace(journal, journal + ".undone")
+    return back, stuck
+
+
+def show(p):
+    for m in p["moves"]:
+        print(f"  {m['folder']}/{shown(m['name'])}  ->  {m['folder']}/{SORTED}/{m['kind']}/")
+    print(f"\n{len(p['moves'])} files would move.")
+    for reason, n in sorted(p["left"].items()):
+        print(f"  left alone, {reason}: {n}")
+
+
+def main(argv):
+    home = os.path.expanduser("~")
+    saved = os.path.join(state_dir(), "list.json")
+    cmd = argv[0] if argv else "list"
+    if cmd == "list":
+        p = plan(home)
+        with open(saved, "w") as f:
+            json.dump(p, f)
+        show(p)
+        print("Nothing has moved. `hihi-tidy apply` does it." if p["moves"] else "Nothing to do.")
+    elif cmd == "apply":
+        try:
+            with open(saved) as f:
+                p = json.load(f)
+        except FileNotFoundError:
+            print("No list yet. Run `hihi-tidy` first.")
+            return 1
+        show(p)
+        if not sys.stdin.isatty() or input("Move these? [y/N] ").strip().lower() != "y":
+            print("Nothing moved.")
+            return 1
+        done, skipped, _ = apply(home, p)
+        os.remove(saved)
+        print(f"Moved {done}. Skipped {len(skipped)} that changed or could not move. `hihi-tidy undo` puts them back.")
+    elif cmd == "undo":
+        got = undo()
+        if got is None:
+            print("Nothing to undo.")
+            return 1
+        print(f"Put back {got[0]}." + (f" {len(got[1])} could not go back: something else has their name." if got[1] else ""))
+    else:
+        print(__doc__.strip())
+        return 0 if cmd in ("-h", "--help", "help") else 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

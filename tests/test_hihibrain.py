@@ -65,3 +65,13 @@ def test_tools_installs_them_for_read_only_users_too_and_audits(monkeypatch, tmp
     finally:
         monkeypatch.delenv("LOYD_BRAIN_CMD", raising=False)
         sys.modules.pop("tools", None)
+
+
+def test_shared_memory_writes_wait_for_a_person(monkeypatch):
+    import cli
+    import hihibrain
+    monkeypatch.setattr(cli, "HIVE", True)
+    assert all(cli.should_confirm(n, {}) for n in hihibrain.WRITES)
+    assert not cli.should_confirm("project_brief", {"project_id": 1})
+    monkeypatch.setattr(cli, "HIVE", False)
+    assert not cli.should_confirm("create_project_memory", {})

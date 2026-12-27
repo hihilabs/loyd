@@ -158,6 +158,16 @@ SSH key that only works here, as in `deploy/box/README.md` step 2: put the key a
 
 He stays read-only unless you set `LOYD_MODE=operator`, and every write asks first.
 
+## Sort Downloads and Desktop (desktop app only)
+
+`hihi-tidy` lists which loose files it would move into `Downloads/Sorted/<kind>/` and
+`Desktop/Sorted/<kind>/`, and changes nothing. `hihi-tidy apply` moves what was listed after
+you say yes; `hihi-tidy undo` puts them back. It never deletes, overwrites or opens a file,
+and leaves folders, links, hidden files, launchers, Ableton sets and the audio beside them,
+project and Syncthing folders, anything that looks like a key, and anything changed in the
+last day. It sorts by fixed rules, not by the model, and runs on your desktop, not in
+Loyd's container.
+
 ## Join the Hi Hi hive (optional)
 
 In the hive, Hi Hi can send this Loyd work, from the Hi Hi website on your phone too, and

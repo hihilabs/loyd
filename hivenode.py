@@ -33,6 +33,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import profiles                                    # noqa: E402
 profiles.apply()
+import hihibrain
 from loyd_core import LoydAgent, build_system      # noqa: E402
 
 VERSION = "loyd-hive-1"
@@ -156,8 +157,17 @@ class Hive:
         system = build_system(tools.where(), "readonly")
         if payload.get("system"):
             system += "\nFrom Hi Hi: " + str(payload["system"])[:2000]
-        a = self.agent(tools=tools.TOOL_SCHEMAS, system=system,
-                       execute=lambda n, args: tools.execute_tool(n, args, actor=actor, readonly=True))
+        menu = tools.TOOL_SCHEMAS
+        if tools.HIVE:                                     # nobody here to say yes to a shared write
+            menu = [s for s in menu if s["function"]["name"] not in hihibrain.WRITES]
+        offered = {s["function"]["name"] for s in menu}
+
+        def execute(n, args):
+            if tools.HIVE and n in hihibrain.WRITES and n not in offered:
+                return f"DENIED: {n} writes to the shared memory, and nobody is here to say yes."
+            return tools.execute_tool(n, args, actor=actor, readonly=True)
+
+        a = self.agent(tools=menu, system=system, execute=execute)
         q = (str(payload.get("prompt") or "") + "\n\n" + str(payload.get("context") or "")).strip()
         text = a.run(q)
         if a.last_outcome == "error":
