@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Claude Code and OpenCode for the Hi Hi window, for when Loyd fumbles (2026-12-27, asked
+for by binsky).
+
+The window runs in a container and these two are programs on the computer itself, signed in
+as you. So this small helper runs on the computer, listens on a unix socket that only the
+window's container is given, and runs one of them for one question at a time.
+
+  hihi-helpers            serve (hihi-window starts it)
+  hihi-helpers check      say what it found
+
+What they may do: LOOK. They read files in one folder (HIHI_HELPERS_DIR, default
+~/Documents) and answer. No shell, no edits, no web, no MCP servers.
+
+Allowances only: API key variables are removed before either one starts, so Claude Code
+uses your claude.ai plan, and OpenCode may only use its free models, OpenCode Go, or a
+local Ollama model. Anything else is refused.
+
+Env (also read from $HIHI_HOME/helpers.env):
+  HIHI_HELPERS_DIR        the folder they may read
+  HIHI_CLAUDE             path of claude           HIHI_CLAUDE_MODEL    its model
+  HIHI_OPENCODE           path of opencode-cli     HIHI_OPENCODE_MODEL  opencode/big-pickle
+  HIHI_HELPERS_SOCKET     default: the stack's bridge/helpers.sock
+
+Protocol: one JSON line in, JSON lines out. {"op":"list"} or
+{"op":"ask","who":"claude|opencode","prompt":"..."}. Hanging up stops the run.
+Stdlib only.
+"""
+import glob
+import json
+import os
+import re
+import select
+import selectors
+import shutil
+import signal
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HOME = os.path.expanduser("~")
+HIHI_HOME = os.getenv("HIHI_HOME") or os.path.join(HOME, ".local/share/hihi")
+MAX_REQUEST = 200_000
+TIMEOUT_S = 600
+ALLOWED_OPENCODE = re.compile(r"^(opencode/(big-pickle|[\w.:-]+-free)|opencode-go/[\w.:-]+|ollama/[\w./:-]+)$")
+# Anything that would move a run off the subscription onto a metered account.
+METERED = re.compile(r"^(ANTHROPIC_|OPENAI_|CLAUDE_CODE_USE_|AWS_BEARER_TOKEN_BEDROCK$|"
+                     r"OPENROUTER_|GEMINI_API_KEY$|GOOGLE_API_KEY$)")
+SECRETS = ["**/.env", "**/.env.*", "**/*.env", "**/*.pem", "**/*.key", "**/id_rsa*", "**/id_ed25519*",
+           "**/.ssh/**", "**/.aws/**", "**/*credentials*", "**/auth.json", "**/*token*"]
+
+
+def settings():
+    env = {}
+    try:
+        with open(os.path.join(HIHI_HOME, "helpers.env")) as f:
+            for line in f:
+                k, sep, v = line.strip().partition("=")
+                if sep and k.startswith("HIHI_"):
+                    env[k] = v.strip().strip('"')
+    except OSError:
+        pass
+    env.update({k: v for k, v in os.environ.items() if k.startswith("HIHI_")})
+    return env
+
+
+def socket_path():
+    return settings().get("HIHI_HELPERS_SOCKET") or os.path.join(HIHI_HOME, "loyd/deploy/standalone/bridge/helpers.sock")
+
+
+def folder():
+    want = os.path.expanduser(settings().get("HIHI_HELPERS_DIR") or "~/Documents")
+    if os.path.isdir(want) and os.path.realpath(want) not in ("/", os.path.realpath(HOME)):
+        return want
+    spare = os.path.join(HIHI_HOME, "work")             # never the whole home or disk
+    os.makedirs(spare, exist_ok=True)
+    return spare
+
+
+def _program(setting, name, *places):
+    given = settings().get(setting)
+    if given:
+        return given if os.access(given, os.X_OK) else None
+    found = name and shutil.which(name)
+    if found:
+        return found
+    for pattern in places:
+        hits = [p for p in glob.glob(os.path.expanduser(pattern)) if os.access(p, os.X_OK)]
+        if hits:
+            return max(hits, key=os.path.getmtime)      # the newest, after an update
+    return None
+
+
+def claude_program():
+    return _program("HIHI_CLAUDE", "claude", "~/.local/bin/claude")
+
+
+def opencode_program():
+    # `opencode` on PATH can be the desktop app, which needs a screen; the CLI comes first.
+    return (_program("HIHI_OPENCODE", "opencode-cli",
+                     "~/.local/share/rune-opencode.stable/cli/*/opencode-cli", "~/.opencode/bin/opencode")
+            or shutil.which("opencode"))
+
+
+def opencode_model():
+    return settings().get("HIHI_OPENCODE_MODEL") or "opencode/big-pickle"
+
+
+def available():
+    out = []
+    if claude_program():
+        out.append({"id": "claude", "name": "Claude", "about": "Claude Code on your claude.ai plan"})
+    if opencode_program() and ALLOWED_OPENCODE.match(opencode_model()):
+        out.append({"id": "opencode", "name": "OpenCode", "about": f"OpenCode with {opencode_model()}"})
+    return out
+
+
+def clean_env():
+    env = {k: v for k, v in os.environ.items() if not METERED.match(k)}
+    env["PATH"] = os.pathsep.join([env.get("PATH", "/usr/bin:/bin"), os.path.join(HOME, ".local/bin")])
+    return env
+
+
+# ── what to run, and how to read it ──────────────────────────────────────────
+
+def claude_run():
+    deny = [f"Read({p})" for p in SECRETS]
+    cmd = [claude_program(), "-p", "--output-format", "stream-json", "--verbose",
+           "--restricted",                    # no settings files; file tools stay in the folder
+           "--tools", "Read,Glob,Grep",       # nothing that runs, writes or fetches
+           "--strict-mcp-config",             # no MCP servers, so no account connectors either
+           "--permission-prompts", "none",
+           "--settings", json.dumps({"permissions": {"deny": deny}})]
+    if settings().get("HIHI_CLAUDE_MODEL"):
+        cmd += ["--model", settings()["HIHI_CLAUDE_MODEL"]]
+    return cmd, clean_env()
+
+
+def claude_read(line, seen):
+    """One line of Claude Code's stream -> events for the window."""
+    try:
+        m = json.loads(line)
+    except ValueError:
+        return
+    if m.get("type") == "assistant":
+        for c in (m.get("message") or {}).get("content") or []:
+            if c.get("type") == "tool_use":
+                yield {"kind": "tool", "name": c.get("name", "tool"), "args": c.get("input") or {}}
+    elif m.get("type") == "result":
+        seen["done"] = True
+        text = str(m.get("result") or "")
+        if m.get("is_error") or m.get("subtype") != "success":
+            yield {"kind": "error", "text": f"Claude: {text or m.get('subtype')}"[:2000]}
+        else:
+            yield {"kind": "answer", "text": text}
+
+
+def opencode_run():
+    model = opencode_model()
+    if not ALLOWED_OPENCODE.match(model):
+        raise ValueError(f"{model} could bill an API. Use a free, OpenCode Go or Ollama model.")
+    # OpenCode 2 reads `permissions`, 1.x reads `permission`: each ignores or takes its own.
+    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
+    rules += [{"action": a, "resource": "*", "effect": "allow"} for a in ("read", "glob", "grep")]
+    rules += [{"action": "read", "resource": p, "effect": "deny"} for p in SECRETS]
+    env = clean_env()
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"permissions": rules, "model": model, "autoupdate": False})
+    env["OPENCODE_PERMISSION"] = json.dumps({"*": "deny", "read": "allow", "glob": "allow", "grep": "allow"})
+    return [opencode_program(), "run", "--format", "json", "-m", model], env
+
+
+def opencode_read(line, seen):
+    try:
+        m = json.loads(line)
+    except ValueError:
+        return
+    part = m.get("part") or {}
+    if m.get("type") == "text" and part.get("text"):
+        seen.setdefault("text", []).append(part["text"])
+    elif m.get("type") == "tool_use":
+        yield {"kind": "tool", "name": part.get("tool", "tool"), "args": (part.get("state") or {}).get("input") or {}}
+    elif m.get("type") == "error":
+        err = m.get("error") or {}
+        seen["done"] = True
+        yield {"kind": "error", "text": f"OpenCode: {(err.get('data') or {}).get('message') or err.get('name') or err}"[:2000]}
+
+
+RUNNERS = {"claude": (claude_run, claude_read), "opencode": (opencode_run, opencode_read)}
+
+
+def stop(proc):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(timeout=3)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def ask(who, prompt, emit, gone):
+    """Run one of them on one question. `gone()` says the window hung up."""
+    build, read = RUNNERS[who]
+    name = "Claude" if who == "claude" else "OpenCode"
+    try:
+        cmd, env = build()
+    except ValueError as e:
+        return emit({"kind": "error", "text": str(e)})
+    if not cmd[0]:
+        return emit({"kind": "error", "text": f"{name} isn't installed on this computer."})
+    seen, last_words = {}, []
+    with tempfile.TemporaryFile() as given:             # the question goes in on stdin, not in `ps`
+        given.write(prompt.encode())
+        given.seek(0)
+        try:
+            proc = subprocess.Popen(cmd, cwd=folder(), env=env, stdin=given, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True)
+        except OSError as e:
+            return emit({"kind": "error", "text": f"{name} didn't start: {e.strerror}"})
+    t0, buf = time.time(), {"out": b"", "err": b""}
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, "out")
+    sel.register(proc.stderr, selectors.EVENT_READ, "err")
+    try:
+        while sel.get_map():
+            if gone():
+                return
+            if time.time() - t0 > TIMEOUT_S:
+                return emit({"kind": "error", "text": f"{name} took over {TIMEOUT_S // 60} minutes, so it was stopped."})
+            for key, _ in sel.select(timeout=0.5):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    chunk = b"\n"
+                *lines, buf[key.data] = (buf[key.data] + chunk).split(b"\n")
+                for raw in lines:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line:
+                        continue
+                    if key.data == "err":
+                        last_words = (last_words + [line])[-5:]
+                        continue
+                    for event in read(line, seen):
+                        emit(event)
+        proc.wait(timeout=30)
+        if seen.get("text"):
+            emit({"kind": "answer", "text": "\n\n".join(seen["text"])})
+        elif not seen.get("done"):
+            why = " ".join(last_words) or f"it ended with code {proc.returncode} and no answer"
+            emit({"kind": "error", "text": f"{name}: {why}"[:2000]})
+    finally:
+        sel.close()
+        stop(proc)
+        proc.stdout.close()
+        proc.stderr.close()
+
+
+# ── the socket ───────────────────────────────────────────────────────────────
+
+_one_at_a_time = threading.Lock()
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.connection.settimeout(30)
+        try:
+            req = json.loads(self.rfile.readline(MAX_REQUEST))
+            op = req.get("op")
+        except (OSError, ValueError, AttributeError):
+            return
+
+        def emit(event):
+            try:
+                self.wfile.write(json.dumps(event).encode() + b"\n")
+                self.wfile.flush()
+            except OSError:
+                pass
+
+        def gone():
+            try:                                        # nothing to read means still there
+                if not select.select([self.connection], [], [], 0)[0]:
+                    return False
+                return self.connection.recv(1, socket.MSG_PEEK) == b""
+            except OSError:
+                return True
+
+        if op == "list":
+            return emit({"helpers": available()})
+        who, prompt = req.get("who"), req.get("prompt")
+        if op != "ask" or who not in RUNNERS or not isinstance(prompt, str) or not prompt.strip():
+            return emit({"kind": "error", "text": "The helper didn't understand that."})
+        if not _one_at_a_time.acquire(blocking=False):
+            return emit({"kind": "error", "text": "Claude or OpenCode is already answering. Try again when it's done."})
+        try:
+            ask(who, prompt, emit, gone)
+        finally:
+            _one_at_a_time.release()
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def listen(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    probe = socket.socket(socket.AF_UNIX)
+    try:
+        probe.connect(path)
+        return None                                     # another copy is already serving
+    except OSError:
+        pass
+    finally:
+        probe.close()
+    if os.path.exists(path):
+        os.unlink(path)
+    old = os.umask(0o177)                               # the socket is yours alone
+    try:
+        return Server(path, Handler)
+    finally:
+        os.umask(old)
+
+
+def follow_updates(every=5.0):
+    """An update replaces this file under a running helper: start the new one."""
+    me = os.path.abspath(__file__)
+    was = os.path.getmtime(me)
+    while True:
+        time.sleep(every)
+        try:
+            now = os.path.getmtime(me)
+        except OSError:
+            continue
+        if now != was and _one_at_a_time.acquire(blocking=False):
+            os.execv(sys.executable, [sys.executable, me])
+
+
+def main(argv):
+    if argv == ["check"]:
+        print(f"folder they may read: {folder()}")
+        print(f"claude:   {claude_program() or 'not found'}")
+        print(f"opencode: {opencode_program() or 'not found'}  model {opencode_model()}")
+        return 0
+    if argv:
+        print("usage: hihi-helpers [check]", file=sys.stderr)
+        return 2
+    srv = listen(socket_path())
+    if srv:
+        threading.Thread(target=follow_updates, daemon=True).start()
+        with srv:
+            srv.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

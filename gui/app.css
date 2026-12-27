@@ -157,3 +157,6 @@ dialog img { display: block; width: min(260px, 70vw); margin: 4px auto; border-r
   .tab button { min-height: 40px; } .tab .x { min-width: 36px; } .ask .btns button { min-height: 42px; flex: 1; }
   #suggest button { min-height: 44px; align-items: center; } #suggest { bottom: 62px; } .typing #suggest { bottom: 110px; }
 }
+
+.row.handover { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row.handover button { padding: 4px 12px; }
