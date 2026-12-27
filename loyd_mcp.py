@@ -68,6 +68,7 @@ import profiles                                    # noqa: E402
 profiles.apply()                                   # LOYD_PROFILE defaults, before tools reads the environment
 from tools import OPERATOR_TOOLS, TOOL_SCHEMAS, WRITE_TOOLS, execute_tool, where  # noqa: E402
 import audit                                                       # noqa: E402
+import hihibrain                                                   # noqa: E402
 
 import anyio                                                       # noqa: E402
 import mcp.types as mt                                             # noqa: E402
@@ -105,7 +106,7 @@ def _load_tokens():
 TOKENS = _load_tokens()
 _current = contextvars.ContextVar("loyd_mcp_current", default=None)   # per-request identity
 
-server = Server("loyd")
+server = Server("loyd", instructions=hihibrain.rules())   # every client gets them on connect
 
 
 def _tools_for(operator: bool):

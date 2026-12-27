@@ -4,6 +4,8 @@ import json
 import os
 import sys
 
+import pytest
+
 import hihibrain
 
 FAKE = [sys.executable, os.path.join(os.path.dirname(__file__), "fake_brain_door.py")]
@@ -65,3 +67,27 @@ def test_tools_installs_them_for_read_only_users_too_and_audits(monkeypatch, tmp
     finally:
         monkeypatch.delenv("LOYD_BRAIN_CMD", raising=False)
         sys.modules.pop("tools", None)
+
+
+def test_rules_reach_every_client_on_connect_only_in_the_hive(monkeypatch):
+    monkeypatch.delenv("LOYD_BRAIN_CMD", raising=False)
+    assert hihibrain.rules() is None                                # a standalone box has no hihi to point at
+    monkeypatch.setenv("LOYD_BRAIN_CMD", " ".join(FAKE))
+    rules = hihibrain.rules()
+    for tool in ("list_projects", "project_brief", "create_project_memory", "log_handoff"):
+        assert tool in rules[:512] and tool in hihibrain.ALLOWED    # some clients read only the start
+    monkeypatch.setattr(hihibrain, "RULES_FILE", "/nonexistent/hihi_rules.md")
+    assert hihibrain.rules() is None                                # Loyd still starts
+
+
+def test_the_mcp_server_sends_the_rules(monkeypatch):
+    pytest.importorskip("mcp")
+    monkeypatch.setenv("LOYD_BRAIN_CMD", " ".join(FAKE))
+    monkeypatch.setenv("LOYD_MCP_TOKENS", "a:o:test-token")
+    import loyd_mcp
+    try:
+        mod = importlib.reload(loyd_mcp)
+        assert mod.server.create_initialization_options().instructions == hihibrain.rules()
+    finally:
+        monkeypatch.undo()
+        importlib.reload(loyd_mcp)

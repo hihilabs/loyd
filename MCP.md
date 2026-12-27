@@ -247,6 +247,23 @@ LOYD_BRAIN_CMD="ssh -F /dev/null -i ~/.ssh/hihilabs_brain -o IdentitiesOnly=yes 
 Unset, there are no brain tools and nothing else changes. Each call starts the door, makes
 one call and ends (about 2.5 s, a Django boot); `LOYD_BRAIN_TIMEOUT` caps it (default 60 s).
 
+### Every LLM gets the same rules on connect
+
+`hihi_rules.md` is sent as the MCP server's `instructions` when a client connects, so any client
+that reads them (Claude Code sessions and Codex do; others not checked) starts with the same loop: brief first,
+save decisions, hand off. Edit that one file and deploy; clients pick it up when they
+reconnect. It is guidance, not a lock: a client may ignore it, so hard limits stay in the
+token roles. Keep the brain loop in the first 512 characters, which is all some clients use.
+
+### Project folders (Claude projects, ChatGPT projects and the like)
+
+A folder holds a pointer to hihi, never a copy of the brief, so there is nothing to sync and
+nothing to go stale. Paste this into the folder's instructions, once:
+
+> This is hihi project <id> (<name>). Before any work, call `project_brief` with that id on the
+> Loyd connector and follow its hard stops. hihi is right when anything here disagrees with it.
+> Save decisions with `create_project_memory` and finish with `log_handoff`, on that same id.
+
 ### What to paste into claude.ai (Settings → Your Claude → instructions)
 
 claude.ai does not load `~/.claude/CLAUDE.md` and has no hooks, so the standing rules have
