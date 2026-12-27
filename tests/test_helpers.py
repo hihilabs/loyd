@@ -18,7 +18,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _loader = importlib.machinery.SourceFileLoader("hihi_helpers", os.path.join(ROOT, "deploy", "desktop", "hihi-helpers"))
 helpers = importlib.util.module_from_spec(importlib.util.spec_from_loader("hihi_helpers", _loader))
+_was, sys.dont_write_bytecode = sys.dont_write_bytecode, True     # deploy/desktop holds files only
 _loader.exec_module(helpers)
+sys.dont_write_bytecode = _was
 
 FAKE = """#!%s
 import json, os, sys, time
