@@ -608,7 +608,8 @@ def helper_prompt(who, place, project, text, history):
     out = ["You are standing in for Loyd, a small local model in the Hi Hi window on this person's computer. "
            "Answer their question in plain words. " +
            ("You can only read files in the current folder. " if who == "claude" else
-            "You have no tools and cannot open files: answer from what is written here. ") +
+            "You have no tools and cannot open files: answer from what is written here, in ordinary sentences. "
+            "Never write a tool call or speak as if you had run or read something. ") +
            "You cannot run commands or change anything, so give any command or edit for them to apply themselves."]
     if project:
         out.append(brief_for_model(place, project, limit=20000))
