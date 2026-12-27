@@ -14,7 +14,7 @@ One page (gui/), one small server (this file). It shows projects from three kind
 In each place you can talk to Loyd about a project, or run shell commands one at a time.
 Loyd here is always the LOCAL model. The one way to the cloud is a button a person presses
 when he fumbles: it hands the question to Claude Code or OpenCode on the computer, through
-deploy/desktop/hihi-helpers, which lets them look and answer, never change anything.
+deploy/desktop/hihi-helpers, which lets them answer, never change anything.
 
 SECURITY: whoever signs in here has Loyd's tools, so
   * every /api call needs a session. You get one with a LOYD_MCP_TOKENS token, or with a
@@ -603,11 +603,13 @@ def helpers():
         return []
 
 
-def helper_prompt(place, project, text, history):
+def helper_prompt(who, place, project, text, history):
     """What the stand-in is told: the question, the project, and what Loyd already tried."""
     out = ["You are standing in for Loyd, a small local model in the Hi Hi window on this person's computer. "
-           "Answer their question in plain words. You can only read files in the current folder: you cannot "
-           "run commands or change anything, so give any command or edit for them to apply themselves."]
+           "Answer their question in plain words. " +
+           ("You can only read files in the current folder. " if who == "claude" else
+            "You have no tools and cannot open files: answer from what is written here. ") +
+           "You cannot run commands or change anything, so give any command or edit for them to apply themselves."]
     if project:
         out.append(brief_for_model(place, project, limit=20000))
     else:
@@ -681,7 +683,7 @@ class Chat:
         t0, size, outcome = time.time(), 0, "error"
         try:
             with helper_socket() as s:
-                prompt = helper_prompt(place, project, text, history)
+                prompt = helper_prompt(who, place, project, text, history)
                 s.sendall(json.dumps({"op": "ask", "who": who, "prompt": prompt}).encode() + b"\n")
                 s.settimeout(0.5)
                 buf = b""

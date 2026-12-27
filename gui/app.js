@@ -313,7 +313,7 @@ function offerHelp(s, text, asked, failed) {
   if (!others.length || (asked && !failed)) return;
   for (const old of s.screen.querySelectorAll('.row.handover')) old.remove();
   row(s, 'handover' + (failed ? ' failed' : ''), el('span', { class: 'meta' }, failed ? `${asked ? asked.name : 'Loyd'} fumbled that. Hand it to` : 'Not good enough? Ask'),
-    ...others.map(h => el('button', { type: 'button', title: `${h.about}. It can read files and answer, not change anything.`,
+    ...others.map(h => el('button', { type: 'button', title: h.about,
       onclick: e => { if (s.busy) return; e.target.closest('.row').remove(); askLoyd(s, text, h); } }, h.name)));
 }
 
