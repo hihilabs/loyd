@@ -92,6 +92,11 @@ uses the browser. Without a desktop:
 The token is kept in `data/gui-places.json`, readable only by you. Give this window a
 read-only (`r`) token if you only want to look.
 
+**Music (desktop app only):** when something on this computer is playing through the standard
+Linux media controls (Plexamp, a YouTube tab, most players), a small bar appears under the window
+with the song, play and pause, skip and seek. `Ctrl+M` hides it, `F11` fills the screen. It is a
+remote only: no library and no play history.
+
 **On a phone:** run `hihi-window phone` once. It needs Tailscale on this computer and the
 phone, turns on a private https address, and shows a QR code. In Chrome, Add to Home screen
 keeps it as an app. Later phones: the window's Phone button.

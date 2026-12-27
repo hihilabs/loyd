@@ -1,4 +1,5 @@
 """deploy/desktop/hihi-window with stand-ins for docker, tailscale and the browser."""
+import json
 import os
 import subprocess
 import threading
@@ -104,6 +105,28 @@ def test_the_app_only_takes_an_address_on_this_computer():
     for url in ("", "https://127.0.0.1/", "http://127.0.0.1.example.com/", "file:///etc/passwd"):
         p = subprocess.run([app], capture_output=True, text=True, timeout=20, env={**os.environ, "HIHI_URL": url})
         assert p.returncode == 2 and "hihi-window" in p.stderr, url
+
+
+def test_the_music_bar_follows_and_drives_the_player(tmp_path):
+    app = os.path.join(ROOT, "deploy", "desktop", "hihi-app")
+    # The system's Python, or an older one beside it where that has the GTK bindings.
+    py = next((x for x in ("/usr/bin/python3", "/usr/bin/python3.12") if os.path.exists(x)
+               and subprocess.run([x, app, "--check"], capture_output=True).returncode != 3), None)
+    if not py or not os.path.exists("/usr/bin/dbus-run-session"):
+        pytest.skip("needs a session bus and WebKitGTK")
+    p = subprocess.run(["dbus-run-session", "--", py, os.path.join(ROOT, "tests", "fixtures", "media_check.py")],
+                       capture_output=True, text=True, timeout=60, env={**os.environ, "HOME": str(tmp_path)})
+    assert p.returncode == 0, p.stderr
+    got = json.loads(p.stdout.strip().splitlines()[-1])
+    assert got["nothing"] is None
+    assert got["paused"]["title"] == "Old song" and not got["paused"]["playing"]
+    now = got["playing"]
+    assert (now["title"], now["artist"], now["app"], now["playing"]) == ("New song", "Some Artist", "Plexamp", True)
+    assert (now["length"], now["position"], now["prev"], now["next"]) == (245, 65, False, True)
+    assert got["after_pause"]["app"] == "Plexamp" and not got["after_pause"]["playing"]
+    assert got["gone"]["title"] == "Old song"
+    assert got["presses"] == {"plexamp": ["Next", "Seek 35000000", "PlayPause"], "aaa": ["SetPosition /t/1 30000000", "Previous"]}
+    assert got["clock"] == ["0:05", "1:05", "1:02:05"]
 
 
 def test_it_uses_this_machines_docker(box):
