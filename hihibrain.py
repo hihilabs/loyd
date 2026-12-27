@@ -49,6 +49,10 @@ ALLOWED = ("project_brief", "create_project_memory", "create_project_note", "cre
            "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history", "calendar_agenda",
            "project_admin")
 OPERATOR_ONLY = ("project_admin",)
+# What changes the shared memory. Loyd's local model asks a person before any of these,
+# and leaves them alone when nobody is there to ask (2026-12-27): a small model writing
+# unwatched into the memory every agent reads is how a wrong "fact" spreads.
+WRITES = ("create_project_memory", "create_project_note", "create_task", "log_handoff", "project_admin")
 _PROTOCOL = "2024-11-05"
 
 

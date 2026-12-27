@@ -716,6 +716,8 @@ class Chat:
         readonly = not self.ident["operator"]
         actor = f"gui:{self.ident['user']}"
         here = Local()
+        # Joined to Hi Hi, a chat with no project of this box open uses the shared memory.
+        memory = HiHi() if place.kind == "local" and not project and hihibrain.command() else place
         if place.kind == "node":                        # look at that machine, change nothing on it
             # No shell for him here: a list of forbidden commands is never complete, and a small
             # model with an operator's token on a live server is not the place to find the gap.
@@ -724,7 +726,7 @@ class Chat:
                        (not readonly and LOOK_TOOLS.match(s["function"]["name"]))]
             system = build_system(place.name, "readonly")
         else:
-            brain = [s for s in place.schemas() if s["function"]["name"] in PROJECT_TOOLS]
+            brain = [s for s in memory.schemas() if s["function"]["name"] in PROJECT_TOOLS]
             schemas = [s for s in here.schemas() if s["function"]["name"] not in PROJECT_TOOLS] + brain
             system = build_system(tools.where(), tools.mode())
         offered = {s["function"]["name"] for s in schemas}
@@ -735,7 +737,9 @@ class Chat:
                        f"\nYou answered: {str(turn.get('a', ''))[:900]}")
 
         def target(name):
-            return place if place.kind == "node" or name in PROJECT_TOOLS else here
+            if name in PROJECT_TOOLS:
+                return memory
+            return place if place.kind == "node" else here
 
         def execute(name, args):
             if name not in offered:                     # a small model invents names now and then
@@ -750,7 +754,7 @@ class Chat:
             if name not in offered or readonly:
                 return False                            # refused below anyway
             if name in PROJECT_WRITES:
-                return place.kind != "local"            # Hi Hi's and other people's records
+                return memory.kind != "local"           # Hi Hi's and other people's records
             return target(name).kind == "local" and changes(here, name, args) and \
                 not (name in SHELL_TOOLS and tools.mode() != "operator")
 
