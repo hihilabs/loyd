@@ -100,18 +100,15 @@ def test_claude_may_look_and_nothing_else_and_never_bills_an_api(box):
     assert not [k for k in saw["env"] if k.startswith(("ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_USE_"))]
 
 
-def test_opencode_denies_all_but_reading(box, monkeypatch):
-    monkeypatch.setenv("HIHI_SAYS", json.dumps([
-        {"type": "tool_use", "part": {"tool": "read", "state": {"input": {"filePath": "a"}}}},
-        {"type": "text", "part": {"text": "Found it."}}]))
-    events = box.call(op="ask", who="opencode", prompt="q")
-    assert events[-1] == {"kind": "answer", "text": "Found it."}
+def test_opencode_gets_no_tools_and_a_server_of_its_own(box, monkeypatch, tmp_path):
+    monkeypatch.setenv("HIHI_SAYS", json.dumps([{"type": "text", "part": {"text": "Here."}}]))
+    assert box.call(op="ask", who="opencode", prompt="q")[-1] == {"kind": "answer", "text": "Here."}
     saw = box.saw()
-    assert saw["argv"] == ["run", "--format", "json", "-m", "opencode/big-pickle"]
-    rules = json.loads(saw["env"]["OPENCODE_CONFIG_CONTENT"])["permissions"]
-    assert rules[0] == {"action": "*", "resource": "*", "effect": "deny"}
-    assert {r["action"] for r in rules if r["effect"] == "allow"} == {"read", "glob", "grep"}
-    assert json.loads(saw["env"]["OPENCODE_PERMISSION"])["*"] == "deny"
+    assert saw["argv"] == ["run", "--standalone", "--format", "json", "-m", "opencode/big-pickle"]
+    assert saw["cwd"] == os.path.realpath(tmp_path / "work") and not os.listdir(saw["cwd"])
+    assert json.loads(saw["env"]["OPENCODE_CONFIG_CONTENT"])["permissions"] == \
+        [{"action": "*", "resource": "*", "effect": "deny"}]
+    assert json.loads(saw["env"]["OPENCODE_PERMISSION"]) == {"*": "deny"}
     assert "OPENAI_API_KEY" not in saw["env"]
 
 

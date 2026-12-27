@@ -9,15 +9,17 @@ window's container is given, and runs one of them for one question at a time.
   hihi-helpers            serve (hihi-window starts it)
   hihi-helpers check      say what it found
 
-What they may do: LOOK. They read files in one folder (HIHI_HELPERS_DIR, default
-~/Documents) and answer. No shell, no edits, no web, no MCP servers.
+What they may do: LOOK and answer. No shell, no edits, no web, no MCP servers.
+Claude Code may read files in one folder (HIHI_HELPERS_DIR, default ~/Documents). OpenCode
+gets no tools at all and answers from what the window sends: tried on 2026-12-27, it followed
+links out of that folder and searched inside .env files.
 
 Allowances only: API key variables are removed before either one starts, so Claude Code
 uses your claude.ai plan, and OpenCode may only use its free models, OpenCode Go, or a
 local Ollama model. Anything else is refused.
 
 Env (also read from $HIHI_HOME/helpers.env):
-  HIHI_HELPERS_DIR        the folder they may read
+  HIHI_HELPERS_DIR        the folder Claude may read
   HIHI_CLAUDE             path of claude           HIHI_CLAUDE_MODEL    its model
   HIHI_OPENCODE           path of opencode-cli     HIHI_OPENCODE_MODEL  opencode/big-pickle
   HIHI_HELPERS_SOCKET     default: the stack's bridge/helpers.sock
@@ -72,13 +74,17 @@ def socket_path():
     return settings().get("HIHI_HELPERS_SOCKET") or os.path.join(HIHI_HOME, "loyd/deploy/standalone/bridge/helpers.sock")
 
 
+def empty_folder():
+    spare = os.path.join(HIHI_HOME, "work")
+    os.makedirs(spare, exist_ok=True)
+    return spare
+
+
 def folder():
     want = os.path.expanduser(settings().get("HIHI_HELPERS_DIR") or "~/Documents")
     if os.path.isdir(want) and os.path.realpath(want) not in ("/", os.path.realpath(HOME)):
         return want
-    spare = os.path.join(HIHI_HOME, "work")             # never the whole home or disk
-    os.makedirs(spare, exist_ok=True)
-    return spare
+    return empty_folder()                               # never the whole home or disk
 
 
 def _program(setting, name, *places):
@@ -113,9 +119,12 @@ def opencode_model():
 def available():
     out = []
     if claude_program():
-        out.append({"id": "claude", "name": "Claude", "about": "Claude Code on your claude.ai plan"})
+        out.append({"id": "claude", "name": "Claude",
+                    "about": "Claude Code on your claude.ai plan. It can read files and answer, not change anything"})
     if opencode_program() and ALLOWED_OPENCODE.match(opencode_model()):
-        out.append({"id": "opencode", "name": "OpenCode", "about": f"OpenCode with {opencode_model()}"})
+        out.append({"id": "opencode", "name": "OpenCode",
+                    "about": f"OpenCode with {opencode_model()}. It answers from your question and project "
+                             "notes; it can't open files or change anything"})
     return out
 
 
@@ -163,14 +172,13 @@ def opencode_run():
     model = opencode_model()
     if not ALLOWED_OPENCODE.match(model):
         raise ValueError(f"{model} could bill an API. Use a free, OpenCode Go or Ollama model.")
-    # OpenCode 2 reads `permissions`, 1.x reads `permission`: each ignores or takes its own.
-    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
-    rules += [{"action": a, "resource": "*", "effect": "allow"} for a in ("read", "glob", "grep")]
-    rules += [{"action": "read", "resource": p, "effect": "deny"} for p in SECRETS]
+    # No tools at all. OpenCode 2 reads `permissions`, 1.x reads `permission`.
     env = clean_env()
-    env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"permissions": rules, "model": model, "autoupdate": False})
-    env["OPENCODE_PERMISSION"] = json.dumps({"*": "deny", "read": "allow", "glob": "allow", "grep": "allow"})
-    return [opencode_program(), "run", "--format", "json", "-m", model], env
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps(
+        {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}], "model": model, "autoupdate": False})
+    env["OPENCODE_PERMISSION"] = json.dumps({"*": "deny"})
+    # --standalone: a private server. A shared background one ignores the rules above.
+    return [opencode_program(), "run", "--standalone", "--format", "json", "-m", model], env
 
 
 def opencode_read(line, seen):
@@ -220,7 +228,8 @@ def ask(who, prompt, emit, gone):
         given.write(prompt.encode())
         given.seek(0)
         try:
-            proc = subprocess.Popen(cmd, cwd=folder(), env=env, stdin=given, stdout=subprocess.PIPE,
+            where = folder() if who == "claude" else empty_folder()
+            proc = subprocess.Popen(cmd, cwd=where, env=env, stdin=given, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, start_new_session=True)
         except OSError as e:
             return emit({"kind": "error", "text": f"{name} didn't start: {e.strerror}"})
