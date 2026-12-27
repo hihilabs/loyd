@@ -157,12 +157,14 @@ class Hive:
         system = build_system(tools.where(), "readonly")
         if payload.get("system"):
             system += "\nFrom Hi Hi: " + str(payload["system"])[:2000]
-        menu = tools.TOOL_SCHEMAS
+        menu = [s for s in tools.TOOL_SCHEMAS if s["function"]["name"] not in tools.SYNTH]   # no music for the hive
         if tools.HIVE:                                     # nobody here to say yes to a shared write
             menu = [s for s in menu if s["function"]["name"] not in hihibrain.WRITES]
         offered = {s["function"]["name"] for s in menu}
 
         def execute(n, args):
+            if n in tools.SYNTH:
+                return f"DENIED: {n} is for the person at this computer, not for hive jobs."
             if tools.HIVE and n in hihibrain.WRITES and n not in offered:
                 return f"DENIED: {n} writes to the shared memory, and nobody is here to say yes."
             return tools.execute_tool(n, args, actor=actor, readonly=True)

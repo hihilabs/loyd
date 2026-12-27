@@ -117,6 +117,15 @@ Code uses your claude.ai plan, OpenCode its free models, OpenCode Go or Ollama; 
 never used. Settings go in `~/.local/share/hihi/helpers.env`; `hihi-helpers check` (in
 `deploy/desktop/`) says what it found. Free OpenCode models may keep what you send them.
 
+**Playing Lysergic:** with the Lysergic synth on this computer, put `LOYD_SYNTH=on` in `.env`,
+run `docker compose up -d`, and open the window from Hi Hi. Then ask Loyd for a sound: "darker",
+"slower, more delay", "a new hard pattern", "load Chrome Squelch", "play it". It works while
+Lysergic is open with its MCP server on (its MCP tab, which also decides what is allowed). Each
+change keeps a restore point, so "undo that" goes back to just before it, including anything you
+turned by hand since; Lysergic's own Undo brings that back. Saving a preset asks you first and never
+overwrites. The synth's token stays on the computer: `deploy/desktop/hihi-synth` reads it and
+passes on only these few actions (`hihi-synth check` says if it works).
+
 ## Connect a client
 
 - **opencode, VS Code, Claude Code, Claude Desktop**: add a remote MCP server at

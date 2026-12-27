@@ -47,6 +47,15 @@ helpers() {
   HIHI_HOME="$HIHI_HOME" setsid python3 "$h" >/dev/null 2>&1 </dev/null &
 }
 
+# Loyd plays Lysergic (LOYD_SYNTH=on in .env): the relay that holds the synth's token (hihi-synth).
+synth() {
+  mkdir -p "$STACK/synth" 2>/dev/null
+  local h="$STACK/../desktop/hihi-synth"
+  case "$(env_get LOYD_SYNTH)" in on|1|true|yes) ;; *) return 0 ;; esac
+  [ -f "$h" ] && command -v python3 >/dev/null 2>&1 || return 0
+  HIHI_HOME="$HIHI_HOME" setsid python3 "$h" >/dev/null 2>&1 </dev/null &
+}
+
 ready() {
   command -v docker >/dev/null 2>&1 && [ -f "$STACK/.env" ] || die "Loyd isn't set up yet. Click Hi Hi first, then come back."
   local_docker
@@ -54,6 +63,7 @@ ready() {
   dc config --services 2>/dev/null | grep -qx gui || die "This Loyd is older than the window. Click Hi Hi and pick 4 (Update), then come back."
   PORT="$(env_get LOYD_GUI_PORT)"; PORT="${PORT:-8849}"
   helpers
+  synth
   if ! running gui; then
     local p="$PORT"; while taken "$p"; do p=$((p + 1)); done
     [ "$p" = "$PORT" ] || { env_set LOYD_GUI_PORT "$p"; PORT="$p"; }

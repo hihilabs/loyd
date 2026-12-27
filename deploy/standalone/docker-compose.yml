@@ -30,6 +30,7 @@ services:
     volumes:
       - ./data:/root/.loyd            # memory (brain.db), audit log, traces: everything he knows
       - ./ssh:/root/.ssh:ro           # optional: keys to act on a host or join the hive (README)
+      - ./synth:/run/hihi-synth       # the Lysergic relay's socket, used with LOYD_SYNTH=on (README)
     read_only: true
     tmpfs:
       - /tmp
@@ -63,6 +64,7 @@ services:
       - ./data:/root/.loyd
       - ./ssh:/root/.ssh:ro
       - ./bridge:/run/hihi-bridge
+      - ./synth:/run/hihi-synth
     read_only: true
     tmpfs:
       - /tmp
