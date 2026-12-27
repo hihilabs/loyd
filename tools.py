@@ -576,9 +576,13 @@ import gpumode as _gpumode                            # noqa: E402
 _gpumode.install(TOOL_SCHEMAS, _IMPL, OPERATOR_TOOLS, _exec, _cap)   # only with LOYD_GPU_MODE_CONFIG
 
 
+import synth as _synth                                # noqa: E402
+SYNTH = _synth.install(TOOL_SCHEMAS, _IMPL, WRITE_TOOLS, OPERATOR_TOOLS)   # only with LOYD_SYNTH=on
+
+
 import profiles as _profiles                          # noqa: E402
 try:                                                  # LOYD_TOOLS / LOYD_MAX_TOOLS (set by hand or by a profile)
-    _menu, _hidden = _profiles.trim_menu(TOOL_SCHEMAS, set(KITS))
+    _menu, _hidden = _profiles.trim_menu(TOOL_SCHEMAS, set(KITS) | set(SYNTH))
 except _profiles.ProfileError as _e:
     raise SystemExit(f"Loyd tool menu: {_e}")
 # LOYD_HIDE_MISSING=on (the standalone profile): a tool whose program isn't installed where

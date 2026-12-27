@@ -4,3 +4,5 @@ models/
 ssh/
 bridge/*
 !bridge/.gitkeep
+synth/*
+!synth/.gitkeep
