@@ -118,14 +118,14 @@ def test_the_music_bar_follows_and_drives_the_player(tmp_path):
                        capture_output=True, text=True, timeout=60, env={**os.environ, "HOME": str(tmp_path)})
     assert p.returncode == 0, p.stderr
     got = json.loads(p.stdout.strip().splitlines()[-1])
-    assert got["nothing"] is None
+    assert got["nothing"] is None and got["idle_tab"] is None
     assert got["paused"]["title"] == "Old song" and not got["paused"]["playing"]
     now = got["playing"]
-    assert (now["title"], now["artist"], now["app"], now["playing"]) == ("New song", "Some Artist", "Plexamp", True)
+    assert (now["title"], now["artist"], now["app"], now["playing"]) == ("New song", "Some Artist", "iChunez", True)
     assert (now["length"], now["position"], now["prev"], now["next"]) == (245, 65, False, True)
-    assert got["after_pause"]["app"] == "Plexamp" and not got["after_pause"]["playing"]
+    assert got["after_pause"]["app"] == "iChunez" and not got["after_pause"]["playing"]
     assert got["gone"]["title"] == "Old song"
-    assert got["presses"] == {"plexamp": ["Next", "Seek 35000000", "PlayPause"], "aaa": ["SetPosition /t/1 30000000", "Previous"]}
+    assert got["presses"] == {"ichunez": ["Next", "Seek 35000000", "PlayPause"], "aaa": ["SetPosition /t/1 30000000", "Previous"]}
     assert got["clock"] == ["0:05", "1:05", "1:02:05"]
 
 

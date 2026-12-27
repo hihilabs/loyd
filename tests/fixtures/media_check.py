@@ -35,9 +35,11 @@ def look():
 
 
 out["nothing"] = look()
+idle = player("brave.instance2", "Stopped", "", "-", "Brave")
+out["idle_tab"] = look()
 paused = player("aaa", "Paused", "Old song", "/t/1")
 out["paused"] = look()
-playing = player("plexamp", "Playing", "New song", "-")
+playing = player("chromium.instance7", "Playing", "New song", "-", "iChunez")
 out["playing"] = look()
 media.press("Next")
 media.seek(100)                     # no track id: moves by the difference
@@ -51,6 +53,7 @@ media.seek(30)
 media.press("Previous")
 settle()
 paused.terminate()
-out["presses"] = {"plexamp": playing.stdout.read().split("\n")[:-1], "aaa": paused.stdout.read().split("\n")[:-1]}
+idle.terminate()
+out["presses"] = {"ichunez": playing.stdout.read().split("\n")[:-1], "aaa": paused.stdout.read().split("\n")[:-1]}
 out["clock"] = [app.clock(5), app.clock(65), app.clock(3725)]
 print(json.dumps(out))

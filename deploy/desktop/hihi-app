@@ -61,6 +61,7 @@ class Media:
     def __init__(self, bus, show):
         self.bus, self.show = bus, show
         self.now, self.busy = None, False
+        self.names = {}                                 # bus name -> what the player calls itself
 
     def call(self, name, iface, method, args, done=None, path=PATH):
         def back(bus, result):
@@ -82,6 +83,11 @@ class Media:
     def on_names(self, out):
         names = sorted(n for n in (out[0] if out else []) if n.startswith(MPRIS + "."))
         found, left = {}, [len(names)]
+        self.names = {n: v for n, v in self.names.items() if n in names}
+        for name in names:
+            if name not in self.names:                  # a bus name can say "chromium" for any web-built app
+                self.call(name, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (MPRIS, "Identity")),
+                          lambda out, name=name: out and self.names.__setitem__(name, str(out[0])))
         if not names:
             return self.pick(found)
         for name in names:
@@ -95,7 +101,10 @@ class Media:
 
     def pick(self, found):
         """The one that is playing; else the one shown already; else any with a song."""
-        states = {n: self.state(n, p) for n, p in found.items()}
+        states = {n: self.state(n, p) for n, p in found.items()
+                  if p.get("CanPlay", True) or p.get("PlaybackStatus") == "Playing"}    # not an idle browser tab
+        for n, st in states.items():
+            st["app"] = self.names.get(n) or st["app"]
         was = self.now["name"] if self.now else None
         playing = [n for n, st in states.items() if st["playing"]]
         name = (was if was in playing else playing[0] if playing else was if was in states
