@@ -17,6 +17,8 @@ First put the firewall rule in place (once, as root, and again after a reboot):
 It lets a copy reach the model server and the public internet (that is Hi Hi) and nothing
 else: not this host, not the home network, not Tailscale, not another copy. `new.sh`
 starts nothing while the rule is missing.
+For the same reason a copy does not come back by itself after a reboot: run `./firewall.sh on`,
+then `./new.sh` again.
 
 ```bash
 MODEL_URL=http://host.docker.internal:11434 ./new.sh alex 8901

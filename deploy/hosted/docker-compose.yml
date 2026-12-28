@@ -7,7 +7,7 @@ services:
   copy:
     build: ../..
     image: loyd:hosted
-    restart: unless-stopped
+    restart: "${COPY_RESTART:-no}"       # not after a reboot: the firewall rule is gone by then
     user: "${COPY_UID:?run ./new.sh}:${COPY_GID:?run ./new.sh}"
     command: ["python", "gui.py"]
     environment:
@@ -29,7 +29,7 @@ services:
       OLLAMA_AI_MODEL: "${MODEL_NAME:-qwen3.5:4b}"
       LOYD_LLM_API: "${MODEL_API:-ollama}"
       LOYD_LLM_THINK: "off"
-      LOYD_NUM_CTX: "16384"
+      LOYD_NUM_CTX: "${COPY_NUM_CTX:-16384}"
     ports:
       - "127.0.0.1:${COPY_PORT:?run ./new.sh}:8849"   # an https proxy goes in front
     extra_hosts:

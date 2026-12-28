@@ -5,7 +5,7 @@
 # A copy may reach the model server and the public internet, nothing private. The rules
 # live until a reboot: run `on` again after one.
 set -euo pipefail
-net="${HOSTED_SUBNET:-172.30.250.0/24}"
+net="${HOSTED_SUBNET:-10.77.250.0/24}"
 ipt() { iptables -w "$@"; }
 hooked() { ipt -C DOCKER-USER -s "$net" -j HIHI-FWD 2>/dev/null && ipt -C INPUT -s "$net" -j HIHI-IN 2>/dev/null; }
 off() {
