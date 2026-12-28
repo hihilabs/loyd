@@ -94,8 +94,16 @@ numbers with its own. Loyd's answers appear as he writes them, and Stop stops hi
 on this computer shows its output as it runs; it keeps going if you close the window (not if Loyd
 restarts), and opening the window again picks it back up.
 
-**What it remembers:** the tabs you had open and what you said to Loyd in each, on this computer
-only, in his memory file (`chats` in `LOYD_BRAIN_DB`) and `data/gui-prefs.json`. Each person sees
+**Shared with your phone:** in a Hi Hi project, what you ask and what Loyd answers goes into the
+project's thread in Hi Hi, the same one the phone app opens, and what was said there shows here.
+Tool output stays on this computer. The window looks for news when you come back to it and every
+3 minutes. If Hi Hi is away, your talk is kept here and sent later. `/clear` starts a new thread on
+both. It needs a Hi Hi with the `chat` door verb. The Hi Hi key acts as one person, so talk is
+shared only when this box has one operator; with more, name the one with `LOYD_GUI_CHATS=<name>`
+(`off` shares nothing).
+
+**What it remembers:** the tabs you had open and what you said to Loyd in each, everywhere else on
+this computer only, in his memory file (`chats` in `LOYD_BRAIN_DB`) and `data/gui-prefs.json`. Each person sees
 only their own. `/clear` starts a terminal fresh, `/find` searches old talk too, and `/forget`
 deletes what was said in that terminal.
 

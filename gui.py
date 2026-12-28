@@ -27,11 +27,15 @@ SECURITY: whoever signs in here has Loyd's tools, so
   * every call is audited as gui:<user>, like the CLI and MCP.
   * what you said to Loyd is kept in his memory file on this box, per person, and shown to
     nobody else. /clear hides a terminal's talk, /forget deletes it.
+  * talk in Hi Hi's own projects is shared with Hi Hi, so the phone shows it: the question
+    and the answer, not the tool output. Only for the one person this box's Hi Hi key acts
+    as (SharedChats). Talk about this box or another machine never leaves.
   * only an operator can hand a question to Claude or OpenCode.
   * it binds 127.0.0.1 unless told otherwise. For a phone, put Tailscale's https in front
     (deploy/desktop/hihi-window phone), never a public port.
 
-Env:  LOYD_GUI_HOST (127.0.0.1)  LOYD_GUI_PORT (8849)  LOYD_GUI_HELPERS (the helper's socket)
+Env:  LOYD_GUI_CHATS (whose talk is shared with Hi Hi; `off` for nobody)
+      LOYD_GUI_HOST (127.0.0.1)  LOYD_GUI_PORT (8849)  LOYD_GUI_HELPERS (the helper's socket)
 Run:  python gui.py                 the server
       python gui.py code            print a one-time sign-in code
       python gui.py url https://…  remember the address phones use
@@ -921,6 +925,49 @@ class LoydAtWork:
             return {"here": True, **self.data}
 
 
+class SharedChats:
+    """Talk in Hi Hi's projects, in the same thread the phone app opens (2026-12-28).
+    Everything is kept on this box first, so an answer said while Hi Hi is away goes later."""
+    lock = threading.Lock()                             # one sender, so turns arrive in order
+
+    @staticmethod
+    def on(place, ident):
+        """The Hi Hi key acts as one person there. With several operators here nobody can say
+        which one, so it takes LOYD_GUI_CHATS=<name>; a guess could put words in someone's mouth."""
+        if place.kind != "hive" or not ident["operator"] or not localbrain.enabled() or not hihibrain.command():
+            return False
+        owner = os.getenv("LOYD_GUI_CHATS", "").strip()
+        operators = {name for name, op in users().values() if op}
+        return ident["user"] == owner if owner else operators == {ident["user"]}
+
+    @classmethod
+    def send(cls, user):
+        with cls.lock:
+            for r in localbrain.chat_unsent(user):
+                try:
+                    hihibrain.chats("save", {"project_id": r["project_id"], "thread": r["thread"], "key": r["key"],
+                                             "q": r["q"], "a": r["a"], "by": r["by"]})
+                    localbrain.chat_sent(r["id"], 1)
+                except PermissionError as e:            # it will say no every time: keep it here
+                    print(f"chat stays here: {e}", file=sys.stderr, flush=True)
+                    localbrain.chat_sent(r["id"], 2)
+                except RuntimeError as e:               # away, or a Hi Hi older than this: next time
+                    print(f"chat waits: {e}", file=sys.stderr, flush=True)
+                    return False
+        return True
+
+    @classmethod
+    def load(cls, user, place, project_id):
+        kept = lambda: localbrain.chat_load(user, place, project_id)                       # noqa: E731
+        if not cls.send(user):
+            return {"turns": kept(), "shared": False}
+        try:
+            return {**hihibrain.chats("load", {"project_id": project_id}), "shared": True}
+        except (RuntimeError, PermissionError) as e:
+            print(f"chats not loaded: {e}", file=sys.stderr, flush=True)
+            return {"turns": kept(), "shared": False}
+
+
 # ── the web server ───────────────────────────────────────────────────────────
 
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -1198,13 +1245,24 @@ class Handler(BaseHTTPRequestHandler):
     def _spot(q):
         return str(q.get("place") or "")[:40], Handler._pid(q["project"]) if q.get("project") not in (None, "") else None
 
+    def _shares(self, q, ident):
+        return q.get("place") and SharedChats.on(self.server.places.get(q["place"]), ident)
+
     def chats(self, q, ident):
+        if self._shares(q, ident):
+            return self._send(SharedChats.load(ident["user"], *self._spot(q)))
         self._send({"turns": localbrain.chat_load(ident["user"], *self._spot(q)) if localbrain.enabled() else []})
 
     def chats_clear(self, b, ident):
+        out = {"ok": True}
+        if self._shares(b, ident):                      # the phone starts fresh too; Hi Hi keeps the old thread
+            try:
+                out["thread"] = hihibrain.chats("fresh", {"project_id": self._spot(b)[1]})["thread"]
+            except (RuntimeError, PermissionError) as e:
+                raise Oops(f"Hi Hi isn't answering, so nothing was cleared. ({e})", 502)
         if localbrain.enabled():
             localbrain.chat_clear(ident["user"], *self._spot(b), forget=b.get("forget") is True)
-        self._send({"ok": True})
+        self._send(out)
 
     def chats_find(self, q, ident):
         self._send({"turns": localbrain.chat_find(ident["user"], q.get("words")) if localbrain.enabled() else []})
@@ -1284,8 +1342,12 @@ class Handler(BaseHTTPRequestHandler):
             c.close()
             if localbrain.enabled():                    # kept even if the window closed meanwhile
                 try:
+                    share = SharedChats.on(place, ident) and bool(told["a"].strip())      # a failed try stays here
+                    thread = b.get("thread") if isinstance(b.get("thread"), int) else None
                     localbrain.chat_save(ident["user"], place.id, project and project["id"], text[:8000], told["a"][:40000],
-                                         told["by"], told["steps"])
+                                         told["by"], told["steps"], key=c.id, thread=thread, sent=0 if share else None)
+                    if share:                           # the window doesn't wait for this
+                        threading.Thread(target=SharedChats.send, args=(ident["user"],), daemon=True).start()
                 except Exception as e:
                     print(f"chat not kept: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 

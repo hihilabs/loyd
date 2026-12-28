@@ -83,14 +83,15 @@ async function loadPlace(p, quiet = false) {
 // The window keeps itself up to date while you can see it: this computer often, places
 // over the network less often. Nothing is asked for while it is hidden.
 const EVERY = { local: 30e3, hive: 180e3, node: 120e3 };
-function hum() {
+function hum(back) {
   if (document.hidden || !me || $('app').hidden) return;
   for (const p of places.values()) if (p.at && Date.now() - p.at > EVERY[p.kind]) loadPlace(p, true);
   if (cur && cur.project && !cur.busy && cur.infoAt && Date.now() - cur.infoAt > EVERY[(places.get(cur.place) || {}).kind]) refreshProject(cur, true);
   if (work && work.here && Date.now() - work.at > EVERY.hive) loadWork();
+  if (cur && cur.shared && Date.now() - cur.heardAt > (back === true ? 20e3 : EVERY.hive)) hear(cur);
 }
 setInterval(hum, 10e3);
-document.addEventListener('visibilitychange', hum);
+document.addEventListener('visibilitychange', () => hum(true));
 
 let keepTimer = 0;
 function keep() {                       // tabs and open groups, saved a moment after the last change
@@ -220,7 +221,7 @@ function open(placeId, project = null, later = false) {
   const p = places.get(placeId);
   if (!s) {
     s = { key, place: placeId, project: project && project.id, title: project ? project.name : p.name, mode: 'loyd',
-      cwd: (project && project.cwd) || '', past: [], at: 0, draft: '', chat: null, turns: [], info: null,
+      cwd: (project && project.cwd) || '', past: [], at: 0, draft: '', chat: null, turns: [], keys: new Set(), info: null,
       screen: el('div', { class: 'screen', tabIndex: 0, role: 'log' }) };
     sessions.set(key, s);
     $('screens').append(s.screen);
@@ -234,6 +235,7 @@ function open(placeId, project = null, later = false) {
   for (const o of sessions.values()) o.screen.hidden = o !== s;
   drawPlaces(); drawTabs(); drawMode(); drawStatus(); grow(); keep();
   if (later) return;                    // a tab put back at the start: it loads when you look at it
+  if (s.shared && Date.now() - s.heardAt > 60e3) hear(s);
   if (s.project) refreshProject(s); else drawDetail();
   if (!phone.matches) $('input').focus();
   s.screen.scrollTop = s.screen.scrollHeight;
@@ -246,22 +248,55 @@ function welcome(s, p) {
   row(s, 'note', about + '\nType to ask him. Type / for commands.');
 }
 
-// What was said here before, from this computer. The last few open, the rest folded away.
+// What was said here before. The last few open, the rest folded away. In a Hi Hi project it is
+// the same thread the phone shows (shared); anywhere else it is this computer's own.
+const elsewhere = (s, t) => s.shared && t.in !== 'window';
+const drawTurn = (s, t, old = ' old') => [t.q && el('div', { class: 'row you' + old }, el('span', { class: 'p' }, '> '), t.q),
+  el('div', { class: 'row ans' + old }, (t.by !== 'Loyd' || elsewhere(s, t)) && el('p', { class: 'meta' }, elsewhere(s, t) ? `${t.by} in Hi Hi` : t.by),
+    ...(t.a ? prose(t.a) : [el('p', { class: 'meta' }, '(no answer)')]))].filter(Boolean);
 async function recall(s) {
   if (!me.keeps) return;
-  let turns;
-  try { turns = (await api('chats' + q({ place: s.place, project: s.project ?? '' }))).turns; } catch { return; }
+  let r;
+  s.heardAt = Date.now();
+  try { r = await api('chats' + q({ place: s.place, project: s.project ?? '' })); } catch { return; }
+  const turns = r.turns;
+  heard(s, r);
   if (!turns.length || s.turns.length) return;
   const top = s.screen.firstElementChild, put = n => { if (top) top.after(n); else s.screen.prepend(n); };
-  const draw = t => [el('div', { class: 'row you old' }, el('span', { class: 'p' }, '> '), t.q),
-    el('div', { class: 'row ans old' }, t.by !== 'Loyd' && el('p', { class: 'meta' }, t.by), ...(t.a ? prose(t.a) : [el('p', { class: 'meta' }, '(no answer)')]))];
-  const early = turns.slice(0, -3), late = turns.slice(-3);
-  const box = el('div', { class: 'recall' }, early.length > 0 && el('details', { class: 'row note' }, el('summary', {}, `${early.length} earlier`), ...early.flatMap(draw)),
-    ...late.flatMap(draw), el('div', { class: 'row note' }, `Last spoke ${ago(turns[turns.length - 1].at * 1000)}. /clear starts fresh.`));
-  put(box);
+  const early = turns.slice(0, -3), late = turns.slice(-3), last = `Last spoke ${ago(turns[turns.length - 1].at * 1000)}.`;
+  put(el('div', { class: 'recall' }, early.length > 0 && el('details', { class: 'row note' }, el('summary', {}, `${early.length} earlier`), ...early.flatMap(t => drawTurn(s, t))),
+    ...late.flatMap(t => drawTurn(s, t)), el('div', { class: 'row note' }, r.shared ? `${last} Shared with your phone. /clear starts fresh on both.` :
+      r.shared === false ? `${last} Hi Hi isn't answering, so this is only what was said on this computer.` : `${last} /clear starts fresh.`)));
   s.turns = turns.slice(-4); s.lastQ = turns[turns.length - 1].q;
-  s.past = [...turns.map(t => t.q), ...s.past]; s.at = s.past.length;
+  s.past = [...turns.map(t => t.q).filter(Boolean), ...s.past]; s.at = s.past.length;
   s.screen.scrollTop = s.screen.scrollHeight;
+}
+
+function heard(s, r) {
+  if (r.shared === undefined) return;
+  s.shared = true;                      // even while Hi Hi is away: it is asked again later
+  if (!r.shared) return;
+  s.thread = r.thread; s.lastN = Math.max(s.lastN || 0, ...r.turns.map(t => t.n));
+}
+
+// Said on the phone since: put under what is here. Your own words from this window are known by key.
+async function hear(s) {
+  if (s.busy || s.hearing) return;
+  s.hearing = true; s.heardAt = Date.now();
+  let r;
+  try { r = await api('chats' + q({ place: s.place, project: s.project ?? '' })); } catch { return; } finally { s.hearing = false; }
+  if (!r.shared || s.gone) return;
+  if (s.busy) { s.heardAt = 0; return; }                     // you asked meanwhile: look again after
+  const moved = s.thread && r.thread && r.thread !== s.thread;
+  const fresh = r.turns.filter(t => t.n > (s.lastN || 0) && !s.keys.has(t.key) && t.a);
+  const waiting = r.turns.some(t => t.n > (s.lastN || 0) && !t.a);
+  if (moved) { row(s, 'note', 'A new thread was started on your phone or in Hi Hi. Going on from there.'); s.turns = r.turns.filter(t => t.a).slice(-4); }
+  heard(s, waiting ? { ...r, turns: r.turns.filter(t => t.a) } : r);     // Hi Hi is still answering that one
+  if (!fresh.length) return;
+  const low = s.screen.scrollHeight - s.screen.scrollTop - s.screen.clientHeight < 60;
+  for (const t of fresh) s.screen.append(...drawTurn(s, t, ''));
+  if (!moved) s.turns.push(...fresh);
+  if (low) s.screen.scrollTop = s.screen.scrollHeight;
 }
 
 function closeTab(s) {
@@ -443,7 +478,7 @@ async function askLoyd(s, text, who = null) {
   s.abort = new AbortController();
   try {
     const r = await fetch('/api/chat', { method: 'POST', signal: s.abort.signal, headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' },
-      body: JSON.stringify({ place: s.place, project: s.project, text, who: who && who.id, history: s.turns.slice(-4) }) });
+      body: JSON.stringify({ place: s.place, project: s.project, text, who: who && who.id, history: s.turns.slice(-4), thread: s.thread }) });
     if (r.status === 401) { showSignIn(); return; }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Hi Hi answered ${r.status}.`);
     const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -460,7 +495,7 @@ async function askLoyd(s, text, who = null) {
       const lines = buf.split('\n'); buf = lines.pop();
       for (const l of lines) {
         const ev = JSON.parse(l);
-        if (ev.kind === 'start') s.chat = ev.chat;
+        if (ev.kind === 'start') { s.chat = ev.chat; s.keys.add(ev.chat); }
         else if (ev.kind === 'delta') {
           said += ev.text; live ??= row(s, 'ans live');
           due ||= setTimeout(paint, 60);
@@ -575,10 +610,17 @@ async function addProject(name) {
 
 async function wipe(forget) {
   const s = cur;
+  if (s.shared) busy(s, true, 'Starting fresh');            // it asks Hi Hi first, so a failure loses nothing
+  try {
+    const r = await api('chats/clear', { place: s.place, project: s.project, forget });
+    if ('thread' in r) { s.thread = r.thread; }
+  } catch (x) { if (s.shared) busy(s, false); return row(s, 'bad', `Still kept: ${x.message}`); }
+  if (s.shared) busy(s, false);
   s.screen.replaceChildren(); s.turns = []; s.lastQ = null;
   if (forget) { s.past = []; s.at = 0; }
-  try { await api('chats/clear', { place: s.place, project: s.project, forget }); if (forget) row(s, 'note', 'Forgotten.'); }
-  catch (x) { row(s, 'bad', `Still kept: ${x.message}`); }
+  if (s.shared) row(s, 'note', forget ? 'Forgotten on this computer, and a fresh start on your phone too. Hi Hi still has the old thread: delete it there if you want it gone.' :
+    'A fresh start, here and on your phone. The old thread is still in Hi Hi.');
+  else if (forget) row(s, 'note', 'Forgotten.');
 }
 
 async function find(words) {

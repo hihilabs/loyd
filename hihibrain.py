@@ -178,6 +178,33 @@ def call(name, args, cmd=None):
     return text or "(empty answer)"
 
 
+def chats(what, data, cmd=None):
+    """The window's own line to Hi Hi's chat threads (gui.py): load, save or fresh.
+    NOT a tool: it writes what a person said, so it is never offered to a model.
+    Raises RuntimeError when Hi Hi is away or too old, PermissionError when it says no."""
+    cmd = list(cmd or command())
+    if not cmd:
+        raise RuntimeError("this box is not joined to Hi Hi")
+    if cmd[-1] == "mcp":                                    # over ssh the verb is the last word
+        cmd[-1:] = ["chat", what]
+    try:
+        p = subprocess.run(cmd, input=json.dumps(data) + "\n", capture_output=True, text=True, timeout=_timeout(),
+                           env=dict(os.environ, SSH_ORIGINAL_COMMAND=f"chat {what}"))
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Hi Hi did not answer within {_timeout()} s")
+    except OSError as e:
+        raise RuntimeError(f"could not reach Hi Hi: {e}")
+    try:
+        out = json.loads(next(x for x in reversed(p.stdout.splitlines()) if x.startswith("{")))
+    except (StopIteration, ValueError):
+        out = {}
+    if p.returncode or not out:
+        raise RuntimeError(str(out.get("error") or (p.stderr.strip().splitlines() or ["no answer"])[-1])[:300])
+    if "error" in out:
+        raise PermissionError(str(out["error"])[:300])
+    return out
+
+
 def _guarded(name, args, readonly):
     """Read-only tokens may leave notes, never a hard stop: a memory titled 'STOP: …' is
     read by every agent as an order to halt, which is an operator's call (red team 2026-11-20)."""

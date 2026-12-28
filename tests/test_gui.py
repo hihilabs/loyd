@@ -581,3 +581,101 @@ def test_the_stack_and_the_image_carry_the_window():
         assert '"127.0.0.1:${LOYD_GUI_PORT:-8849}:8849"' in f.read()        # never on the network by itself
     with open(os.path.join(ROOT, "Dockerfile")) as f:
         assert "COPY gui ./gui" in f.read()
+
+
+# ── talk shared with Hi Hi, so the phone shows it (2026-12-28) ───────────────
+
+@pytest.fixture
+def hive(monkeypatch):
+    """Hi Hi's chat threads, faked at the door. `away` makes it stop answering."""
+    class Hive:
+        away, refuse, saved, fresh = False, False, [], 0
+
+        def chats(self, what, data, cmd=None):
+            if self.away:
+                raise RuntimeError("away")
+            if what == "save":
+                if self.refuse:
+                    raise PermissionError("Project not found")
+                if data["key"] not in {d["key"] for d in self.saved}:
+                    self.saved.append(data)
+                return {"thread": 9, "saved": True}
+            if what == "fresh":
+                self.fresh += 1
+                return {"thread": 10, "turns": []}
+            return {"thread": 9, "turns": [{"q": "from the phone", "a": "yes", "by": "Loyd", "at": 1, "in": "", "n": 2, "key": ""}]}
+    h = Hive()
+    h.saved = []
+    monkeypatch.setenv("LOYD_BRAIN_CMD", "door mcp")
+    monkeypatch.setattr(gui.hihibrain, "chats", h.chats)
+    monkeypatch.setattr(gui.hihibrain, "discover", lambda cmd=None: [])
+    monkeypatch.setattr(gui.hihibrain, "call", lambda name, args, cmd=None: json.dumps(
+        {"id": 142, "name": "iChunez", "project": "iChunez", "tasks": [], "memory": []}))
+    return h
+
+
+def until(fn):
+    for _ in range(100):
+        if fn():
+            return True
+        threading.Event().wait(0.05)
+    return False
+
+
+def test_talk_in_a_hi_hi_project_reaches_the_phones_thread(owner, viewer, model, hive):
+    model.script[:] = ["The releases page."]
+    ev = chat(owner, place="hihi", project=142, text="what is next?", thread=9)
+    assert until(lambda: hive.saved)
+    assert hive.saved == [{"project_id": 142, "thread": 9, "key": ev[0]["chat"], "q": "what is next?", "a": "The releases page.", "by": "Loyd"}]
+    got = owner.get("/api/chats?place=hihi&project=142")[1]
+    assert got["shared"] is True and got["thread"] == 9 and got["turns"][0]["q"] == "from the phone"
+    model.script[:] = ["Fine."]
+    chat(owner, place="local", text="this box only")            # never leaves
+    model.script[:] = ["Hello."]
+    chat(viewer, place="hihi", project=142, text="not the key's person")
+    assert viewer.get("/api/chats?place=hihi&project=142")[1].get("shared") is None
+    assert len(hive.saved) == 1
+
+
+def test_what_is_said_while_hi_hi_is_away_is_kept_and_sent_later(owner, model, hive):
+    hive.away = True
+    model.script[:] = ["One.", "Two."]
+    chat(owner, place="hihi", project=142, text="first")
+    chat(owner, place="hihi", project=142, text="second")
+    got = owner.get("/api/chats?place=hihi&project=142")[1]
+    assert got["shared"] is False and [t["q"] for t in got["turns"]] == ["first", "second"]
+    assert owner.post("/api/chats/clear", place="hihi", project=142)[0] == 502       # nothing cleared
+    hive.away = False
+    owner.get("/api/chats?place=hihi&project=142")
+    assert [d["q"] for d in hive.saved] == ["first", "second"]
+    assert owner.post("/api/chats/clear", place="hihi", project=142)[1]["thread"] == 10 and hive.fresh == 1
+    hive.refuse = True                                          # a "no" is not tried forever
+    model.script[:] = ["Three."]
+    chat(owner, place="hihi", project=142, text="third")
+    assert until(lambda: not localbrain.chat_unsent("binsky") and not localbrain.chat_unsent("andrew"))
+
+
+def test_whose_talk_is_shared(monkeypatch, hive, tmp_path):
+    monkeypatch.setenv("LOYD_BRAIN_DB", str(tmp_path / "b.db"))
+    place, me = gui.HiHi(), {"user": "a", "operator": True}
+    monkeypatch.setenv("LOYD_MCP_TOKENS", "a:o:t1,b:r:t2")
+    assert gui.SharedChats.on(place, me) and not gui.SharedChats.on(place, {"user": "b", "operator": False})
+    monkeypatch.setenv("LOYD_MCP_TOKENS", "a:o:t1,c:o:t2")      # two operators, one key: nobody, unless named
+    assert not gui.SharedChats.on(place, me)
+    monkeypatch.setenv("LOYD_GUI_CHATS", "a")
+    assert gui.SharedChats.on(place, me) and not gui.SharedChats.on(place, {"user": "c", "operator": True})
+    monkeypatch.setenv("LOYD_GUI_CHATS", "off")
+    assert not gui.SharedChats.on(place, me)
+
+
+def test_an_older_memory_file_gains_the_new_columns_and_shares_nothing_old(monkeypatch, tmp_path):
+    import sqlite3
+    db = str(tmp_path / "old.db")
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE chats (id INTEGER PRIMARY KEY, user TEXT NOT NULL, place TEXT NOT NULL, project_id INTEGER, q TEXT NOT NULL, "
+                "a TEXT DEFAULT '', by TEXT DEFAULT 'Loyd', steps TEXT DEFAULT '[]', cleared INTEGER DEFAULT 0, created REAL)")
+    con.execute("INSERT INTO chats (user, place, project_id, q, a, created) VALUES ('a','hihi',142,'old','talk',1)")
+    con.commit()
+    con.close()
+    monkeypatch.setenv("LOYD_BRAIN_DB", db)
+    assert [t["q"] for t in localbrain.chat_load("a", "hihi", 142)] == ["old"] and localbrain.chat_unsent("a") == []
