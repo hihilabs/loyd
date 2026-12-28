@@ -270,9 +270,18 @@ def _json(text):
     return data
 
 
+# What Loyd is told in a hosted copy: there is no machine for him to look after.
+HOSTED_SYSTEM = (
+    "You are Loyd, a helper for one person's own projects. You keep their tasks, notes and "
+    "lasting facts with the tools on your menu. You have no shell, files or machine to check, "
+    "so never offer to. When they ask what is written down, look it up before answering. Save "
+    "something only when they ask you to. Greetings and small talk need no tool. Answer "
+    "briefly, in plain words.")
+
+
 class Local:
     """This box."""
-    id, kind, name = "local", "local", "This computer"
+    id, kind, name = "local", "local", "My projects" if tools.HOSTED else "This computer"
 
     def names(self):
         out = {s["function"]["name"] for s in tools.TOOL_SCHEMAS} - set(tools.BRAIN_TOOLS)
@@ -496,6 +505,9 @@ class Places:
         self.lock = threading.Lock()
         self.nodes = {}
         for rec in _load("gui-places.json", []):
+            # A copied or edited file must not point a hosted copy anywhere but Hi Hi.
+            if tools.HOSTED and not (rec.get("shared") and rec.get("url") == check_url(HIHI_MCP)):
+                continue
             self.nodes[rec["id"]] = (Shared if rec.get("shared") else Node)(rec)
 
     def all(self):
@@ -522,9 +534,14 @@ class Places:
         if not token or re.search(r"\s", token) or not token.isascii():
             raise Oops("Paste the token for that Loyd, or your Hi Hi project key.")
         url = str(url or "").strip() or (HIHI_MCP if token.startswith(HIHI_KEY) else "")
+        # A hosted copy sits inside our network: it calls Hi Hi and no address a person types.
+        if tools.HOSTED and not (token.startswith(HIHI_KEY) and url == HIHI_MCP):
+            raise Oops("This copy can only connect to Hi Hi, with a project key.", 403)
         rec = {"id": "n" + secrets.token_hex(4), "name": name, "url": check_url(url), "token": token}
         node = Node(rec)
         found = node.names()                            # refuses here if the address or token is wrong
+        if tools.HOSTED and not is_shared(found):
+            raise Oops("That key didn't answer like a Hi Hi project key.", 502)
         if is_shared(found):
             node = Shared(rec)
             found = node.names()
@@ -773,6 +790,8 @@ class Chat:
             schemas = [s for s in here.schemas() if s["function"]["name"] not in PROJECT_TOOLS] + brain
             system = build_system(tools.where(), tools.mode())
         offered = {s["function"]["name"] for s in schemas}
+        if tools.HOSTED:
+            system = HOSTED_SYSTEM
         if project:
             system += "\n\n" + brief_for_model(place, project)
         for turn in (history or [])[-3:]:
@@ -997,7 +1016,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send({
             "user": ident["user"], "operator": ident["operator"], "model": os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
             "gpu": os.getenv("LOYD_GPU_NAME", "") or ("" if os.getenv("LOYD_GPU", "cpu") == "cpu" else os.getenv("LOYD_GPU")),
-            "changes": tools.mode() == "operator",
+            "changes": tools.mode() == "operator", "hosted": tools.HOSTED,
             "places": [self._place(p) for p in self.server.places.all()]}, extra=extra)
 
     @staticmethod

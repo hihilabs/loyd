@@ -78,6 +78,9 @@ def _connect(path=None):
 
 def _seed(con):
     now = time.time()
+    if os.getenv("LOYD_HOSTED", "").strip().lower() in ("on", "1", "true", "yes"):
+        _seed_hosted(con, now)
+        return
     cur = con.execute("INSERT INTO projects (name, description, created, updated) VALUES (?,?,?,?)",
                       ("Getting started", "A sample project so a new Loyd has something to remember. "
                        "Rename it, archive it, or ask Loyd to make your own.", now, now))
@@ -91,6 +94,15 @@ def _seed(con):
     con.execute("INSERT INTO tasks (project_id, title, description, created, updated) VALUES (?,?,?,?,?)",
                 (pid, "Tell Loyd about this box",
                  "Ask Loyd to check disk, memory and containers, then save what matters as a memory.", now, now))
+    con.commit()
+
+
+def _seed_hosted(con, now):
+    """A hosted copy has no box to look after: start with the person's own first project."""
+    pid = con.execute("INSERT INTO projects (name, description, created, updated) VALUES (?,?,?,?)",
+                      ("My first project", "Rename it, or make your own with New project.", now, now)).lastrowid
+    con.execute("INSERT INTO tasks (project_id, title, description, created, updated) VALUES (?,?,?,?,?)",
+                (pid, "Add the first thing you want to get done", "", now, now))
     con.commit()
 
 

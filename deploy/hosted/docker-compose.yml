@@ -1,0 +1,51 @@
+# One private copy of Hi Hi for one person who has no server of their own (2026-12-28).
+# Each person gets their own compose project, data folder, sign-in token and local port:
+#   ./new.sh <name> <port>
+# Only the window runs: no MCP server, no SSH keys, no hive worker. LOYD_HOSTED=on removes
+# every tool that could reach the machine or the network. See README.md before exposing one.
+services:
+  copy:
+    build: ../..
+    image: loyd:hosted
+    restart: unless-stopped
+    user: "${COPY_UID:?run ./new.sh}:${COPY_GID:?run ./new.sh}"
+    command: ["python", "gui.py"]
+    environment:
+      LOYD_HOSTED: "on"
+      LOYD_MCP_TOKENS: "${COPY_TOKENS:?run ./new.sh}"
+      LOYD_BRAIN_DB: /data/brain.db
+      LOYD_AUDIT_LOG: /data/audit.jsonl
+      LOYD_KB_BUILTIN: "off"
+      LOYD_BRAIN_POLICY: local-only
+      HOME: /tmp
+      LOYD_GUI_HOST: 0.0.0.0
+      LOYD_GUI_PORT: "8849"
+      # The shared local model. Never a metered API.
+      OLLAMA_URL: "${MODEL_URL:?run ./new.sh}"
+      OLLAMA_AI_MODEL: "${MODEL_NAME:-qwen3.5:4b}"
+      LOYD_LLM_API: "${MODEL_API:-ollama}"
+      LOYD_LLM_THINK: "off"
+      LOYD_NUM_CTX: "16384"
+    ports:
+      - "127.0.0.1:${COPY_PORT:?run ./new.sh}:8849"   # an https proxy goes in front
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - "./people/${COPY_NAME:?run ./new.sh}/data:/data"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 100
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8849/healthz',timeout=4)"]
+      interval: 60s
+      timeout: 5s

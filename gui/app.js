@@ -128,7 +128,8 @@ function welcome(s, p) {
   const about = s.project ? `Loyd has read what is written down about ${s.title}.` :
     p.shared ? 'A project shared with you in Hi Hi. What you add here, the people on it can see.' :
     p.kind === 'node' ? `Loyd can look around ${p.name}. Commands that change it are yours to run.` :
-      p.kind === 'hive' ? 'Your Hi Hi projects. Pick one, or ask across all of them.' : `Loyd works here with ${me.model}, on this machine only.`;
+      p.kind === 'hive' ? 'Your Hi Hi projects. Pick one, or ask across all of them.' :
+        me.hosted ? 'Loyd keeps your projects, tasks and notes here.' : `Loyd works here with ${me.model}, on this machine only.`;
   row(s, 'note', about + '\nType to ask him. Type / for commands.');
 }
 
@@ -173,7 +174,7 @@ function drawStatus() {
   const p = places.get(cur.place) || {};
   $('st-where').textContent = p.name + (cur.project ? ' / ' + cur.title : '');
   $('st-cwd').textContent = cur.mode === 'sh' ? `${p.acts}:${cur.cwd || '~'}` : '';
-  $('st-model').textContent = `${me.model}${me.gpu ? ' on ' + me.gpu : ''} · ${me.operator ? (me.changes ? 'can change this machine, asks first' : 'looks only on this machine') : 'signed in read-only'}`;
+  $('st-model').textContent = me.hosted ? `${me.model} · your own private copy` : `${me.model}${me.gpu ? ' on ' + me.gpu : ''} · ${me.operator ? (me.changes ? 'can change this machine, asks first' : 'looks only on this machine') : 'signed in read-only'}`;
 }
 
 function row(s, cls, ...kids) {
@@ -342,8 +343,9 @@ const COMMANDS = {
   clear: ['', 'Clear this terminal', () => { cur.screen.replaceChildren(); cur.turns = []; }],
   help: ['', 'What you can type', () => row(cur, 'out',
     Object.entries(COMMANDS).map(([k, [a, d]]) => `/${k} ${a}`.padEnd(26) + d).join('\n') +
-    '\n\n' + '!<command>'.padEnd(26) + 'Run one shell command from here\n' + 'Ctrl+K'.padEnd(26) + 'Find a project\n' + 'Ctrl+J'.padEnd(26) + 'Switch between Loyd and the shell' +
-    '\n\nEach shell command runs on its own, so programs that take over the screen (vim, top) don\'t work here.')],
+    '\n\n' + 'Ctrl+K'.padEnd(26) + 'Find a project' + (me.hosted ? '' :
+    '\n' + '!<command>'.padEnd(26) + 'Run one shell command from here\n' + 'Ctrl+J'.padEnd(26) + 'Switch between Loyd and the shell' +
+    '\n\nEach shell command runs on its own, so programs that take over the screen (vim, top) don\'t work here.'))],
 };
 
 async function write(tool, args, given) {
@@ -498,7 +500,7 @@ function drawDetail(wait) {
   const s = cur, box = $('detail'), p = places.get(s.place), i = s.info;
   if (!s.project) {
     return box.replaceChildren(...[el('h2', {}, p.name),
-      el('p', { class: 'desc' }, { local: `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: p.shared ? 'Shared with you in Hi Hi. What you add here, the people on it can see.' : 'Another Loyd you connected.' }[p.kind]),
+      el('p', { class: 'desc' }, { local: me.hosted ? 'Your own projects.' : `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: p.shared ? 'Shared with you in Hi Hi. What you add here, the people on it can see.' : 'Another Loyd you connected.' }[p.kind]),
       el('div', { class: 'quick' },
         p.glance && p.glance.length > 0 && el('button', { type: 'button', onclick: () => { show('term'); check(); } }, 'Check this machine'),
         p.kind === 'local' && me.operator && el('button', { type: 'button', onclick: () => form('New project', [['name', 'Name']], 'Create', v => addProject(v.name)) }, 'New project'),
@@ -619,6 +621,10 @@ async function start() {
   me = await api('me');
   $('signin').hidden = true; $('app').hidden = false;
   $('add-hihi').hidden = $('add-place').hidden = $('add-phone').hidden = !me.operator;
+  if (me.hosted) {                       // no machine here: no shell, no other boxes
+    $('add-place').hidden = $('mode').hidden = true;
+    delete COMMANDS.check;
+  }
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;
