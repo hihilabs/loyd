@@ -47,14 +47,18 @@ import threading
 # real records, so read-only tokens do not get it (see _guarded).
 # loyd_status (2026-12-28): what Loyd is doing by himself in Hi Hi, for the window's
 # "Loyd at work" view. Read-only.
+# give_to_loyd (2026-12-28): the window's "Give to Loyd" button. Hands one task to Loyd or
+# takes it back, nothing else, so update_task still stays off the door. It sets him to work,
+# so read-only tokens do not get it.
 ALLOWED = ("project_brief", "create_project_memory", "create_project_note", "create_task", "list_projects",
            "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history", "calendar_agenda",
-           "project_admin", "loyd_status")
-OPERATOR_ONLY = ("project_admin",)
+           "project_admin", "loyd_status", "give_to_loyd")
+OPERATOR_ONLY = ("project_admin", "give_to_loyd")
 # What changes the shared memory. Loyd's local model asks a person before any of these,
 # and leaves them alone when nobody is there to ask (2026-12-27): a small model writing
 # unwatched into the memory every agent reads is how a wrong "fact" spreads.
-WRITES = ("create_project_memory", "create_project_note", "create_task", "log_handoff", "project_admin")
+WRITES = ("create_project_memory", "create_project_note", "create_task", "log_handoff", "project_admin",
+          "give_to_loyd")
 _PROTOCOL = "2024-11-05"
 
 
@@ -178,7 +182,8 @@ def _guarded(name, args, readonly):
     """Read-only tokens may leave notes, never a hard stop: a memory titled 'STOP: …' is
     read by every agent as an order to halt, which is an operator's call (red team 2026-11-20)."""
     if readonly and name in OPERATOR_ONLY:
-        return f"DENIED: {name} changes a project's status, client or place, so it needs an operator token."
+        what = {"give_to_loyd": "sets Loyd to work"}.get(name, "changes a project's status, client or place")
+        return f"DENIED: {name} {what}, so it needs an operator token."
     if readonly and name == "create_project_memory" and str((args or {}).get("title") or "").strip().upper().startswith("STOP"):
         return "DENIED: a hard stop ('STOP: …' memory) needs an operator token. Save it as an ordinary memory, or ask an operator."
     return call(name, args)

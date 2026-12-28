@@ -540,6 +540,27 @@ def test_loyd_at_work_comes_from_hi_hi_once_a_minute(owner, server, monkeypatch)
     assert owner.get("/api/loyd")[1] == {"here": True, "error": "unknown tool"}
 
 
+def test_a_person_gives_loyd_a_task_and_a_viewer_cannot(owner, viewer, server, monkeypatch):
+    got = []
+    monkeypatch.setattr(gui.hihibrain, "command", lambda: ["door"])
+
+    def door(name, args, cmd=None):
+        got.append((name, args))
+        if name == "get_project":
+            return '{"id": 5, "name": "P", "tasks": [{"id": 9, "title": "t", "with_loyd": true}, {"id": 8, "title": "old"}]}'
+        return '{"with_loyd": true, "next": "Loyd has it."}'
+    monkeypatch.setattr(gui.hihibrain, "call", door)
+    server.at_work.at = 99.0
+    r = owner.post("/api/tool", place="hihi", name="give_to_loyd", args={"task_id": 9})[1]
+    assert "confirm" not in r and '"with_loyd": true' in r["text"]                 # the tap is the yes
+    assert got == [("give_to_loyd", {"task_id": 9})] and server.at_work.at == 0    # "Next" is asked again
+    assert viewer.post("/api/tool", place="hihi", name="give_to_loyd", args={"task_id": 9})[1]["text"].startswith("DENIED: give_to_loyd sets Loyd to work")
+    assert len(got) == 1
+    d = owner.get("/api/project?place=hihi&id=5")[1]
+    assert {t["id"]: t["loyd"] for t in d["tasks"]} == {9: True, 8: None} and "give_to_loyd" in d["can"]
+    assert "update_task" not in d["can"]
+
+
 # ── the page ─────────────────────────────────────────────────────────────────
 
 def test_the_page_never_turns_text_into_html():

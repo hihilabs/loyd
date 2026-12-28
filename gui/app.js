@@ -707,8 +707,13 @@ async function refreshProject(s, quiet = false) {
   if (s === cur && !quiet) drawDetail(s.info ? '' : 'Loading…');      // never the last tab's panel while this one loads
   const was = JSON.stringify([s.info, s.infoErr]);
   s.infoAt = Date.now();
-  try { s.info = await api('project' + q({ place: s.place, id: s.project })); s.infoErr = ''; }
-  catch (x) { s.infoErr = x.message; }
+  const no = s.infoNo = (s.infoNo || 0) + 1;                 // a slow answer never covers a newer one
+  let info, bad = '';
+  try { info = await api('project' + q({ place: s.place, id: s.project })); }
+  catch (x) { bad = x.message; }
+  if (no !== s.infoNo) return;
+  if (info) s.info = info;
+  s.infoErr = bad;
   if (s === cur && (!quiet || JSON.stringify([s.info, s.infoErr]) !== was)) drawDetail();
 }
 
@@ -748,7 +753,10 @@ function drawDetail(wait) {
     ...left.map(t => el('div', { class: 'task' },
       can.has('update_task') ? el('button', { type: 'button', class: 'st ' + t.status, title: `${t.status}. Tap to change.`, 'aria-label': `${t.title}: ${t.status}. Change`, onclick: () => moveTask(s, t) }, MARK[t.status] || '[ ]')
         : el('span', { class: 'st ' + t.status, title: t.status }, MARK[t.status] || '[ ]'),
-      el('span', { class: 'tt' }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`)))),
+      el('span', { class: 'tt' }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`)),
+      can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && el('button', { type: 'button', class: 'give' + (t.loyd ? ' his' : ''), disabled: !!(s.giving && s.giving.has(t.id)),
+        title: t.loyd ? 'Loyd has this task. Tap to take it back.' : 'Hand this task to Loyd', 'aria-label': `${t.title}: ${t.loyd ? 'Loyd has it. Take it back' : 'Give to Loyd'}`,
+        onclick: () => giveTask(s, t) }, s.giving && s.giving.has(t.id) ? '…' : t.loyd ? 'Loyd has it' : 'Give to Loyd'))),
     !left.length && el('p', { class: 'meta' }, 'Nothing open.'), done > 0 && el('p', { class: 'meta' }, `${done} done`),
     head('Memory', 'create_project_memory', [['title', 'Short title'], ['content', 'The fact', true]], v => write('create_project_memory', v, v.content)),
     ...i.memory.map(m => card(m.title, m.updated, m.text, String(m.id))),
@@ -762,6 +770,29 @@ function drawDetail(wait) {
   box.dataset.key = s.key; box.scrollTop = top;
 }
 
+// One tap hands a task to Loyd; another takes it back. Hi Hi decides whether it may.
+async function giveTask(s, t, doneWhen) {
+  const giving = s.giving || (s.giving = new Set());
+  if (giving.has(t.id)) return;
+  giving.add(t.id); if (s === cur) drawDetail();
+  let r;
+  try {
+    const x = (await api('tool', { place: s.place, name: 'give_to_loyd', args: { task_id: t.id, ...(doneWhen ? { done_when: doneWhen } : t.loyd ? { back: true } : {}) } })).text;
+    try { r = JSON.parse(x); } catch { r = { error: x }; }
+  } catch (x) { r = { error: x.message }; }
+  giving.delete(t.id);
+  if (r.error) { if (s === cur) drawDetail(); if (doneWhen) throw new Error(r.error); row(s, 'bad', r.error); return; }
+  const now = s.info && s.info.tasks.find(x => x.id === t.id);  // the list may have reloaded meanwhile
+  if (now) now.loyd = r.with_loyd;
+  s.infoNo = (s.infoNo || 0) + 1;                            // and one still on its way is out of date
+  if (s === cur) drawDetail();
+  row(s, 'note', doneWhen ? 'Saved. Loyd will check his work against that.' : `${t.title}: ${r.next}`);
+  if (r.warning && !doneWhen) row(s, 'note', r.warning);
+  refreshProject(s, true); loadWork();
+  if (r.with_loyd && r.needs_done_when && !doneWhen && s === cur && !$('dialog').open)
+    form('How will Loyd know it\'s done?', [['done', 'Done when…', true]], 'Save', v => giveTask(s, t, v.done),
+      'Loyd has the task. One line helps him finish it, like "the page loads on a phone". Cancel to skip.');
+}
 function moveTask(s, t) {
   dialog(`Task: ${t.title}`, el('div', { class: 'quick' }, ...['todo', 'doing', 'blocked', 'done'].map(st =>
     el('button', { type: 'button', class: st === t.status ? 'go' : '', onclick: async () => {

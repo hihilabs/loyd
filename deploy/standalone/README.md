@@ -103,6 +103,11 @@ deletes what was said in that terminal.
 what waits on a person, what he found while idle, and the picker's report when one is ready. It
 needs a Hi Hi that shares `loyd_status` through its brain door. It only shows; you answer on Today.
 
+**Give to Loyd**, beside each open task in a Hi Hi project, hands that task to him; the button then
+says "Loyd has it", and tapping it again takes the task back. If the task doesn't say when it is
+done, the window asks for one line (you can skip it). It won't take a task from another person.
+It needs a Hi Hi that shares `give_to_loyd`, and an operator sign-in.
+
 **Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
 The token is kept in `data/gui-places.json`, readable only by you. Give this window a
 read-only (`r`) token if you only want to look.

@@ -114,6 +114,7 @@ summary { cursor: pointer; } summary::marker { color: var(--faint); }
 .task .st { flex: none; border: 0; padding: 0; width: 3ch; text-align: left; color: var(--faint); white-space: pre; }
 .task .st.doing { color: var(--blue); } .task .st.blocked { color: var(--amber); } .task .st.done { color: var(--mint); }
 .task .tt { flex: 1; min-width: 0; overflow-wrap: anywhere; } .task.done .tt { color: var(--faint); text-decoration: line-through; }
+.task .give { flex: none; align-self: flex-start; font-size: 12px; padding: 1px 8px; color: var(--soft); } .task .give.his { color: var(--mint); border-color: transparent; background: none; }
 .card { border-top: 1px solid var(--line); padding: 7px 0; }
 .card summary { overflow-wrap: anywhere; } .card p { color: var(--soft); margin-top: 6px; font-size: 13px; }
 .meta { color: var(--faint); font-size: 12px; }
@@ -153,7 +154,7 @@ dialog img { display: block; width: min(260px, 70vw); margin: 4px auto; border-r
   .place-head, .proj { min-height: 44px; align-items: center; } .proj { font-size: 15px; }
   .find button, .side-foot button, #mode, #send, dialog button { min-height: 42px; }
   .screen { padding: 10px 14px 6px; } #line { padding: 8px 10px; }
-  .task { padding: 9px 0; } .task .st { min-width: 36px; min-height: 28px; } .card summary { padding: 6px 0; } .quick button, #detail h3 button { min-height: 38px; }
+  .task { padding: 9px 0; } .task .st { min-width: 36px; min-height: 28px; } .task .give { min-height: 38px; } .card summary { padding: 6px 0; } .quick button, #detail h3 button { min-height: 38px; }
   .tab button { min-height: 40px; } .tab .x { min-width: 36px; } .ask .btns button { min-height: 42px; flex: 1; }
   #suggest button { min-height: 44px; align-items: center; } #suggest { bottom: 62px; } .typing #suggest { bottom: 110px; }
 }

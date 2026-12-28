@@ -88,7 +88,7 @@ CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"        # no I, L, O, U, 0, 1: e
 # Tools that belong to a project's memory, wherever that memory lives.
 PROJECT_READS = {"list_projects", "get_project", "project_brief", "task_brief", "list_open_gaps", "search_history"}
 PROJECT_WRITES = {"create_project", "create_project_memory", "create_project_note", "create_task", "update_task",
-                  "log_handoff", "log_gap"}
+                  "log_handoff", "log_gap", "give_to_loyd"}
 PROJECT_TOOLS = PROJECT_READS | PROJECT_WRITES
 SHELL_TOOLS = {"run_shell", "run_in_tmux"}
 # On a node, only these run without asking. A name this list doesn't know asks first.
@@ -622,7 +622,8 @@ def get_project(place, pid, ident):
     core = full.get("project") if isinstance(full.get("project"), dict) else full
     order = {"doing": 0, "blocked": 1, "todo": 2, "done": 4}
     tasks = sorted(({"id": t["id"], "title": t.get("title") or "", "status": t.get("status") or "todo",
-                     "priority": t.get("priority") or "", "due": t.get("due_date"), "url": t.get("url")}
+                     "priority": t.get("priority") or "", "due": t.get("due_date"), "url": t.get("url"),
+                     "loyd": t.get("with_loyd")}         # None: a Hi Hi older than give_to_loyd
                     for t in full.get("tasks") or []), key=lambda t: order.get(t["status"], 3))
     notes = (brief.get("pinned_notes") or []) + (brief.get("recent_notes") or [])
     stops = brief.get("hard_stops") or []
@@ -1163,8 +1164,11 @@ class Handler(BaseHTTPRequestHandler):
         args = b.get("args") or {}
         if not isinstance(args, dict):
             raise Oops("Tool settings must be name=value pairs.")
-        self._send(person_call(self.server.places.get(b.get("place")), str(b.get("name") or ""), args, ident,
-                               b.get("confirmed") is True))
+        name = str(b.get("name") or "")
+        r = person_call(self.server.places.get(b.get("place")), name, args, ident, b.get("confirmed") is True)
+        if name == "give_to_loyd":
+            self.server.at_work.at = 0                  # what is next for him just changed
+        self._send(r)
 
     def shell(self, b, ident):
         self._send(shell(self.server.places.get(b.get("place")), b.get("command"), str(b.get("cwd") or ""), ident,
