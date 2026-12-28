@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS handoffs (id INTEGER PRIMARY KEY, project_id INTEGER 
   next TEXT DEFAULT '', created REAL);
 CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY, project_id INTEGER, title TEXT NOT NULL, detail TEXT DEFAULT '',
   status TEXT DEFAULT 'open', created REAL, updated REAL);
+CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, user TEXT NOT NULL, place TEXT NOT NULL, project_id INTEGER,
+  q TEXT NOT NULL, a TEXT DEFAULT '', by TEXT DEFAULT 'Loyd', steps TEXT DEFAULT '[]', cleared INTEGER DEFAULT 0, created REAL);
+CREATE INDEX IF NOT EXISTS chats_where ON chats (user, place, project_id, id);
 """
 TASK_STATUSES = ("todo", "doing", "blocked", "done")
 PROJECT_STATUSES = ("active", "paused", "done", "archived")
@@ -313,6 +316,45 @@ def export_all():
     for t in ("projects", "memories", "notes", "tasks", "handoffs", "gaps"):
         out[t] = _q(f"SELECT * FROM {t} ORDER BY id")
     return out
+
+
+# ── what was said in the Hi Hi window (gui.py) ───────────────────────────────
+# Kept on this box only, each person's own: none of these is a tool, so no model and no
+# other machine can ask for them.
+
+def chat_save(user, place, project_id, q, a, by="Loyd", steps=()):
+    return _q("INSERT INTO chats (user, place, project_id, q, a, by, steps, created) VALUES (?,?,?,?,?,?,?,?)",
+              (user, place, project_id, q, a or "", by, json.dumps(list(steps)), time.time()), write=True)
+
+
+def _turn(r):
+    return {"id": r["id"], "q": r["q"], "a": r["a"], "by": r["by"], "steps": json.loads(r["steps"] or "[]"),
+            "at": r["created"]}
+
+
+def chat_load(user, place, project_id, limit=30):
+    """The last turns of one terminal, oldest first. `IS` so that no project matches no project."""
+    rows = _q("SELECT * FROM chats WHERE user=? AND place=? AND project_id IS ? AND cleared=0 ORDER BY id DESC LIMIT ?",
+              (user, place, project_id, limit))
+    return [_turn(r) for r in reversed(rows)]
+
+
+def chat_clear(user, place, project_id, forget=False):
+    """Clear hides a terminal's turns (search still finds them); forget deletes them."""
+    where = "WHERE user=? AND place=? AND project_id IS ?"
+    _q((f"DELETE FROM chats {where}" if forget else f"UPDATE chats SET cleared=1 {where}"),
+       (user, place, project_id), write=True)
+
+
+def chat_find(user, words, limit=12):
+    terms = [w for w in str(words or "").split() if w][:6]
+    if not terms:
+        return []
+    like = [f"%{w.replace(chr(92), chr(92) * 2).replace('%', chr(92) + '%').replace('_', chr(92) + '_')}%" for w in terms]
+    sql = " AND ".join([r"(q LIKE ? ESCAPE '\' OR a LIKE ? ESCAPE '\')"] * len(terms))
+    rows = _q(f"SELECT * FROM chats WHERE user=? AND {sql} ORDER BY id DESC LIMIT ?",
+              (user, *[x for t in like for x in (t, t)], limit))
+    return [{**_turn(r), "place": r["place"], "project_id": r["project_id"]} for r in rows]
 
 
 # ── schemas + install ────────────────────────────────────────────────────────

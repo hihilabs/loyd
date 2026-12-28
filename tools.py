@@ -264,6 +264,26 @@ def run_shell(command: str, readonly: bool = False) -> str:
     return _cap(out.rstrip())
 
 
+def shell_start(command: str, readonly: bool = False):
+    """run_shell for a person who is watching (the Hi Hi window): same rules, but it hands
+    back the running process instead of waiting. -> (process, None) or (None, refusal)."""
+    command = (command or "").strip()
+    if not command:
+        return None, "ERROR: empty command."
+    ro = readonly or _MODE != "operator"
+    refusal = _shell_gate(command, ro)
+    if refusal:
+        return None, refusal
+    target = _REMOTE_RO if (ro and _REMOTE_RO) else _REMOTE
+    full = (["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-p", _REMOTE_PORT, target,
+             f"bash -c {shlex.quote(command)}"] if target else ["bash", "-c", command])
+    try:
+        return subprocess.Popen(full, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                start_new_session=True), None      # its own group, so Stop reaches its children
+    except OSError as e:
+        return None, f"ERROR running command: {type(e).__name__}: {e}"
+
+
 def read_file(path: str, max_lines: int = None, readonly: bool = False) -> str:
     ro = readonly or _MODE != "operator"
     target = _REMOTE_RO if (ro and _REMOTE_RO) else _REMOTE

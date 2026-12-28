@@ -88,6 +88,21 @@ uses the browser. Without a desktop:
   knows the open project. `Ctrl+J` or `!` runs a shell command. `/` lists the rest.
 - **Right:** the project's hard stops, tasks, memory and notes.
 
+The window keeps itself up to date while you can see it: this computer every 30 seconds, places
+over the network every 2 to 3 minutes. Sub-projects fold under their parent, which shows their
+numbers with its own. Loyd's answers appear as he writes them, and Stop stops him. A shell command
+on this computer shows its output as it runs; it keeps going if you close the window (not if Loyd
+restarts), and opening the window again picks it back up.
+
+**What it remembers:** the tabs you had open and what you said to Loyd in each, on this computer
+only, in his memory file (`chats` in `LOYD_BRAIN_DB`) and `data/gui-prefs.json`. Each person sees
+only their own. `/clear` starts a terminal fresh, `/find` searches old talk too, and `/forget`
+deletes what was said in that terminal.
+
+**Loyd at work** (under Hi Hi, or `/loyd`) shows what he is doing there by himself: now, next,
+what waits on a person, what he found while idle, and the picker's report when one is ready. It
+needs a Hi Hi that shares `loyd_status` through its brain door. It only shows; you answer on Today.
+
 **Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
 The token is kept in `data/gui-places.json`, readable only by you. Give this window a
 read-only (`r`) token if you only want to look.

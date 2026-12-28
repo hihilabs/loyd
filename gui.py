@@ -25,6 +25,8 @@ SECURITY: whoever signs in here has Loyd's tools, so
     Loyd himself can only look (no shell); changes there are typed by a person.
   * node tokens never leave this server, and are never sent anywhere but their own address.
   * every call is audited as gui:<user>, like the CLI and MCP.
+  * what you said to Loyd is kept in his memory file on this box, per person, and shown to
+    nobody else. /clear hides a terminal's talk, /forget deletes it.
   * only an operator can hand a question to Claude or OpenCode.
   * it binds 127.0.0.1 unless told otherwise. For a phone, put Tailscale's https in front
     (deploy/desktop/hihi-window phone), never a public port.
@@ -37,6 +39,7 @@ Run:  python gui.py                 the server
 Stdlib only, except segno (draws the QR code; without it the window shows the address).
 """
 import base64
+import codecs
 import concurrent.futures
 import hashlib
 import hmac
@@ -46,6 +49,7 @@ import os
 import re
 import secrets
 import shlex
+import signal
 import socket
 import sys
 import threading
@@ -75,6 +79,9 @@ COOKIE = "hihi"
 SESSION_S = 30 * 86400
 CODE_S = 600
 CONFIRM_S = 180
+JOB_WAIT_S = 1.5                                        # a command quicker than this answers in one go
+JOB_KEEP = 1_000_000                                    # characters of a command's output kept to scroll back
+JOBS_AT_ONCE = 8
 MAX_BODY = 256 * 1024
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"        # no I, L, O, U, 0, 1: easy to retype
 
@@ -443,8 +450,9 @@ def changes(place, name, args):
     return not LOOK_TOOLS.match(name)
 
 
-def person_call(place, name, args, ident, confirmed):
-    """A tool a person asked for by hand. -> {"text"} or {"confirm"}: ask, then call again."""
+def gate(place, name, args, ident, confirmed):
+    """What stands between a person and a tool: {"text"} (no), {"confirm"} (ask first), or
+    None (go ahead)."""
     if name not in place.names():
         raise Oops(f"{place.name} has no tool called {name}.", 404)
     readonly = not ident["operator"]
@@ -459,13 +467,105 @@ def person_call(place, name, args, ident, confirmed):
             shown = args.get("command") if name in SHELL_TOOLS else \
                 f"{name} " + " ".join(f"{k}={json.dumps(v)}" for k, v in args.items())
             return {"confirm": {"where": place.acts(), "what": str(shown)[:2000]}}
-    return {"text": place.call(name, args, f"gui:{ident['user']}", readonly)}
+    return None
+
+
+def person_call(place, name, args, ident, confirmed):
+    """A tool a person asked for by hand. -> {"text"} or {"confirm"}: ask, then call again."""
+    return gate(place, name, args, ident, confirmed) or \
+        {"text": place.call(name, args, f"gui:{ident['user']}", not ident["operator"])}
+
+
+class Job:
+    """One command on this box, running until it ends or you stop it. The page reads its output
+    as it comes. Closing the window doesn't end it; restarting Loyd does."""
+    all = {}
+    lock = threading.Lock()
+
+    def __init__(self, proc, user, where, command):
+        self.id, self.proc, self.user, self.where = secrets.token_urlsafe(9), proc, user, where
+        self.command, self.t0, self.code, self.stopped = command, time.time(), None, False
+        self.text, self.cut, self.size = "", 0, 0       # cut: characters dropped off the front
+        self.news = threading.Condition()
+        with Job.lock:
+            for old in sorted((j for j in Job.all.values() if j.code is not None), key=lambda j: j.t0)[:-20]:
+                del Job.all[old.id]
+            Job.all[self.id] = self
+        threading.Thread(target=self.read, daemon=True).start()
+
+    @staticmethod
+    def running():
+        with Job.lock:
+            return sum(j.code is None for j in Job.all.values())
+
+    def read(self):
+        dec = codecs.getincrementaldecoder("utf-8")("replace")
+        while True:
+            raw = os.read(self.proc.stdout.fileno(), 65536)
+            with self.news:
+                more = dec.decode(raw, final=not raw)
+                self.size += len(more)
+                self.text += more
+                if len(self.text) > JOB_KEEP * 1.25:
+                    self.cut += len(self.text) - JOB_KEEP
+                    self.text = self.text[-JOB_KEEP:]
+                self.news.notify_all()
+            if not raw:
+                break
+        self.proc.stdout.close()
+        code = self.proc.wait()
+        with self.news:
+            self.code = code
+            self.news.notify_all()
+        audit.record(f"gui:{self.user}", "run_shell", {"command": self.command}, "ok" if code == 0 else "error",
+                     self.size, time.time() - self.t0, False)
+
+    def since(self, at, wait):
+        """What came after character `at`, waiting up to `wait` seconds for something new."""
+        with self.news:
+            self.news.wait_for(lambda: self.code is not None or self.cut + len(self.text) > at, wait)
+            start = max(at, self.cut)
+            piece = self.text[start - self.cut:][:60000]
+            end = start + len(piece)
+            return {"text": piece, "at": end, "missed": start - at if at < self.cut else 0,
+                    "done": self.code is not None and end == self.cut + len(self.text),
+                    "code": self.code, "stopped": self.stopped, "for": round(time.time() - self.t0)}
+
+    def stop(self):
+        def end(sig):
+            try:
+                os.killpg(self.proc.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        if self.code is None:
+            self.stopped = True
+            end(signal.SIGTERM)                         # not SIGINT: `(a; b) &` shrugs that off and goes on to b
+            t = threading.Timer(4, lambda: self.code is None and end(signal.SIGKILL))
+            t.daemon = True
+            t.start()
+
+
+def run_job(command, shown, where, ident):
+    """Start a command on this box. A quick one answers here; a slow one hands back its id."""
+    if Job.running() >= JOBS_AT_ONCE:
+        raise Oops(f"{JOBS_AT_ONCE} commands are running already. Stop one first.", 429)
+    proc, refusal = tools.shell_start(command, readonly=not ident["operator"])
+    if refusal:
+        audit.record(f"gui:{ident['user']}", "run_shell", {"command": command}, audit.outcome_of(refusal), len(refusal), 0,
+                     not ident["operator"])
+        return {"text": refusal}
+    job = Job(proc, ident["user"], where, shown)
+    with job.news:
+        job.news.wait_for(lambda: job.code is not None, JOB_WAIT_S)
+        if job.code is not None and job.size <= 60000:
+            return {"text": job.text.rstrip() or f"(no output; exit code {job.code})"}
+    return {"job": job.id}
 
 
 _CD = re.compile(r"^cd(?:\s+(?P<to>[^;&|<>`$()\n]+))?$")
 
 
-def shell(place, command, cwd, ident, confirmed):
+def shell(place, command, cwd, ident, confirmed, where=""):
     """One command, in the folder the terminal is in. Each command is its own process, so
     `cd` is remembered here rather than by a shell that stays open."""
     command = str(command or "").strip()
@@ -481,7 +581,10 @@ def shell(place, command, cwd, ident, confirmed):
         if text.startswith("/") and "\n" not in text:
             return {"text": "", "cwd": text}
         return out
-    return person_call(place, "run_shell", {"command": prefix + command}, ident, confirmed)
+    args = {"command": prefix + command}
+    if place.kind == "local":                           # here its output can be read as it comes
+        return gate(place, "run_shell", args, ident, confirmed) or run_job(args["command"], command, where, ident)
+    return person_call(place, "run_shell", args, ident, confirmed)
 
 
 # ── projects, in one shape wherever they come from ───────────────────────────
@@ -502,7 +605,7 @@ def list_projects(place, ident):
         doing, blocked = int(p.get("tasks_doing") or 0), int(p.get("tasks_blocked") or 0)
         n_open = p.get("open_tasks")
         out.append({"id": p["id"], "name": p.get("name") or f"#{p['id']}", "status": p.get("status") or "active",
-                    "client": p.get("client") or "",
+                    "client": p.get("client") or "", "parent": p.get("parent_id"),
                     "open": int(n_open) if n_open is not None else int(p.get("tasks_todo") or 0) + doing + blocked,
                     "doing": doing, "blocked": blocked})
     return out
@@ -652,7 +755,9 @@ class Chat:
     def on_event(self, kind, data):
         if self.stop.is_set():
             raise Stopped()
-        if kind == "tool_call":
+        if kind == "delta":
+            self.emit({"kind": "delta", "text": data["text"]})
+        elif kind == "tool_call":
             self.emit({"kind": "tool", "name": data["name"], "args": data["args"]})
         elif kind == "tool_result":
             self.emit({"kind": "result", "name": data["name"], "text": for_model(data["result"])})
@@ -760,7 +865,7 @@ class Chat:
 
         agent = LoydAgent(model=os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
                           ollama_url=os.getenv("OLLAMA_URL", "http://localhost:11434"),
-                          system=system, tool_schemas=schemas, execute=execute, max_iters=8, timeout=600,
+                          system=system, tool_schemas=schemas, execute=execute, max_iters=8, timeout=600, stream=True,
                           on_event=self.on_event, should_confirm=should_confirm,
                           confirm=lambda n, a: self.ask_person(target(n).acts(), n, a))
         if not Chat.model_lock.acquire(blocking=False):
@@ -772,6 +877,47 @@ class Chat:
             agent.run(text)
         finally:
             Chat.model_lock.release()
+
+
+# ── what the window remembers ────────────────────────────────────────────────
+
+_prefs_lock = threading.Lock()
+
+
+def prefs(user, new=None):
+    """The tabs a person had open, the groups they unfolded, the report they have read. The
+    same on the desktop and the phone. `new` replaces the keys it names."""
+    with _prefs_lock:
+        every = _load("gui-prefs.json", {})
+        mine = every.get(user) or {}
+        if new is not None:
+            mine = {**mine, **{k: new[k] for k in ("tabs", "open", "seen") if k in new}}
+            if len(json.dumps(mine)) > 20000:
+                raise Oops("Too much to remember.", 413)
+            _save("gui-prefs.json", {**every, user: mine})
+        return mine
+
+
+class LoydAtWork:
+    """What Loyd is doing by himself in Hi Hi. Each ask starts a program on the server, so
+    every window shares one answer for a minute."""
+    KEEP_S = 60
+
+    def __init__(self):
+        self.lock, self.at, self.data = threading.Lock(), 0.0, {}
+
+    def get(self, places, ident):
+        hive = next((p for p in places.all() if p.kind == "hive"), None)
+        if hive is None or "loyd_status" not in hive.names():
+            return {"here": False}
+        with self.lock:
+            if time.time() - self.at > self.KEEP_S:
+                try:
+                    self.data = _json(hive.call("loyd_status", {}, f"gui:{ident['user']}", True))
+                except Oops as e:                       # away, or a Hi Hi older than this tool
+                    self.data = {"error": str(e)}
+                self.at = time.time()
+            return {"here": True, **self.data}
 
 
 # ── the web server ───────────────────────────────────────────────────────────
@@ -957,7 +1103,8 @@ class Handler(BaseHTTPRequestHandler):
             "user": ident["user"], "operator": ident["operator"], "model": os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
             "gpu": os.getenv("LOYD_GPU_NAME", "") or ("" if os.getenv("LOYD_GPU", "cpu") == "cpu" else os.getenv("LOYD_GPU")),
             "changes": tools.mode() == "operator",
-            "helpers": helpers() if ident["operator"] else [],
+            "helpers": helpers() if ident["operator"] else [], "prefs": prefs(ident["user"]),
+            "keeps": localbrain.enabled(),
             "places": [self._place(p) for p in self.server.places.all()]}, extra=extra)
 
     @staticmethod
@@ -1021,7 +1168,49 @@ class Handler(BaseHTTPRequestHandler):
 
     def shell(self, b, ident):
         self._send(shell(self.server.places.get(b.get("place")), b.get("command"), str(b.get("cwd") or ""), ident,
-                         b.get("confirmed") is True))
+                         b.get("confirmed") is True, str(b.get("tab") or "")[:80]))
+
+    @staticmethod
+    def _job(v, ident):
+        j = Job.all.get(str(v or ""))
+        if j is None or j.user != ident["user"]:
+            raise Oops("That command isn't running any more.", 404)
+        return j
+
+    def job(self, q, ident):
+        self._send(self._job(q.get("id"), ident).since(max(0, self._pid(q.get("at") or 0)), 15))
+
+    def job_stop(self, b, ident):
+        self._job(b.get("id"), ident).stop()
+        self._send({"ok": True})
+
+    def jobs(self, _q, ident):
+        with Job.lock:
+            mine = [j for j in Job.all.values() if j.user == ident["user"] and j.code is None]
+        self._send({"jobs": [{"id": j.id, "tab": j.where, "command": j.command} for j in mine]})
+
+    # what was said, and what was open
+    @staticmethod
+    def _spot(q):
+        return str(q.get("place") or "")[:40], Handler._pid(q["project"]) if q.get("project") not in (None, "") else None
+
+    def chats(self, q, ident):
+        self._send({"turns": localbrain.chat_load(ident["user"], *self._spot(q)) if localbrain.enabled() else []})
+
+    def chats_clear(self, b, ident):
+        if localbrain.enabled():
+            localbrain.chat_clear(ident["user"], *self._spot(b), forget=b.get("forget") is True)
+        self._send({"ok": True})
+
+    def chats_find(self, q, ident):
+        self._send({"turns": localbrain.chat_find(ident["user"], q.get("words")) if localbrain.enabled() else []})
+
+    def prefs(self, b, ident):
+        prefs(ident["user"], b)
+        self._send({"ok": True})
+
+    def loyd(self, _q, ident):
+        self._send(self.server.at_work.get(self.server.places, ident))
 
     def glance(self, q, ident):
         p = self.server.places.get(q.get("place"))
@@ -1048,8 +1237,13 @@ class Handler(BaseHTTPRequestHandler):
         self._head(200, "application/x-ndjson", extra={"Cache-Control": "no-store", "Connection": "close",
                                                        "X-Accel-Buffering": "no"})
         lock = threading.Lock()
+        told = {"a": "", "by": next((h["name"] for h in helpers() if h["id"] == who), who) if who else "Loyd", "steps": []}
 
         def emit(ev):
+            if ev["kind"] == "answer":
+                told["a"] = str(ev["text"])
+            elif ev["kind"] == "result":
+                told["steps"] = (told["steps"] + [str(ev["text"])[:1500]])[-4:]
             with lock:
                 try:
                     self.wfile.write(json.dumps(ev, default=str).encode() + b"\n")
@@ -1084,6 +1278,12 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             beat_done.set()
             c.close()
+            if localbrain.enabled():                    # kept even if the window closed meanwhile
+                try:
+                    localbrain.chat_save(ident["user"], place.id, project and project["id"], text[:8000], told["a"][:40000],
+                                         told["by"], told["steps"])
+                except Exception as e:
+                    print(f"chat not kept: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
     @staticmethod
     def _last(emit, text):
@@ -1125,11 +1325,13 @@ class Handler(BaseHTTPRequestHandler):
 
 GETS = {"/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
-        "/api/glance": Handler.glance}
+        "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
+        "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
-         "/api/phone": Handler.phone}
+         "/api/phone": Handler.phone, "/api/job/stop": Handler.job_stop, "/api/chats/clear": Handler.chats_clear,
+         "/api/prefs": Handler.prefs}
 
 
 class Server(ThreadingHTTPServer):
@@ -1139,6 +1341,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(addr, Handler)
         self.places = Places()
         self.throttle = Throttle()
+        self.at_work = LoydAtWork()
 
 
 def main(argv=None):

@@ -275,7 +275,7 @@ def test_connecting_a_machine_shows_its_projects(owner, node, tmp_path):
     status, p = add(owner, node)
     assert status == 200 and p["tools"] == 9
     info = owner.get(f"/api/place?place={p['id']}")[1]
-    assert info["projects"] == [{"id": 7, "name": "Far", "status": "active", "client": "Dex", "open": 4, "doing": 1, "blocked": 1}]
+    assert info["projects"] == [{"id": 7, "name": "Far", "status": "active", "client": "Dex", "parent": None, "open": 4, "doing": 1, "blocked": 1}]
     d = owner.get(f"/api/project?place={p['id']}&id=7")[1]
     assert [t["status"] for t in d["tasks"]] == ["doing", "todo"] and [m["title"] for m in d["memory"]] == ["m"]
     assert "nodetoken" not in json.dumps([p, info, d, owner.get("/api/me")[1]])
@@ -344,7 +344,7 @@ def chat(w, on=None, **body):
 
 
 def kinds(events):
-    return [e["kind"] for e in events if e["kind"] != "beat"]
+    return [e["kind"] for e in events if e["kind"] not in ("beat", "delta")]
 
 
 def offered(model):
@@ -422,6 +422,122 @@ def test_the_phone_can_install_it():
     assert m["display"] == "standalone" and {"192x192", "512x512"} <= {i["sizes"] for i in m["icons"]}
     for i in m["icons"]:
         assert os.path.isfile(os.path.join(gui.STATIC, i["src"]))
+
+
+def test_an_answer_arrives_as_it_is_written(owner, monkeypatch):
+    """Pieces reach the page before the answer is whole, and Stop reaches the model."""
+    go, left = threading.Event(), threading.Event()
+
+    class H(Quiet):
+        def do_POST(self):
+            assert self.body()["stream"] is True
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for i in range(400):
+                    self.wfile.write(json.dumps({"message": {"content": f"w{i} "}, "done": False}).encode() + b"\n")
+                    self.wfile.flush()
+                    if i == 1:
+                        assert go.wait(10)
+                    if i > 1:
+                        threading.Event().wait(0.05)
+            except OSError:
+                left.set()
+    srv = serve(H)
+    monkeypatch.setenv("OLLAMA_URL", f"http://127.0.0.1:{srv.server_port}")
+    monkeypatch.setenv("LOYD_LLM_API", "ollama")
+    ids = []
+
+    def on(e):
+        if e["kind"] == "start":
+            ids.append(e["chat"])
+        if e.get("text") == "w1 ":                      # here before the model wrote the rest
+            owner.post("/api/stop", chat=ids[0])
+            go.set()
+    ev = chat(owner, place="local", text="count", on=on)
+    srv.shutdown()
+    assert [e["text"] for e in ev if e["kind"] == "delta"][:2] == ["w0 ", "w1 "]
+    assert "answer" not in kinds(ev) and left.wait(5)
+
+
+def test_what_was_said_is_kept_for_that_person_and_place_only(owner, viewer, model):
+    model.script[:] = [("project_brief", {"project_id": 1}), "It is fine."]
+    chat(owner, place="local", project=1, text="how is 100% of it?")
+    model.script[:] = ["Hello."]
+    chat(owner, place="local", text="hi")
+    turns = owner.get("/api/chats?place=local&project=1")[1]["turns"]
+    assert [(t["q"], t["a"], t["by"], len(t["steps"])) for t in turns] == [("how is 100% of it?", "It is fine.", "Loyd", 1)]
+    assert [t["q"] for t in owner.get("/api/chats?place=local&project=")[1]["turns"]] == ["hi"]
+    assert viewer.get("/api/chats?place=local&project=1")[1]["turns"] == []
+    assert [t["q"] for t in owner.get("/api/chats/find?words=100%25+fine")[1]["turns"]] == ["how is 100% of it?"]
+    assert owner.get("/api/chats/find?words=1000%25")[1]["turns"] == viewer.get("/api/chats/find?words=fine")[1]["turns"] == []
+    viewer.post("/api/chats/clear", place="local", project=1, forget=True)      # not theirs: nothing happens
+    owner.post("/api/chats/clear", place="local", project=1)
+    assert owner.get("/api/chats?place=local&project=1")[1]["turns"] == []
+    assert len(owner.get("/api/chats/find?words=fine")[1]["turns"]) == 1        # cleared, still found
+    owner.post("/api/chats/clear", place="local", project=1, forget=True)
+    assert owner.get("/api/chats/find?words=fine")[1]["turns"] == []            # forgotten
+    assert "chat_find" not in {s["function"]["name"] for s in localbrain.TOOL_SCHEMAS}
+
+
+def test_tabs_are_remembered_per_person(owner, viewer):
+    owner.post("/api/prefs", tabs=[{"place": "local", "project": 1}], open=["local/1"], other="no")
+    owner.post("/api/prefs", seen="2026-12-29")
+    assert owner.get("/api/me")[1]["prefs"] == {"tabs": [{"place": "local", "project": 1}], "open": ["local/1"], "seen": "2026-12-29"}
+    assert viewer.get("/api/me")[1]["prefs"] == {}
+    assert owner.post("/api/prefs", seen="x" * 30000)[0] == 413
+
+
+def test_a_slow_command_shows_its_output_as_it_runs(owner, viewer, monkeypatch):
+    monkeypatch.setattr(gui, "JOB_WAIT_S", 0.2)
+    r = owner.post("/api/shell", place="local", command="echo one; sleep 1; echo two >&2; exit 3", tab="local/1")[1]
+    job = r["job"]
+    a = owner.get(f"/api/job?id={job}&at=0")[1]
+    assert (a["text"], a["done"]) == ("one\n", False)
+    assert owner.get("/api/jobs")[1]["jobs"] == [{"id": job, "tab": "local/1", "command": "echo one; sleep 1; echo two >&2; exit 3"}]
+    assert viewer.get("/api/jobs")[1]["jobs"] == [] and viewer.get(f"/api/job?id={job}&at=0")[0] == 404
+    assert viewer.post("/api/job/stop", id=job)[0] == 404
+    text, at = "", a["at"]
+    while not a["done"]:
+        a = owner.get(f"/api/job?id={job}&at={at}")[1]
+        text, at = text + a["text"], a["at"]
+    assert (text, a["code"], a["stopped"]) == ("two\n", 3, False)
+    assert owner.get("/api/jobs")[1]["jobs"] == []
+
+
+def test_stop_ends_a_command_and_what_it_started(owner, tmp_path, monkeypatch):
+    monkeypatch.setattr(gui, "JOB_WAIT_S", 0.1)
+    mark = tmp_path / "late"
+    monkeypatch.setattr(tools, "_MODE", "operator")
+    job = owner.post("/api/shell", place="local", command=f"(sleep 3; touch {mark}) & sleep 30", confirmed=True)[1]["job"]
+    owner.post("/api/job/stop", id=job)
+    a = owner.get(f"/api/job?id={job}&at=0")[1]
+    assert a["done"] and a["stopped"] and a["code"] != 0
+    threading.Event().wait(3.2)
+    assert not mark.exists()
+
+
+def test_a_long_output_keeps_its_end(monkeypatch):
+    monkeypatch.setattr(gui, "JOB_KEEP", 1000)
+    proc, no = tools.shell_start("seq 1 5000")
+    assert no is None
+    job = gui.Job(proc, "andrew", "", "seq")
+    while not (r := job.since(0, 5))["done"]:
+        pass
+    assert r["text"].endswith("5000\n") and r["missed"] > 0 and len(r["text"]) <= 1250
+
+
+def test_loyd_at_work_comes_from_hi_hi_once_a_minute(owner, server, monkeypatch):
+    assert owner.get("/api/loyd")[1] == {"here": False}
+    asked = []
+    monkeypatch.setattr(gui.hihibrain, "command", lambda: ["door"])
+    monkeypatch.setattr(gui.HiHi, "call", lambda self, name, args, actor, ro: asked.append((name, ro)) or '{"mode": "shadow"}')
+    for _ in range(3):
+        assert owner.get("/api/loyd")[1] == {"here": True, "mode": "shadow"}
+    assert asked == [("loyd_status", True)]
+    server.at_work.at = 0
+    monkeypatch.setattr(gui.HiHi, "call", lambda *a: '{"error": "unknown tool"}')
+    assert owner.get("/api/loyd")[1] == {"here": True, "error": "unknown tool"}
 
 
 # ── the page ─────────────────────────────────────────────────────────────────

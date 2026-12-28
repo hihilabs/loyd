@@ -160,3 +160,23 @@ dialog img { display: block; width: min(260px, 70vw); margin: 4px auto; border-r
 
 .row.handover { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row.handover button { padding: 4px 12px; }
+
+/* projects under their parent */
+.branch { display: flex; } .branch .proj { flex: 1; min-width: 0; padding-left: 2px; }
+.branch .fold { flex: none; width: 26px; padding: 0 0 0 10px; border: 0; text-align: left; color: var(--faint); }
+.branch button.fold:hover { color: var(--text); } .branch button.fold:disabled { opacity: 1; }
+.branch.d1 { padding-left: 14px; } .branch.d2 { padding-left: 28px; } .branch.d3 { padding-left: 42px; } .branch.d4 { padding-left: 56px; }
+.proj.moved .ct { animation: moved 2.4s ease-out; }
+@keyframes moved { from { color: var(--mint); text-shadow: 0 0 8px var(--mint); } }
+
+/* Loyd at work */
+.proj.work .nm { color: var(--pink); } .proj .ct.news { color: var(--mint); }
+.row.news { color: var(--mint); } .row.news button { margin-left: 8px; }
+#detail .report pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12.5px; color: var(--soft); margin: 8px 0; }
+#detail div.card p { margin-top: 0; } #detail div.card .meta { margin-top: 2px; font-size: 12px; color: var(--faint); }
+
+/* words and output as they come, and what was said before */
+.row.live::after { content: "▌"; color: var(--pink); } #screens .row.out.live:not(:has(~ .wait))::after { content: none; }
+.row.old { opacity: .72; } .recall { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+@media (prefers-reduced-motion: reduce) { .proj.moved .ct { animation: none; } }
+@media (max-width: 760px) { .branch .fold { width: 40px; min-height: 44px; } }

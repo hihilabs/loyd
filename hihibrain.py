@@ -45,9 +45,11 @@ import threading
 # changes a project's status, client or parent only, names who decided it, and hands
 # back any open work for a person to choose on. Unlike the notes above it changes
 # real records, so read-only tokens do not get it (see _guarded).
+# loyd_status (2026-12-28): what Loyd is doing by himself in Hi Hi, for the window's
+# "Loyd at work" view. Read-only.
 ALLOWED = ("project_brief", "create_project_memory", "create_project_note", "create_task", "list_projects",
            "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history", "calendar_agenda",
-           "project_admin")
+           "project_admin", "loyd_status")
 OPERATOR_ONLY = ("project_admin",)
 # What changes the shared memory. Loyd's local model asks a person before any of these,
 # and leaves them alone when nobody is there to ask (2026-12-27): a small model writing
