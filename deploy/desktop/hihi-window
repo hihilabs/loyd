@@ -3,6 +3,7 @@
 #   hihi-window          open it, signed in: as its own app, or in a browser if this computer
 #                        lacks the parts for that (HIHI_BROWSER=1 always uses the browser)
 #   hihi-window phone    put it on your phone, through Tailscale
+#   hihi-window alerts   Hi Hi's reminders as notifications here (`alerts off` to stop)
 #   hihi-window code     print a one-time sign-in code
 # Loyd has to be set up first (click Hi Hi once). HIHI_HOME as in `hihi`.
 set -u
@@ -96,9 +97,17 @@ phone() {
   echo "  To turn this off:  tailscale serve --https=8849 off"
 }
 
+# Reminders come from hihilabs.xyz, not from the local Loyd, so none of Loyd has to be running.
+alerts() {
+  local a; a="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/hihi-alerts"
+  [ -x "$a" ] || die "This Hi Hi is older than its reminders. Click Hi Hi and pick 4 (Update), then come back."
+  "$a" "${1:-setup}"
+}
+
 case "${1:-}" in
+  alerts) alerts "${2:-}" ;;
   "")    ready; open_window ;;
   phone) ready; phone ;;
   code)  ready; code ;;
-  *)     echo "usage: hihi-window [phone | code]"; exit 2 ;;
+  *)     echo "usage: hihi-window [phone | code | alerts [off | status]]"; exit 2 ;;
 esac

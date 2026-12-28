@@ -83,6 +83,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `loyd_core.py`, `claude_backend.py`, `brain.py` | the local agent loop, the Claude agent loop, the router between them |
 | `loyd_mcp.py` | the MCP server (OAuth, tokens, rate limit) |
 | `deploy/desktop/hihi-app` | shows the Hi Hi window as a desktop app, no browser needed; `hihi-window` starts it |
+| `deploy/desktop/hihi-alerts` | Hi Hi's reminders as desktop notifications, window open or not; `hihi-window alerts` turns it on |
 | `gui.py`, `gui/` | the Hi Hi window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
 | `profiles.py`, `profiles/` | device profiles |
 | `gpuload.py` | "is the GPU busy?" without counting Loyd's own model |

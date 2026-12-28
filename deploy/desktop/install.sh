@@ -16,6 +16,9 @@ sed -i "s|^HIHI_BRANCH=\"\${HIHI_BRANCH:-main}\"|HIHI_BRANCH=\"\${HIHI_BRANCH:-$
 chmod 755 "$BIN/hihi"
 get hihi-window "$BIN/hihi-window"; chmod 755 "$BIN/hihi-window"
 get hihi-app "$BIN/hihi-app"; chmod 755 "$BIN/hihi-app"
+get hihi-alerts "$BIN/hihi-alerts"; chmod 755 "$BIN/hihi-alerts"
+# Reminders that are already on start using the new copy.
+command -v systemctl >/dev/null && systemctl --user try-restart hihi-alerts.service >/dev/null 2>&1 || true
 get hihi.svg "$ICONS/hihi.svg"
 get hihi-window.svg "$ICONS/hihi-window.svg"
 get hihi.desktop "$APPS/hihi.desktop"
