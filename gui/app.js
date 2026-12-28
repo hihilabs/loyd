@@ -126,6 +126,7 @@ function open(placeId, project = null) {
 
 function welcome(s, p) {
   const about = s.project ? `Loyd has read what is written down about ${s.title}.` :
+    p.shared ? 'A project shared with you in Hi Hi. What you add here, the people on it can see.' :
     p.kind === 'node' ? `Loyd can look around ${p.name}. Commands that change it are yours to run.` :
       p.kind === 'hive' ? 'Your Hi Hi projects. Pick one, or ask across all of them.' : `Loyd works here with ${me.model}, on this machine only.`;
   row(s, 'note', about + '\nType to ask him. Type / for commands.');
@@ -497,7 +498,7 @@ function drawDetail(wait) {
   const s = cur, box = $('detail'), p = places.get(s.place), i = s.info;
   if (!s.project) {
     return box.replaceChildren(...[el('h2', {}, p.name),
-      el('p', { class: 'desc' }, { local: `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: 'Another Loyd you connected.' }[p.kind]),
+      el('p', { class: 'desc' }, { local: `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: p.shared ? 'Shared with you in Hi Hi. What you add here, the people on it can see.' : 'Another Loyd you connected.' }[p.kind]),
       el('div', { class: 'quick' },
         p.glance && p.glance.length > 0 && el('button', { type: 'button', onclick: () => { show('term'); check(); } }, 'Check this machine'),
         p.kind === 'local' && me.operator && el('button', { type: 'button', onclick: () => form('New project', [['name', 'Name']], 'Create', v => addProject(v.name)) }, 'New project'),
@@ -575,6 +576,12 @@ $('add-place').addEventListener('click', () => form('Connect a machine', [
   places.set(p.id, p); open(p.id); show('term'); loadPlace(p);
 }, 'Any machine running Loyd: your server, Tokyo7, a friend\'s box. The address looks like https://loyd.example.com/mcp/. The token stays on this computer.'));
 
+$('add-hihi').addEventListener('click', () => form('Connect to Hi Hi', [
+  ['token', 'Project key', false, 'password']], 'Connect', async v => {
+  const p = await api('places', v);
+  places.set(p.id, p); open(p.id); show('term'); loadPlace(p);
+}, 'For a project someone shared with you. Sign in at hihilabs.xyz/workers/link/, choose "Get a partner key" for the project, and paste it here. It stays on this computer; your own projects are not sent.'));
+
 function forget(p) {
   dialog(`Disconnect ${p.name}?`, el('p', {}, 'Its projects leave this window. Nothing changes on that machine.'),
     el('button', { type: 'button', class: 'go', onclick: async () => {
@@ -611,7 +618,7 @@ for (const b of $('views').children) b.addEventListener('click', () => show(b.da
 async function start() {
   me = await api('me');
   $('signin').hidden = true; $('app').hidden = false;
-  $('add-place').hidden = $('add-phone').hidden = !me.operator;
+  $('add-hihi').hidden = $('add-place').hidden = $('add-phone').hidden = !me.operator;
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;

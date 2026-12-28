@@ -88,6 +88,12 @@ uses the browser. Without a desktop:
   knows the open project. `Ctrl+J` or `!` runs a shell command. `/` lists the rest.
 - **Right:** the project's hard stops, tasks, memory and notes.
 
+**Connect to Hi Hi** opens a project someone shared with you in Hi Hi: its tasks, memory and
+notes, and you can add to each. Sign in at `https://hihilabs.xyz/workers/link/`, choose
+**Get a partner key** for the project, and paste it in; a key covers one project. What you
+add there is seen by the people on it. Your own projects stay on this box. A key that can
+only read shows no Add buttons, and Loyd asks before he writes anything there.
+
 **Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
 The token is kept in `data/gui-places.json`, readable only by you. Give this window a
 read-only (`r`) token if you only want to look.

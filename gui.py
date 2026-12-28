@@ -84,6 +84,9 @@ SHELL_TOOLS = {"run_shell", "run_in_tmux"}
 LOOK_TOOLS = re.compile(r"^(ops_(?!restart|prune)\w+|netdiag_\w+|get_container_status|read_file|read_kb|search_kb|"
                         r"job_output|tmux_read|audit_tail|calendar_agenda)$")
 GLANCE = ("ops_disk_usage", "ops_memory", "ops_gpu_status", "ops_containers")
+# Where a Hi Hi project key (hll_...) goes when no address is typed.
+HIHI_MCP = os.getenv("LOYD_HIHI_URL", "").strip() or "https://hihilabs.xyz/mcp/"
+HIHI_KEY = "hll_"
 # A node may trust our token more than we trust a read-only person here, and it can't tell
 # them apart. So they get this much of a node and no more.
 VIEWER_ON_NODE = PROJECT_READS | set(GLANCE)
@@ -367,6 +370,116 @@ class Node:
         return self.name
 
 
+def is_shared(names):
+    """Hi Hi's partner endpoint (a project key), not another Loyd: it lists tasks on their
+    own and has no get_project."""
+    return "list_tasks" in names and "get_project" not in names
+
+
+def _shared_tool(name, about, props, required):
+    return {"type": "function", "function": {"name": name, "description": about, "parameters": {
+        "type": "object", "properties": {"project_id": {"type": "integer"}, **props},
+        "required": ["project_id", *required]}}}
+
+
+_S = {"type": "string"}
+# The window's names for what a project key may write -> Hi Hi's name for it.
+SHARED_WRITES = {"create_task": "add_task", "create_project_note": "add_note", "create_project_memory": "save_memory"}
+SHARED_SCHEMAS = [
+    {"type": "function", "function": {"name": "list_projects", "description": "The shared projects.",
+                                      "parameters": {"type": "object", "properties": {}}}},
+    _shared_tool("project_brief", "What is written down about a shared project. expand: a memory id or "
+                 "title, or note:<id>, for one in full.", {"expand": _S}, []),
+    _shared_tool("get_project", "The open tasks of a shared project.", {}, []),
+    _shared_tool("create_task", "File a task on a shared project.",
+                 {"title": _S, "description": _S, "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]}},
+                 ["title"]),
+    _shared_tool("create_project_note", "Leave a note on a shared project.", {"text": _S}, ["text"]),
+    _shared_tool("create_project_memory", "Save a lasting fact about a shared project.",
+                 {"title": _S, "content": _S}, ["title", "content"]),
+]
+
+
+class Shared(Node):
+    """Projects someone in Hi Hi shared with this person, reached with a project key. It is a
+    node to every rule here (no shell, a read-only sign-in only looks); this class only
+    turns the window's tool names and shapes into Hi Hi's and back."""
+    shared = True
+
+    def names(self):
+        have = super().names()
+        out = {"list_projects", "project_brief", "get_project"}
+        return out | {ours for ours, theirs in SHARED_WRITES.items() if theirs in have}
+
+    def schemas(self):
+        have = self.names()
+        return [s for s in SHARED_SCHEMAS if s["function"]["name"] in have]
+
+    def call(self, name, args, actor, readonly):
+        args = dict(args or {})
+        if name == "list_projects":
+            return super().call(name, {}, actor, readonly)
+        if name == "project_brief":
+            return self._brief(args, actor, readonly)
+        if name == "get_project":
+            data = self._data("list_tasks", {"project_id": args.get("project_id")}, actor, readonly)
+            if isinstance(data, str):
+                return data
+            return json.dumps({"tasks": [{**t, "due_date": t.get("due")} for t in data.get("tasks") or []]})
+        if name not in self.names():
+            return f"ERROR: {self.name} has no tool called {name} for this key."
+        pid = args.get("project_id")
+        if name == "create_task":
+            priority = args.get("priority") or "normal"
+            sent = {"project_id": pid, "title": args.get("title"), "notes": args.get("description") or "",
+                    "priority": "normal" if priority == "medium" else priority}
+        elif name == "create_project_note":
+            sent = {"project_id": pid, "body": args.get("text")}
+        else:
+            sent = {"project_id": pid, "title": args.get("title"), "content": args.get("content")}
+        return super().call(SHARED_WRITES[name], sent, actor, readonly)
+
+    def _data(self, name, args, actor, readonly):
+        """Hi Hi's answer as data, or the words it refused with."""
+        text = super().call(name, args, actor, readonly)
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return text
+        return data if isinstance(data, dict) else text
+
+    def _brief(self, args, actor, readonly):
+        data = self._data("project_brief", args, actor, readonly)
+        if isinstance(data, str):
+            return data
+        if args.get("expand"):
+            hit = data.get("memory") or data.get("note") or {}
+            return json.dumps({"expanded": {"title": hit.get("title") or "",
+                                            "content": hit.get("content") or hit.get("body") or ""}})
+        memory = [{"id": m.get("id"), "title": m.get("title") or "", "updated": (m.get("at") or "")[:10],
+                   "text": m.get("content") or ""} for m in data.get("memories") or []]
+        # Hi Hi sends the newest in full and every other one by title: keep them all findable.
+        seen = {m["id"] for m in memory}
+        memory += [{"id": m.get("id"), "title": m.get("title") or "", "updated": "", "text": ""}
+                   for m in data.get("memory_index") or [] if m.get("id") not in seen]
+        # A hard stop must be seen whole, however old it is.
+        stops = []
+        for m in memory:
+            if m["title"].upper().startswith("STOP:"):
+                if not m["text"]:
+                    full = self._data("project_brief", {**args, "expand": str(m["id"])}, actor, readonly)
+                    if isinstance(full, str):
+                        return full
+                    m["text"] = (full.get("memory") or {}).get("content") or ""
+                stops.append({"id": m["id"], "title": m["title"], "text": m["text"]})
+        core = data.get("project") or {}
+        return json.dumps({
+            "project": core.get("name"), "status": core.get("status"), "description": core.get("description"),
+            "hard_stops": stops, "memory": memory,
+            "recent_notes": [{"id": n.get("id"), "text": n.get("body") or "", "author": n.get("author") or "",
+                              "date": (n.get("at") or "")[:10]} for n in data.get("recent_notes") or []]})
+
+
 def _audited(actor, name, args, readonly, fn):
     t0 = time.time()
     result = None
@@ -383,7 +496,7 @@ class Places:
         self.lock = threading.Lock()
         self.nodes = {}
         for rec in _load("gui-places.json", []):
-            self.nodes[rec["id"]] = Node(rec)
+            self.nodes[rec["id"]] = (Shared if rec.get("shared") else Node)(rec)
 
     def all(self):
         out = [Local()]
@@ -399,24 +512,46 @@ class Places:
         raise Oops("That place isn't here any more.", 404)
 
     def _store(self):
-        _save("gui-places.json", [{"id": n.id, "name": n.name, "url": n.url, "token": n._token}
+        _save("gui-places.json", [{"id": n.id, "name": n.name, "url": n.url, "token": n._token,
+                                   **({"shared": True} if getattr(n, "shared", False) else {})}
                                   for n in self.nodes.values()])
 
     def add(self, name, url, token):
         name = " ".join(str(name or "").split())[:40]
         token = str(token or "").strip()
-        if not name:
-            raise Oops("Give it a name.")
         if not token or re.search(r"\s", token) or not token.isascii():
-            raise Oops("Paste the token for that Loyd.")
-        node = Node({"id": "n" + secrets.token_hex(4), "name": name, "url": check_url(url), "token": token})
+            raise Oops("Paste the token for that Loyd, or your Hi Hi project key.")
+        url = str(url or "").strip() or (HIHI_MCP if token.startswith(HIHI_KEY) else "")
+        rec = {"id": "n" + secrets.token_hex(4), "name": name, "url": check_url(url), "token": token}
+        node = Node(rec)
         found = node.names()                            # refuses here if the address or token is wrong
+        if is_shared(found):
+            node = Shared(rec)
+            found = node.names()
+            node.name = name or self._shared_name(node)
+        if not node.name:
+            raise Oops("Give it a name.")
         with self.lock:
-            if any(n.name.lower() == name.lower() for n in self.nodes.values()):
-                raise Oops(f"There is already a place called {name}.")
+            if any(n.name.lower() == node.name.lower() for n in self.nodes.values()):
+                raise Oops(f"There is already a place called {node.name}.")
             self.nodes[node.id] = node
             self._store()
         return node, found
+
+    def _shared_name(self, node):
+        """A key is for one project, so that is what to call it."""
+        try:
+            projects = json.loads(Node.call(node, "list_projects", {}, "gui", True))["projects"]
+            one = str(projects[0]["name"]) if len(projects) == 1 else ""
+        except (Oops, ValueError, KeyError, TypeError):
+            one = ""
+        base = f"Hi Hi: {one}"[:40] if one else "Hi Hi shared"
+        with self.lock:
+            taken = {n.name.lower() for n in self.nodes.values()}
+        name, i = base, 2
+        while name.lower() in taken:
+            name, i = f"{base[:36]} {i}", i + 1
+        return name
 
     def remove(self, pid):
         with self.lock:
@@ -867,7 +1002,8 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _place(p):
-        return {"id": p.id, "name": p.name, "kind": p.kind, "acts": p.acts()}
+        return {"id": p.id, "name": p.name, "kind": p.kind, "acts": p.acts(),
+                **({"shared": True} if getattr(p, "shared", False) else {})}
 
     # places and projects
     def place_info(self, q, ident):
