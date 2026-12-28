@@ -23,6 +23,7 @@ ships, add a row here in the same change.
 | run a Loyd of my own, no Hi Hi needed | `deploy/standalone/up.sh`: own memory, own local model | `deploy/standalone/README.md` |
 | click an icon on an Ubuntu desktop to set up and run Loyd | `deploy/desktop/install.sh`, then **Hi Hi** in the app grid | `deploy/desktop/hihi` |
 | use llama.cpp, vLLM or LM Studio as the model | `LOYD_LLM_API=openai` | `loyd_core.py` |
+| let someone else audit my projects, read-only | `share.py`, or **a** in the Hi Hi app: one file, they never connect to this box | `deploy/standalone/README.md` |
 | use the tools with no model at all | `loyd --no-model`, or `/menu` and `/run` | `nomodel.py` |
 | share the GPU between vision and Loyd's big model | `/gpu status`, `/gpu offline`, `/gpu online` | `gpumode.py`, `scripts/gpu_mode.sh` |
 | read or write hihilabs project memory | the brain tools (`project_brief`, `create_project_memory`, …) | `hihibrain.py`, `MCP.md` |

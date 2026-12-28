@@ -68,6 +68,7 @@ free port, starts him and downloads his model. After that, every click opens the
 | 5 Watch the logs | what Loyd and his model are doing |
 | 6 Stop / 7 Start | stop him or start him again |
 | 8 Join / Leave the Hi Hi hive | see below |
+| a Make a read-only copy | one file of the projects you pick, for someone else to audit; they never connect to your machine |
 
 ## The window (and your phone)
 
