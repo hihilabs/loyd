@@ -71,9 +71,22 @@ def _connect(path=None):
     con = sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
     con.executescript(_SCHEMA)
+    _cap_size(con)
     if fresh and os.getenv("LOYD_BRAIN_SEED", "").strip().lower() != "off":
         _seed(con)
     return con
+
+
+def _cap_size(con):
+    """LOYD_BRAIN_MAX_MB: the most this memory may take on disk (a hosted copy shares a disk
+    with others). Past it, saving fails with "database or disk is full"; reading still works."""
+    try:
+        most = float(os.getenv("LOYD_BRAIN_MAX_MB", "") or 0)
+    except ValueError:
+        most = 0
+    if most > 0:
+        size = con.execute("PRAGMA page_size").fetchone()[0]
+        con.execute(f"PRAGMA max_page_count = {max(1, int(most * 1024 * 1024 // size))}")
 
 
 def _seed(con):

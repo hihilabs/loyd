@@ -22,12 +22,12 @@ def env_for(tmp_path, **extra):
 
 
 @pytest.fixture
-def window(tmp_path):
+def window(tmp_path, request):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "gui.py")], stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, env=env_for(tmp_path, LOYD_GUI_PORT=str(port)))
+                            stderr=subprocess.DEVNULL, env=env_for(tmp_path, LOYD_GUI_PORT=str(port), **getattr(request, "param", {})))
     cookie = {}
 
     def call(path, body=None):
@@ -37,7 +37,8 @@ def window(tmp_path):
         r = con.getresponse()
         if r.getheader("Set-Cookie"):
             cookie["Cookie"] = r.getheader("Set-Cookie").split(";")[0]
-        return r.status, json.loads(r.read())
+        raw = r.read()
+        return r.status, json.loads(raw) if "ndjson" not in r.getheader("Content-Type") else raw
 
     for _ in range(100):
         try:
@@ -100,3 +101,20 @@ def test_it_refuses_to_start_half_closed(tmp_path, extra):
     run = subprocess.run([sys.executable, "-c", "import tools"], cwd=ROOT, env=env_for(tmp_path, **extra),
                          capture_output=True, text=True, timeout=60)
     assert run.returncode != 0 and "LOYD_HOSTED" in run.stderr
+
+
+def test_one_copy_cannot_fill_the_disk(tmp_path):
+    code = ("import localbrain, json; print(localbrain.call('create_project_note', {'project_id': 1, 'text': 'x' * 100}));\n"
+            "out = [localbrain.call('create_project_note', {'project_id': 1, 'text': 'x' * 100000}) for _ in range(40)]\n"
+            "print(json.dumps([out[-1][:200], len(localbrain.call('list_projects', {}))]))")
+    out = subprocess.check_output([sys.executable, "-c", code], cwd=ROOT, text=True,
+                                  env=env_for(tmp_path, LOYD_BRAIN_MAX_MB="1"))
+    last, listed = json.loads(out.strip().splitlines()[-1])
+    assert last.startswith("ERROR") and "full" in last and listed > 0
+    assert os.path.getsize(tmp_path / "brain.db") <= 1024 * 1024
+
+
+@pytest.mark.parametrize("window", [{"LOYD_CHATS_PER_HOUR": "2", "OLLAMA_URL": "http://127.0.0.1:1"}], indirect=True)
+def test_a_copy_gets_its_share_of_the_model(window):
+    ask = {"place": "local", "text": "hi"}
+    assert [window("/api/chat", ask)[0] for _ in range(3)] == [200, 200, 429]

@@ -1096,6 +1096,12 @@ class Handler(BaseHTTPRequestHandler):
         text = str(b.get("text") or "").strip()
         if not text:
             raise Oops("Ask something.")
+        asks = self.server.asks                         # a shared model: each copy gets its share
+        if asks:
+            if asks.blocked():
+                raise Oops(f"That's {asks.most} questions in an hour, the most for this copy. "
+                           "Try again a bit later.", 429)
+            asks.fail()                                 # counts one; here it isn't a failure
         project = get_project(place, self._pid(b["project"]), ident) if b.get("project") is not None else None
         history = b.get("history") if isinstance(b.get("history"), list) else []
         history = [h for h in history if isinstance(h, dict)]
@@ -1191,6 +1197,8 @@ class Server(ThreadingHTTPServer):
         super().__init__(addr, Handler)
         self.places = Places()
         self.throttle = Throttle()
+        most = int(os.getenv("LOYD_CHATS_PER_HOUR", "").strip() or 0)
+        self.asks = Throttle(most, 3600) if most > 0 else None
 
 
 def main(argv=None):

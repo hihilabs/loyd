@@ -16,6 +16,10 @@ services:
       LOYD_BRAIN_DB: /data/brain.db
       LOYD_AUDIT_LOG: /data/audit.jsonl
       LOYD_KB_BUILTIN: "off"
+      # Each copy's share of the disk and of the model.
+      LOYD_BRAIN_MAX_MB: "${COPY_MAX_MB:-100}"
+      LOYD_AUDIT_MAX_MB: "5"
+      LOYD_CHATS_PER_HOUR: "${COPY_CHATS_PER_HOUR:-30}"
       LOYD_BRAIN_POLICY: local-only
       HOME: /tmp
       LOYD_GUI_HOST: 0.0.0.0
@@ -30,6 +34,7 @@ services:
       - "127.0.0.1:${COPY_PORT:?run ./new.sh}:8849"   # an https proxy goes in front
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    dns: [1.1.1.1, 9.9.9.9]          # public names only; the home DNS is behind the firewall
     volumes:
       - "./people/${COPY_NAME:?run ./new.sh}/data:/data"
     read_only: true
@@ -49,3 +54,10 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8849/healthz',timeout=4)"]
       interval: 60s
       timeout: 5s
+
+# One network for all copies, made by new.sh: they cannot talk to each other, and
+# firewall.sh keeps its addresses off the host and the home network.
+networks:
+  default:
+    name: hihi-hosted
+    external: true

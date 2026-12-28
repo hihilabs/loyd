@@ -7,6 +7,17 @@ own container, data folder and sign-in. All copies share one local model server.
 
 ## Start one
 
+First put the firewall rule in place (once, as root, and again after a reboot):
+
+```bash
+./firewall.sh on                 # model server on this host, port 11434
+./firewall.sh on 192.168.0.5 11434   # or one somewhere else
+```
+
+It lets a copy reach the model server and the public internet (that is Hi Hi) and nothing
+else: not this host, not the home network, not Tailscale, not another copy. `new.sh`
+starts nothing while the rule is missing.
+
 ```bash
 MODEL_URL=http://host.docker.internal:11434 ./new.sh alex 8901
 ```
@@ -21,12 +32,15 @@ can use it.
 no shell, no files, no containers, no network checks, no connecting to other machines. The
 one place it will call is Hi Hi, with a project key the person pastes.
 
+## Limits
+
+Each copy may keep 100 MB of memory (`COPY_MAX_MB` in its env file), 10 MB of audit log, and
+ask the model 30 questions an hour (`COPY_CHATS_PER_HOUR`).
+
 ## Still to do before strangers
 
-- A firewall rule so a copy cannot reach our home network or other services on the host.
-  The app has no tool that would, but the container itself still can.
-- A limit on how much disk one copy may use.
-- A queue or limit on the shared model, so one person cannot hold it.
+- An https proxy in front, and a yes to run this on our hardware.
+- A try with the real model and more than one copy at once.
 
 ## Stop, back up, move
 

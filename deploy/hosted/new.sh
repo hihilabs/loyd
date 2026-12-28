@@ -17,6 +17,12 @@ if [ ! -f "$env" ]; then
       "$name" "$port" "$uid" "$gid" "$name" "$token" "$MODEL_URL" "${MODEL_NAME:-qwen3.5:4b}" "${MODEL_API:-ollama}" > "$env" )
   if [ "$(id -u)" = 0 ]; then chown -R "$uid:$gid" "$dir/data"; fi
 fi
+docker network inspect hihi-hosted >/dev/null 2>&1 || docker network create --subnet "${HOSTED_SUBNET:-172.30.250.0/24}" \
+  -o com.docker.network.bridge.enable_icc=false hihi-hosted >/dev/null
+if ! ./firewall.sh check && [ "${HIHI_NO_FIREWALL:-}" != 1 ]; then
+  echo "The firewall rule isn't in place, so no copy was started. As root: ./firewall.sh on" >&2
+  exit 1
+fi
 docker compose -p "hihi-$name" --env-file "$env" up -d --build
 echo "Sign-in code (once, 10 minutes):"
 docker compose -p "hihi-$name" --env-file "$env" exec copy python gui.py code
