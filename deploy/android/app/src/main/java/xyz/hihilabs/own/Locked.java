@@ -76,7 +76,7 @@ final class Locked {
         this.store = store;
         String saved = store.load();
         s = saved == null ? new JSONObject() : new JSONObject(saved);
-        for (String k : new String[]{"boards", "people", "verified"})
+        for (String k : new String[]{"boards", "people", "verified", "checked"})
             if (!s.has(k)) s.put(k, new JSONObject());
         if (!s.has("outbox")) s.put("outbox", new JSONArray());
     }
@@ -84,8 +84,10 @@ final class Locked {
     private void save() throws Exception { store.save(s.toString()); }
 
     boolean paired() { return s.has("token"); }
-    boolean ready() { return paired() && s.has("enc"); }
+    boolean ready() { return paired() && s.has("enc") && s.has("pid"); }
     int me() { return s.optInt("user"); }
+    /** My name inside everything sealed or signed, the same on every server. */
+    String personId() { return s.optString("pid"); }
     String myName() { return s.optString("name"); }
     String server() { return s.optString("server"); }
     int waiting() throws JSONException { return s.getJSONArray("outbox").length(); }
@@ -122,16 +124,17 @@ final class Locked {
     }
 
     private void forget() throws JSONException {
-        for (String k : new String[]{"enc", "sign", "rk"}) s.remove(k);
+        for (String k : new String[]{"enc", "sign", "rk", "pid"}) s.remove(k);
         s.put("boards", new JSONObject()).put("people", new JSONObject())
-                .put("verified", new JSONObject()).put("outbox", new JSONArray());
+                .put("verified", new JSONObject()).put("checked", new JSONObject()).put("outbox", new JSONArray());
     }
 
     /** True when this account already has keys that this phone must restore with the recovery code. */
     boolean needsRecovery() throws Exception {
         JSONObject me = api("GET", "me", null);
         if (me.isNull("key")) return false;
-        return !s.has("enc") || !myPublic("enc").equals(me.getJSONObject("key").getString("enc_public"));
+        return !s.has("enc") || !s.has("pid") || !me.getJSONObject("key").getString("person").equals(personId())
+                || !myPublic("enc").equals(me.getJSONObject("key").getString("enc_public"));
     }
 
     private String myPublic(String which) throws Exception {
@@ -144,7 +147,7 @@ final class Locked {
         byte[] code = Crypto.random(20);
         JSONObject before = new JSONObject(s.toString());
         forgetBoards();
-        s.put("enc", Crypto.b64(Crypto.newEncPrivate())).put("sign", Crypto.b64(Crypto.newSignPrivate()))
+        s.put("pid", UUID.randomUUID().toString()).put("enc", Crypto.b64(Crypto.newEncPrivate())).put("sign", Crypto.b64(Crypto.newSignPrivate()))
                 .put("rk", Crypto.b64(Crypto.recoveryKey(code)));
         try {
             putKey(replace);
@@ -157,16 +160,16 @@ final class Locked {
     }
 
     private void forgetBoards() throws JSONException {
-        s.put("boards", new JSONObject()).put("verified", new JSONObject()).put("outbox", new JSONArray());
+        s.put("boards", new JSONObject()).put("verified", new JSONObject()).put("checked", new JSONObject()).put("outbox", new JSONArray());
     }
 
-    private String recoveryAad() throws JSONException { return "hihi-locked-v1|recovery|" + s.getInt("user"); }
+    private String recoveryAad() throws JSONException { return "hihi-locked-v1|recovery|" + s.getString("pid"); }
 
     private void putKey(boolean replace) throws Exception {
         JSONObject secret = new JSONObject().put("enc", s.getString("enc")).put("sign", s.getString("sign"))
                 .put("verified", s.getJSONObject("verified"));
         byte[] blob = Crypto.seal(Crypto.unb64(s.getString("rk")), Crypto.utf8(secret.toString()), recoveryAad());
-        JSONObject body = new JSONObject().put("enc_public", myPublic("enc")).put("sign_public", myPublic("sign"))
+        JSONObject body = new JSONObject().put("person", personId()).put("enc_public", myPublic("enc")).put("sign_public", myPublic("sign"))
                 .put("recovery_blob", Crypto.b64(blob));
         if (replace) body.put("replace", true);
         api("PUT", "key", body);
@@ -176,12 +179,16 @@ final class Locked {
         byte[] code = Crypto.unbase32(typed);
         if (code == null) throw new Refused("A recovery code is 32 letters and numbers.", 400);
         JSONObject me = api("GET", "me", null);
+        if (me.isNull("key")) throw new Refused("This account has no keys to restore.", 409);
         byte[] rk = Crypto.recoveryKey(code);
         JSONObject secret;
+        String had = s.optString("pid", null);
+        s.put("pid", me.getString("person"));
         try {
             secret = new JSONObject(new String(Crypto.open(rk, Crypto.unb64(me.getString("recovery_blob")),
                     recoveryAad()), "UTF-8"));
         } catch (GeneralSecurityException e) {
+            if (had == null) s.remove("pid"); else s.put("pid", had);
             throw new Refused("That recovery code doesn't open these keys.", 403);
         }
         forgetBoards();
@@ -207,8 +214,10 @@ final class Locked {
     }
 
     private boolean trusted(int user) throws Exception {
-        String seen = s.getJSONObject("verified").optString(String.valueOf(user), null);
-        return seen != null && seen.equals(fingerprintOf(s.getJSONObject("people").optJSONObject(String.valueOf(user))));
+        JSONObject row = s.getJSONObject("people").optJSONObject(String.valueOf(user));
+        if (row == null || !row.has("person")) return false;
+        String seen = s.getJSONObject("verified").optString(row.getString("person"), null);
+        return seen != null && seen.equals(fingerprintOf(row));       // person id and key, pinned together
     }
 
     Person person(int id) throws Exception {
@@ -218,7 +227,8 @@ final class Locked {
         p.name = id == me() ? "You" : row == null ? "Someone who left" : row.getString("name");
         p.fingerprint = fingerprintOf(row);
         p.verified = trusted(id);
-        p.changed = !p.verified && s.getJSONObject("verified").has(String.valueOf(id));
+        p.changed = !p.verified && (s.getJSONObject("checked").has(String.valueOf(id))
+                || row != null && s.getJSONObject("verified").has(row.optString("person")));
         return p;
     }
 
@@ -234,7 +244,9 @@ final class Locked {
     void verify(int user, String fingerprint) throws Exception {
         if (!fingerprint.equals(person(user).fingerprint))
             throw new Refused("Their key changed while you were looking. Compare again.", 409);
-        s.getJSONObject("verified").put(String.valueOf(user), fingerprint);
+        String id = personIdOf(user);
+        s.getJSONObject("verified").put(id, fingerprint);
+        s.getJSONObject("checked").put(String.valueOf(user), id);
         save();
         putKey(false);                      // the recovery copy remembers who was checked
     }
@@ -245,11 +257,16 @@ final class Locked {
         return out;
     }
 
+    private String personIdOf(int user) throws Exception {
+        if (user == me()) return personId();
+        return s.getJSONObject("people").getJSONObject(String.valueOf(user)).getString("person");
+    }
+
     private void keepPerson(JSONObject row) throws JSONException {
         JSONObject p = new JSONObject().put("name", row.getString("name"));
         if (!row.isNull("key")) {
             JSONObject key = row.getJSONObject("key");
-            p.put("enc_public", key.getString("enc_public")).put("sign_public", key.getString("sign_public"));
+            p.put("person", key.getString("person")).put("enc_public", key.getString("enc_public")).put("sign_public", key.getString("sign_public"));
         }
         s.getJSONObject("people").put(String.valueOf(row.getInt("id")), p);
     }
@@ -284,7 +301,7 @@ final class Locked {
         save();
     }
 
-    private String envelopeInfo(String board, int epoch, int recipient) {
+    private String envelopeInfo(String board, int epoch, String recipient) {
         return "hihi-locked-v1|board-key|" + board + "|" + epoch + "|" + recipient;
     }
 
@@ -300,13 +317,13 @@ final class Locked {
             int sender = e.getInt("sender");
             String signer;
             if (sender == me()) signer = myPublic("sign");
-            else if (trusted(sender)) signer = s.getJSONObject("people").getJSONObject(String.valueOf(sender))
+            else if (trusted(sender) && personIdOf(sender).equals(e.getString("sender_person"))) signer = s.getJSONObject("people").getJSONObject(String.valueOf(sender))
                     .getString("sign_public");
             else {
                 b.put("unchecked", sender);             // waits until I check this person
                 continue;
             }
-            byte[] info = Crypto.utf8(envelopeInfo(id, e.getInt("epoch"), me()));
+            byte[] info = Crypto.utf8(envelopeInfo(id, e.getInt("epoch"), personId()));
             byte[] sealed = Crypto.unb64(e.getString("sealed"));
             if (!Crypto.verify(Crypto.unb64(signer), Crypto.unb64(e.getString("signature")), Crypto.join(info, sealed)))
                 continue;
@@ -336,6 +353,7 @@ final class Locked {
         JSONObject items = b.getJSONObject("items");
         if (row.getBoolean("deleted")) items.remove(row.getString("id"));
         else items.put(row.getString("id"), new JSONObject().put("author", row.getInt("author"))
+                .put("person", row.getString("author_person"))
                 .put("epoch", row.getInt("epoch")).put("data", row.getString("data"))
                 .put("created", row.getString("created_at")));
     }
@@ -390,7 +408,7 @@ final class Locked {
     int waitingOn(String board) throws Exception { return board(board).optInt("unchecked"); }
 
     private JSONObject envelope(String board, int epoch, int user, byte[] encPublic, byte[] key) throws Exception {
-        byte[] info = Crypto.utf8(envelopeInfo(board, epoch, user));
+        byte[] info = Crypto.utf8(envelopeInfo(board, epoch, personIdOf(user)));
         byte[] sealed = Crypto.hpkeSeal(encPublic, key, info);
         byte[] signature = Crypto.sign(Crypto.unb64(s.getString("sign")), Crypto.join(info, sealed));
         return new JSONObject().put("user", user).put("sealed", Crypto.b64(sealed))
@@ -525,7 +543,7 @@ final class Locked {
         save();
     }
 
-    private String itemAad(String board, String item, int epoch, int author) {
+    private String itemAad(String board, String item, int epoch, String author) {
         return "hihi-locked-v1|item|" + board + "|" + item + "|" + epoch + "|" + author;
     }
 
@@ -551,7 +569,7 @@ final class Locked {
                 if (o.optInt("epoch") != epoch) {       // sealed once, so sending again is the same bytes
                     o.put("epoch", epoch).put("data", Crypto.b64(Crypto.seal(key,
                             Crypto.utf8(o.getJSONObject("plain").toString()),
-                            itemAad(id, o.getString("id"), epoch, me()))));
+                            itemAad(id, o.getString("id"), epoch, personId()))));
                     save();
                 }
                 JSONArray notify = new JSONArray();
@@ -612,7 +630,7 @@ final class Locked {
             try {
                 if (key == null) throw new GeneralSecurityException("no key");
                 fill(it, new JSONObject(new String(Crypto.open(key, Crypto.unb64(row.getString("data")),
-                        itemAad(board, id, row.getInt("epoch"), it.author)), "UTF-8")));
+                        itemAad(board, id, row.getInt("epoch"), row.optString("person"))), "UTF-8")));
             } catch (GeneralSecurityException e) {
                 it.unreadable = true;
             }

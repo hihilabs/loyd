@@ -102,10 +102,12 @@ final class Check {
         Locked a2 = new Locked(new Wire(), diskA2);
         a2.pair(url, codeB2, "second phone");
         ok(a2.me() == a.me() && a2.needsRecovery(), "a new phone asks for the recovery code");
+        ok(a.personId().length() == 36 && !a.personId().equals(b.personId()), "each person has their own id");
         ok(refused(() -> a2.restore(Crypto.base32(Crypto.random(20)))).contains("doesn't open"), "wrong code refused");
         a2.restore(recoveryA);
         a2.sync();
         ok(a2.items(board).size() == 2 && a2.person(b.me()).verified, "restored: notes and who was checked");
+        ok(a2.personId().equals(a.personId()), "restored: the same person id");
 
         a.remove(board, b.me());
         a.write(board, "after you left", "", null, "2026-12-29T00:02:00Z");
