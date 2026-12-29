@@ -113,8 +113,9 @@ SORT = (
     "Split what the person said into separate items. Reply with the word LIST on its own line, then a JSON "
     'array and nothing else. Each item: {"kind": "event" | "task" | "idea", "title": "a few words", '
     '"when": "YYYY-MM-DD HH:MM"}. "event" has a day and time and gets "when". "task" is something to do. '
-    '"idea" is a maybe or a some day. One item for each thing: commas separate different things. Anything with both a day and a time is an event, even when it is a chore. For example 'pay rent monday 8am, dishes' "
-    "is an event with a when, then a task. Never add items they did not say.')
+    '"idea" is a maybe or a some day. One item for each thing: commas separate different things. '
+    "Anything with both a day and a time is an event, even when it is a chore. For example "
+    "'pay rent monday 8am, dishes' is an event with a when, then a task. Never add items they did not say.")
 
 
 def sort_dump(text, ask):
