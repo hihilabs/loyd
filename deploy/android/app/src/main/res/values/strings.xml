@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">My Hi Hi</string>
+    <string name="ask">Where is your Hi Hi?</string>
+    <string name="hint">myserver.tail1234.ts.net:8931</string>
+    <string name="help">The https address of your own Hi Hi window. Your computer and this phone both need to reach it (Tailscale does that).</string>
+    <string name="open">Open</string>
+    <string name="bad">That needs to be an https address.</string>
+    <string name="failed">Couldn\'t reach that address. Check it, and that Tailscale is on.</string>
+    <string name="retry">Try again</string>
+    <string name="change">Change address</string>
+</resources>
