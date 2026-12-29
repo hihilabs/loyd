@@ -259,11 +259,11 @@ def create_task(project_id, title, description="", priority="medium"):
 def update_task(task_id, status):
     if status not in TASK_STATUSES:
         raise ValueError(f"status must be one of {', '.join(TASK_STATUSES)}")
-    rows = _q("SELECT id FROM tasks WHERE id=?", (int(task_id),))
+    rows = _q("SELECT id, title, status FROM tasks WHERE id=?", (int(task_id),))
     if not rows:
         raise ValueError(f"no task {task_id}")
     _q("UPDATE tasks SET status=?, updated=? WHERE id=?", (status, time.time(), int(task_id)), write=True)
-    return {"task": int(task_id), "status": status}
+    return {"task": int(task_id), "title": rows[0]["title"], "was": rows[0]["status"], "status": status}
 
 
 def task_brief(task_id):

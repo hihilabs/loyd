@@ -68,3 +68,14 @@ def test_window_endpoints_need_a_sign_in_and_writes_need_an_operator(monkeypatch
         H()._ideas({"operator": False}, lambda: ideas.add("t"))
     assert H()._ideas({"operator": False}, ideas.board, False) == []
     assert gui.POSTS["/api/ideas/add"] is gui.Handler.idea_add and gui.GETS["/api/ideas"] is gui.Handler.ideas
+
+
+def test_the_window_says_what_really_changed():
+    pid = localbrain.list_projects()["projects"][0]["id"]
+    made = localbrain.call("create_task", {"project_id": pid, "title": "Call the bank"})
+    tid = localbrain.get_project(pid)["tasks"][-1]["id"]
+    assert gui.what_changed("create_task", made).startswith("Added: task")
+    moved = gui.what_changed("update_task", localbrain.call("update_task", {"task_id": tid, "status": "doing"}))
+    assert moved == f"Changed: task {tid} “Call the bank” went from todo to doing."
+    assert gui.what_changed("update_task", "ERROR: no task 99") is None
+    assert gui.SAID_DONE.search("I finished the bank one") and not gui.SAID_DONE.search("exicute them")
