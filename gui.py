@@ -575,6 +575,26 @@ def for_model(text, most=2500):
 
 # ── talking to Loyd ──────────────────────────────────────────────────────────
 
+# A small model says "done" about things it never did, so the window says what did happen.
+TASK_RULES = ("You can't carry out the work a task describes; you can only record it and its status. If they ask "
+              "you to do or execute a task, say that plainly and offer a next step they can take. Change a task "
+              "only when they ask, and report only what a tool result shows.")
+SAID_DONE = re.compile(r"\b(done|finish\w*|complete\w*|close\w*|tick\w*|check\w* off|did)\b", re.I)
+
+
+def what_changed(name, result):
+    """One plain line for a change that went through, from the tool's own answer."""
+    try:
+        d = json.loads(result)
+        if name == "update_task":
+            return f"Changed: task {d['task']} “{d['title']}” went from {d['was']} to {d['status']}."
+        if name == "create_task":
+            return f"Added: task {d['created']} “{d['title']}”."
+    except (ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 class Stopped(Exception):
     pass
 
@@ -601,6 +621,9 @@ class Chat:
             self.emit({"kind": "tool", "name": data["name"], "args": data["args"]})
         elif kind == "tool_result":
             self.emit({"kind": "result", "name": data["name"], "text": for_model(data["result"])})
+            fact = None if data.get("repeat") else what_changed(data["name"], data["result"])
+            if fact:                                    # what really happened, whatever he says next
+                self.emit({"kind": "note", "text": fact})
         elif kind == "tool_declined":
             self.emit({"kind": "note", "text": f"Not run: {data['name']}"})
         elif kind == "final":
@@ -657,9 +680,13 @@ class Chat:
             except Oops as e:
                 return f"ERROR: {e}"
 
+        system += "\n\n" + TASK_RULES
+
         def should_confirm(name, args):
             if name not in offered or readonly:
                 return False                            # refused below anyway
+            if name == "update_task" and args.get("status") == "done" and not SAID_DONE.search(text):
+                return True                             # "execute them" is not "mark it done"
             if name in PROJECT_WRITES:
                 return place.kind != "local"            # Hi Hi's and other people's records
             return target(name).kind == "local" and changes(here, name, args) and \
