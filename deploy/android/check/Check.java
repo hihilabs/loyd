@@ -1,0 +1,124 @@
+package xyz.hihilabs.own;
+
+import org.json.JSONObject;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+/**
+ * Runs the app's locked-board code, off the phone, against a real board server (two people, two phones).
+ * Never point it at a live server: it replaces both accounts' keys.
+ *   Check vectors <locked-vectors.json>
+ *   Check server <http://host:port/> <codeA> <codeB> <codeA2> <codeB2>
+ */
+final class Check {
+    static final class Memory implements Locked.Store {
+        String saved;
+        public String load() { return saved; }
+        public void save(String s) { saved = s; }
+    }
+
+    static int passed;
+
+    static void ok(boolean yes, String what) {
+        if (!yes) throw new AssertionError("FAILED: " + what);
+        passed++;
+        System.out.println("ok  " + what);
+    }
+
+    interface Call { void run() throws Exception; }
+
+    static String refused(Call c) throws Exception {
+        try {
+            c.run();
+        } catch (Locked.Refused e) {
+            return e.getMessage();
+        }
+        throw new AssertionError("FAILED: should have been refused");
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args[0].equals("vectors")) vectors(args[1]);
+        else server(args[1], args[2], args[3], args[4], args[5]);
+        System.out.println(passed + " passed");
+    }
+
+    static void vectors(String file) throws Exception {
+        JSONObject v = new JSONObject(Files.readString(Path.of(file)));
+        byte[] priv = Crypto.unb64(v.getString("enc_private")), info = Crypto.utf8(v.getString("envelope_info"));
+        byte[] sealed = Crypto.unb64(v.getString("sealed")), key = Crypto.unb64(v.getString("board_key"));
+        ok(Crypto.b64(Crypto.encPublic(priv)).equals(v.getString("enc_public")), "x25519 public");
+        ok(Crypto.b64(Crypto.signPublic(Crypto.unb64(v.getString("sign_private")))).equals(v.getString("sign_public")),
+                "ed25519 public");
+        ok(java.util.Arrays.equals(Crypto.hpkeOpen(priv, sealed, info), key), "their envelope opens");
+        ok(java.util.Arrays.equals(Crypto.hpkeOpen(priv, Crypto.hpkeSeal(Crypto.encPublic(priv), key, info), info), key),
+                "our envelope opens");
+        ok(Crypto.verify(Crypto.unb64(v.getString("sign_public")), Crypto.unb64(v.getString("signature")),
+                Crypto.join(info, sealed)), "their signature");
+        ok(new String(Crypto.open(key, Crypto.unb64(v.getString("item_data")), v.getString("item_aad")), "UTF-8")
+                .equals(v.getString("item_json")), "their item opens");
+        byte[] code = Crypto.random(20);
+        ok(java.util.Arrays.equals(Crypto.unbase32(Crypto.base32(code)), code), "recovery code round trip");
+    }
+
+    static void server(String url, String codeA, String codeB, String codeA2, String codeB2) throws Exception {
+        Memory diskA = new Memory(), diskB = new Memory();
+        Locked a = new Locked(new Wire(), diskA), b = new Locked(new Wire(), diskB);
+        a.pair(url, codeA, "A");
+        b.pair(url, codeB, "B");
+        ok(a.ready() == false && a.paired(), "paired, no keys yet");
+        String recoveryA = a.needsRecovery() ? null : a.newKeys(false);
+        b.newKeys(false);
+        ok(recoveryA != null && recoveryA.length() == 39, "keys made, recovery code shown once");
+
+        String board = a.createBoard("Dexter's videos");
+        ok(a.boards().get(0).name.equals("Dexter's videos"), "board made and named");
+        a.write(board, "watch this", "https://example.com/v", null, "2026-12-29T00:00:00Z");
+        ok(a.items(board).get(0).waiting, "written offline, waiting");
+        ok(a.flush() == 0 && !a.items(board).get(0).waiting, "sent");
+
+        a.sync();
+        ok(refused(() -> a.invite(board, b.me())).contains("Check their code"), "no invite before the check");
+        a.verify(b.me(), b.myFingerprint());
+        a.invite(board, b.me());
+        b.sync();
+        ok(b.boards().get(0).needsKey && b.waitingOn(board) == a.me(), "B waits until they check A");
+        b.verify(a.me(), a.myFingerprint());
+        b.sync();
+        ok(b.boards().get(0).name.equals("Dexter's videos"), "B opens the board");
+        ok(b.items(board).get(0).url.equals("https://example.com/v"), "B reads the history");
+        b.write(board, "got it", "", b.items(board).get(0).id, "2026-12-29T00:01:00Z");
+        b.flush();
+        a.sync();
+        ok(a.items(board).size() == 2 && a.items(board).get(1).text.equals("got it"), "A reads the reply");
+        ok(a.search("WATCH").size() == 1 && a.search("nothing").isEmpty(), "search on the phone");
+        String onDisk = diskA.saved;
+        ok(!onDisk.isEmpty() && new Locked(new Wire(), diskA).items(board).size() == 2, "survives a restart");
+
+        a.pair(url, codeA2, "A new phone");                     // same phone again
+        ok(a.ready() && !a.needsRecovery(), "pairing again keeps the keys");
+        Memory diskA2 = new Memory();
+        Locked a2 = new Locked(new Wire(), diskA2);
+        a2.pair(url, codeB2, "second phone");
+        ok(a2.me() == a.me() && a2.needsRecovery(), "a new phone asks for the recovery code");
+        ok(refused(() -> a2.restore(Crypto.base32(Crypto.random(20)))).contains("doesn't open"), "wrong code refused");
+        a2.restore(recoveryA);
+        a2.sync();
+        ok(a2.items(board).size() == 2 && a2.person(b.me()).verified, "restored: notes and who was checked");
+
+        a.remove(board, b.me());
+        a.write(board, "after you left", "", null, "2026-12-29T00:02:00Z");
+        ok(a.flush() == 0 && a.boards().get(0).epoch == 2, "removal makes a new key");
+        b.sync();
+        ok(b.boards().isEmpty(), "B no longer has the board");
+        a2.sync();
+        ok(a2.items(board).size() == 3 && !a2.items(board).get(2).unreadable, "A's other phone reads under the new key");
+        String mine = a.items(board).get(2).id;
+        a.delete(board, mine);
+        a2.sync();
+        ok(a2.items(board).size() == 2, "delete syncs");
+        a.deleteBoard(board);
+        ok(a.boards().isEmpty(), "board deleted");
+    }
+}
