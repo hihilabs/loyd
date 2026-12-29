@@ -70,8 +70,9 @@ def _connect(path=None):
     fresh = not os.path.exists(path)
     con = sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
-    import ideas                                     # its two tables live in the same file
-    con.executescript(_SCHEMA + ideas.SCHEMA)
+    import assistant
+    import ideas                                     # their tables live in the same file
+    con.executescript(_SCHEMA + ideas.SCHEMA + assistant.SCHEMA)
     if fresh and os.getenv("LOYD_BRAIN_SEED", "").strip().lower() != "off":
         _seed(con)
     return con
@@ -311,7 +312,7 @@ def _touch(pid):
 
 def export_all():
     out = {"exported": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "format": "loyd-localbrain/1"}
-    for t in ("projects", "memories", "notes", "tasks", "handoffs", "gaps", "ideas", "idea_notes"):
+    for t in ("projects", "memories", "notes", "tasks", "handoffs", "gaps", "ideas", "idea_notes", "events"):
         out[t] = _q(f"SELECT * FROM {t} ORDER BY id")
     return out
 
@@ -366,6 +367,27 @@ _FUNCS = {"list_projects": list_projects, "get_project": get_project, "create_pr
           "create_project_note": create_project_note, "create_task": create_task, "update_task": update_task,
           "task_brief": task_brief, "log_handoff": log_handoff, "log_gap": log_gap,
           "list_open_gaps": list_open_gaps, "search_history": search_history}
+
+
+def _assistant(name):
+    def run(**args):
+        import assistant                                # it builds on this module
+        return getattr(assistant, name)(**args)
+    return run
+
+
+_AT = {"type": "string", "description": "YYYY-MM-DD HH:MM on the owner's clock"}
+TOOL_SCHEMAS += [
+    _fn("calendar_agenda", "The owner's events from today, with their ids.", {"days": {"type": "integer"}}),
+    _fn("add_event", "Put something with a day and time on the owner's calendar.",
+        {"title": {"type": "string"}, "when": _AT, "minutes": {"type": "integer"},
+         "location": {"type": "string"}, "notes": {"type": "string"}}, ["title", "when"]),
+    _fn("move_event", "Move an event to another time.",
+        {"id": {"type": "integer"}, "when": _AT, "minutes": {"type": "integer"}}, ["id", "when"]),
+    _fn("save_idea", "Keep a loose thought that is not a task or an event.", {"text": {"type": "string"}}, ["text"]),
+    _fn("what_next", "The next event and ONE task to do now. Use for 'what next' or 'what should I do'.", {}),
+]
+_FUNCS.update({n: _assistant(n) for n in ("calendar_agenda", "add_event", "move_event", "save_idea", "what_next")})
 
 
 def call(name, args, readonly=False):

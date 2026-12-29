@@ -79,3 +79,19 @@ def test_the_window_says_what_really_changed():
     assert moved == f"Changed: task {tid} “Call the bank” went from todo to doing."
     assert gui.what_changed("update_task", "ERROR: no task 99") is None
     assert gui.SAID_DONE.search("I finished the bank one") and not gui.SAID_DONE.search("exicute them")
+
+
+def test_calendar_capture_and_what_next():
+    import assistant
+    from datetime import timedelta
+    assistant.set_offset(-480)
+    soon = (assistant.now() + timedelta(hours=1)).strftime(assistant.WHEN)
+    e = assistant.add_event("Dentist", soon, 30)
+    localbrain.call("save_idea", {"text": "paint the shed"})
+    got = assistant.what_next()
+    assert got["next_event"]["title"] == "Dentist" and got["one_task"]["title"]
+    assert assistant.move_event(e["created"], "2030-01-02")["when"].endswith("2030-01-02 09:00")
+    assert assistant.what_next()["next_event"] is None and ideas.board()[0]["title"] == "paint the shed"
+    assert "ERROR" in localbrain.call("add_event", {"title": "x", "when": "tomorrow"})
+    assert gui.what_changed("add_event", localbrain.call("add_event", {"title": "Van", "when": soon})).startswith("On your calendar")
+    assert "move_event" in {s["function"]["name"] for s in localbrain.TOOL_SCHEMAS}
