@@ -94,6 +94,10 @@ notes, and you can add to each. Sign in at `https://hihilabs.xyz/workers/link/`,
 add there is seen by the people on it. Your own projects stay on this box. A key that can
 only read shows no Add buttons, and Loyd asks before he writes anything there.
 
+**Ideas** is a board for this box: drop a thought or a public link, your local model says whether
+it looks worth doing (an opinion, not a fact check), keep notes under it, shelve it with a date to
+look again, or make it a task. It lives in `data/brain.db`.
+
 **Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
 The token is kept in `data/gui-places.json`, readable only by you. Give this window a
 read-only (`r`) token if you only want to look.
