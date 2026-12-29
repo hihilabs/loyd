@@ -633,8 +633,8 @@ class Chat:
             lines = assistant.sort_dump(said, ideas.ask_model)
         finally:
             Chat.model_lock.release()
-        self.emit({"kind": "answer", "text": "\n".join(f"- {x}" for x in lines) if lines else
-                   "I couldn't sort that. Nothing was filed. Try it again, or a shorter piece."})
+        self.emit({"kind": "answer", "text": "\n".join(f"- {x}" for x in lines) + "\nCheck I got them all: your own words are in Inbox's notes." if lines else
+                   "I couldn't sort that, so nothing was filed. Your words are kept in Inbox's notes."})
 
     def on_event(self, kind, data):
         if self.stop.is_set():

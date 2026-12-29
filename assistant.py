@@ -122,6 +122,7 @@ def sort_dump(text, ask):
     """File every item of a dump. ask(system, said) -> (answer, model). Returns lines that say
     exactly what was filed."""
     today = now()
+    localbrain.create_project_note(_inbox(), "Dump: " + text[:6000])      # nothing said is ever lost
     days = ", ".join(f"{(today + timedelta(days=n)):%A} is {(today + timedelta(days=n)):%Y-%m-%d}" for n in range(8))
     items = []
     for _try in range(2):
