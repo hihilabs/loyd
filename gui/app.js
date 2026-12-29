@@ -701,7 +701,8 @@ $('show-today').addEventListener('click', async () => {
   dialog('What next',
     e ? el('p', {}, `${e.title}, ${e.starts}${e.location ? ', ' + e.location : ''}`) : el('p', { class: 'meta' }, 'Nothing on the calendar in the next day.'),
     k ? el('p', {}, el('b', {}, k.title), el('span', { class: 'meta' }, ` ${k.project}`)) : el('p', { class: 'meta' }, 'No open tasks.'),
-    ...t.events.filter(x => !e || x.id !== e.id).map(x => el('p', { class: 'meta' }, `${x.starts} ${x.title}`)));
+    ...t.events.filter(x => !e || x.id !== e.id).map(x => el('p', { class: 'meta' }, `${x.starts} ${x.title}`)),
+    el('p', { class: 'hint' }, 'Head full? Tell Loyd "dump" and then everything on your mind.'));
 });
 
 // ── phone screens ────────────────────────────────────────────────────────────

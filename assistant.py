@@ -1,5 +1,6 @@
 """The owner's own calendar, idea dump and "what next", kept in Loyd's brain. Tool names match
 Hi Hi's (calendar_agenda, add_event, move_event, save_idea, what_next). It starts empty."""
+import json
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -102,3 +103,58 @@ def what_next():
         "WHERE t.status IN ('doing','todo') AND p.status='active' ORDER BY t.status!='doing', "
         "CASE t.priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, t.created LIMIT 1")
     return {"now": at.strftime("%A " + WHEN), "next_event": event, "one_task": task[0] if task else None}
+
+
+# ── brain dump ───────────────────────────────────────────────────────────────
+# A small model files one thing and then says it filed them all. So for a dump it only
+# sorts, into JSON, and the filing is done here.
+DUMP = re.compile(r"^\W*(?:(?:ok|okay|so)\W+)?(?:brain\W?)?dump\b\W*", re.I)
+SORT = (
+    "Split what the person said into separate items. Reply with the word LIST on its own line, then a JSON "
+    'array and nothing else. Each item: {"kind": "event" | "task" | "idea", "title": "a few words", '
+    '"when": "YYYY-MM-DD HH:MM"}. "event" has a day and time and gets "when". "task" is something to do. '
+    '"idea" is a maybe or a some day. Never add items they did not say.')
+
+
+def sort_dump(text, ask):
+    """File every item of a dump. ask(system, said) -> (answer, model). Returns lines that say
+    exactly what was filed."""
+    today = now()
+    days = ", ".join(f"{(today + timedelta(days=n)):%A} is {(today + timedelta(days=n)):%Y-%m-%d}" for n in range(8))
+    items = []
+    for _try in range(2):
+        answer, _model = ask(SORT, f"Today: {days}.\n<said>\n{text[:6000]}\n</said>")
+        found = re.search(r"\[.*\]", answer, re.S)
+        try:
+            items = [i for i in json.loads(found.group(0), strict=False) if isinstance(i, dict)] if found else []
+        except ValueError:
+            items = []
+        if items:
+            break
+    lines = []
+    for item in items[:20]:
+        title = str(item.get("title") or "").strip()[:200]
+        if not title:
+            continue
+        kind = item.get("kind")
+        if kind == "event":
+            try:
+                made = add_event(title, item.get("when"))
+                lines.append(f"Calendar: “{title}”, {made['when']}")
+                continue
+            except ValueError:
+                kind = "task"                           # no usable time: keep it as something to do
+        if kind == "idea":
+            save_idea(title)
+            lines.append(f"Idea: “{title}”")
+        else:
+            localbrain.create_task(_inbox(), title)
+            lines.append(f"Task in Inbox: “{title}”")
+    return lines
+
+
+def _inbox():
+    for p in localbrain.list_projects()["projects"]:
+        if p["name"] == "Inbox" and p["status"] == "active":
+            return p["id"]
+    return localbrain.create_project("Inbox", "Things caught on the fly, to sort later.")["created"]

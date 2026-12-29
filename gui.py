@@ -624,6 +624,18 @@ class Chat:
         self.stop.set()
         Chat.live.pop(self.id, None)
 
+    def dump(self, said):
+        if not said.strip():
+            return self.emit({"kind": "answer", "text": "Go on: type dump, then everything on your mind."})
+        if not Chat.model_lock.acquire(timeout=600):
+            raise Oops("Loyd is busy. Try again in a moment.", 503)
+        try:
+            lines = assistant.sort_dump(said, ideas.ask_model)
+        finally:
+            Chat.model_lock.release()
+        self.emit({"kind": "answer", "text": "\n".join(f"- {x}" for x in lines) if lines else
+                   "I couldn't sort that. Nothing was filed. Try it again, or a shorter piece."})
+
     def on_event(self, kind, data):
         if self.stop.is_set():
             raise Stopped()
@@ -671,6 +683,8 @@ class Chat:
             brain = [s for s in place.schemas() if s["function"]["name"] in PROJECT_TOOLS]
             schemas = [s for s in here.schemas() if s["function"]["name"] not in PROJECT_TOOLS] + brain
             system = build_system(tools.where(), tools.mode())
+        if place.kind == "local" and localbrain.enabled() and not readonly and assistant.DUMP.match(text):
+            return self.dump(assistant.DUMP.sub("", text, count=1))
         offered = {s["function"]["name"] for s in schemas}
         if project:
             system += "\n\n" + brief_for_model(place, project)

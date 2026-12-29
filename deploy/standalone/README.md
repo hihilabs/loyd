@@ -92,8 +92,8 @@ uses the browser. Without a desktop:
 it looks worth doing (an opinion, not a fact check), keep notes under it, shelve it with a date to
 look again, or make it a task. It lives in `data/brain.db`.
 
-**What next** shows the next event and one task. Tell Loyd everything on your mind at once and he
-files it as events, tasks or ideas. The calendar is this box's own and starts empty; it does not yet
+**What next** shows the next event and one task. Start a message with
+"dump", say everything on your mind, and each thing is filed as an event, a task (in Inbox) or an idea. The calendar is this box's own and starts empty; it does not yet
 read Google or other calendars, and it sends no reminders.
 
 **Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
