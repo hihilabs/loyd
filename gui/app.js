@@ -626,6 +626,22 @@ const boardHead = (title, back) => el('div', { class: 'board-head' },
   el('button', { type: 'button', onclick: () => $('board').close() }, 'Close'));
 $('board').addEventListener('close', () => { clearTimeout(ideaTimer); openIdea = null; });
 
+// Share: in the My Hi Hi app it goes to a person or a locked board; elsewhere to the phone's share sheet.
+const inApp = / MyHiHi/.test(navigator.userAgent);
+const plain = i => [i.title, i.thought !== i.title && i.thought, i.link].filter(Boolean).join('\n');
+async function shareIdeas(rows, all, button) {
+  const pick = i => ({ title: i.title, thought: i.thought, link: i.link });
+  if (inApp) {
+    location.href = `myhihi://share?${all ? 'all' : 'idea'}=` + encodeURIComponent(JSON.stringify(all ? rows.map(pick) : pick(rows[0])));
+    return;
+  }
+  const text = rows.map(plain).join('\n\n');
+  try {
+    if (navigator.share) await navigator.share({ text });
+    else { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
+  } catch { /* they closed the share sheet */ }
+}
+
 async function showIdeas() {
   clearTimeout(ideaTimer); openIdea = null;
   let list;
@@ -646,7 +662,15 @@ async function showIdeas() {
     ...list.map(i => el('button', { type: 'button', class: 'idea-row', onclick: () => showIdea(i.id) },
       el('span', { class: 'nm' }, i.title),
       el('span', { class: 'meta' }, [i.checking ? 'Checking' : VERDICT[i.verdict], STATE[i.status], i.due && 'Due'].filter(Boolean).join(' · ')))),
-    !list.length && el('p', { class: 'meta' }, 'Nothing here yet. Drop the first one.'));
+    !list.length && el('p', { class: 'meta' }, 'Nothing here yet. Drop the first one.'),
+    list.length > 0 && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: async e => {
+      const button = e.currentTarget;
+      try {
+        const rows = [];
+        for (const i of list) rows.push(await api('idea' + q({ id: i.id })));
+        await shareIdeas(rows, true, button);
+      } catch (x) { err.textContent = x.message; }
+    } }, 'Share the board')));
 }
 
 async function showIdea(id) {
@@ -674,6 +698,7 @@ async function showIdea(id) {
         el('p', { class: 'meta' }, `An opinion from ${i.checked_by}, not a fact check.`)) : null,
     i.check_note && el('p', { class: 'err' }, i.check_note),
     el('p', { class: 'meta' }, `Status: ${STATE[i.status]}`),
+    el('div', { class: 'quick' }, el('button', { type: 'button', onclick: e => shareIdeas([i], false, e.currentTarget) }, 'Share')),
     me.operator && el('div', { class: 'quick' },
       !i.checking && el('button', { type: 'button', onclick: () => act(() => api('ideas/check', { id })) }, i.verdict ? 'Check again' : 'Check it'),
       i.status !== 'shelved' && el('button', { type: 'button', onclick: () => act(() => api('ideas/set', { id, status: 'shelved' })) }, 'Shelve'),
