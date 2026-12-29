@@ -59,6 +59,7 @@ os.environ.setdefault("LOYD_MAX_OUTPUT_CHARS", "60000")
 os.environ.setdefault("LOYD_MAX_OUTPUT_LINES", "1500")
 import profiles                                    # noqa: E402
 profiles.apply()                                   # before tools reads the environment
+import assistant                                   # noqa: E402
 import audit                                       # noqa: E402
 import hihibrain                                   # noqa: E402
 import ideas                                       # noqa: E402
@@ -731,6 +732,9 @@ def for_model(text, most=2500):
 TASK_RULES = ("You can't carry out the work a task describes; you can only record it and its status. If they ask "
               "you to do or execute a task, say that plainly and offer a next step they can take. Change a task "
               "only when they ask, and report only what a tool result shows.")
+ASSISTANT_RULES = ("When they unload several things at once, file each one with a tool call, without asking: "
+                   "something with a time is add_event, something to do is create_task, a loose thought is "
+                   "save_idea. When they ask what next, call what_next and give one task and one small first step.")
 SAID_DONE = re.compile(r"\b(done|finish\w*|complete\w*|close\w*|tick\w*|check\w* off|did)\b", re.I)
 
 
@@ -740,6 +744,12 @@ def what_changed(name, result):
         d = json.loads(result)
         if name == "update_task":
             return f"Changed: task {d['task']} “{d['title']}” went from {d['was']} to {d['status']}."
+        if name == "add_event":
+            return f"On your calendar: “{d['title']}”, {d['when']}."
+        if name == "move_event":
+            return f"Moved: “{d['title']}” from {d['was']} to {d['when']}."
+        if name == "save_idea":
+            return f"Kept as an idea: “{d['title']}”."
         if name == "create_task":
             return f"Added: task {d['created']} “{d['title']}”."
     except (ValueError, KeyError, TypeError):
@@ -765,6 +775,18 @@ class Chat:
     def close(self):
         self.stop.set()
         Chat.live.pop(self.id, None)
+
+    def dump(self, said):
+        if not said.strip():
+            return self.emit({"kind": "answer", "text": "Go on: type dump, then everything on your mind."})
+        if not Chat.model_lock.acquire(timeout=600):
+            raise Oops("Loyd is busy. Try again in a moment.", 503)
+        try:
+            lines = assistant.sort_dump(said, ideas.ask_model)
+        finally:
+            Chat.model_lock.release()
+        self.emit({"kind": "answer", "text": "\n".join(f"- {x}" for x in lines) + "\nCheck I got them all: your own words are in Inbox's notes." if lines else
+                   "I couldn't sort that, so nothing was filed. Your words are kept in Inbox's notes."})
 
     def on_event(self, kind, data):
         if self.stop.is_set():
@@ -813,6 +835,8 @@ class Chat:
             brain = [s for s in place.schemas() if s["function"]["name"] in PROJECT_TOOLS]
             schemas = [s for s in here.schemas() if s["function"]["name"] not in PROJECT_TOOLS] + brain
             system = build_system(tools.where(), tools.mode())
+        if place.kind == "local" and localbrain.enabled() and not readonly and assistant.DUMP.match(text):
+            return self.dump(assistant.DUMP.sub("", text, count=1))
         offered = {s["function"]["name"] for s in schemas}
         if tools.HOSTED:
             system = HOSTED_SYSTEM
@@ -835,6 +859,8 @@ class Chat:
                 return f"ERROR: {e}"
 
         system += "\n\n" + TASK_RULES
+        if localbrain.enabled():
+            system += f"\nIt is {assistant.now():%A %Y-%m-%d %H:%M} for them.\n{ASSISTANT_RULES}"
 
         def should_confirm(name, args):
             if name not in offered or readonly:
@@ -1037,7 +1063,9 @@ class Handler(BaseHTTPRequestHandler):
     def logout(self, _b, _i):
         self._send({"ok": True}, extra=self._cookie("", 0))
 
-    def me(self, _q, ident):
+    def me(self, q, ident):
+        if localbrain.enabled():
+            assistant.set_offset(q.get("ahead"))
         extra = {}
         if ident["exp"] - time.time() < SESSION_S / 2:  # a phone in use never has to sign in again
             extra = self._cookie(make_session(ident["token"]), SESSION_S)
@@ -1131,6 +1159,10 @@ class Handler(BaseHTTPRequestHandler):
             return fn()
         except ValueError as e:                             # ideas.Refused, a bad id, no such project
             raise Oops(str(e))
+
+    def today(self, _q, ident):
+        self._board(ident, False)                       # no model: it answers at once
+        self._send({**assistant.what_next(), "events": assistant.calendar_agenda(2)["events"]})
 
     def ideas(self, _q, ident):
         self._send({"ideas": self._ideas(ident, ideas.board, False)})
@@ -1258,7 +1290,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"url": url, "code": code, "qr": qr_image(link)})
 
 
-GETS = {"/api/ideas": Handler.ideas, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
+GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
         "/api/glance": Handler.glance}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,

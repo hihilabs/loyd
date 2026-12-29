@@ -98,6 +98,10 @@ only read shows no Add buttons, and Loyd asks before he writes anything there.
 it looks worth doing (an opinion, not a fact check), keep notes under it, shelve it with a date to
 look again, or make it a task. It lives in `data/brain.db`.
 
+**What next** shows the next event and one task. Start a message with
+"dump", say everything on your mind, and each thing is filed as an event, a task (in Inbox) or an idea. The calendar is this box's own and starts empty; it does not yet
+read Google or other calendars, and it sends no reminders.
+
 **Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
 The token is kept in `data/gui-places.json`, readable only by you. Give this window a
 read-only (`r`) token if you only want to look.

@@ -702,20 +702,32 @@ function useIdea(i) {
 }
 $('show-ideas').addEventListener('click', showIdeas);
 
+// One thing to do now, without waiting for the model.
+$('show-today').addEventListener('click', async () => {
+  let t;
+  try { t = await api('today'); } catch (x) { return dialog('What next', el('p', { class: 'err' }, x.message)); }
+  const e = t.next_event, k = t.one_task;
+  dialog('What next',
+    e ? el('p', {}, `${e.title}, ${e.starts}${e.location ? ', ' + e.location : ''}`) : el('p', { class: 'meta' }, 'Nothing on the calendar in the next day.'),
+    k ? el('p', {}, el('b', {}, k.title), el('span', { class: 'meta' }, ` ${k.project}`)) : el('p', { class: 'meta' }, 'No open tasks.'),
+    ...t.events.filter(x => !e || x.id !== e.id).map(x => el('p', { class: 'meta' }, `${x.starts} ${x.title}`)),
+    el('p', { class: 'hint' }, 'Head full? Tell Loyd "dump" and then everything on your mind.'));
+});
+
 // ── phone screens ────────────────────────────────────────────────────────────
 function show(view) { document.body.dataset.view = view; }
 for (const b of $('views').children) b.addEventListener('click', () => show(b.dataset.view));
 
 // ── go ───────────────────────────────────────────────────────────────────────
 async function start() {
-  me = await api('me');
+  me = await api('me' + q({ ahead: -new Date().getTimezoneOffset() }));
   $('signin').hidden = true; $('app').hidden = false;
   $('add-hihi').hidden = $('add-place').hidden = $('add-phone').hidden = !me.operator;
   if (me.hosted) {                       // no machine here: no shell, no other boxes
     $('add-place').hidden = $('mode').hidden = true;
     delete COMMANDS.check;
   }
-  $('show-ideas').hidden = !me.ideas;
+  $('show-ideas').hidden = $('show-today').hidden = !me.ideas;
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;
