@@ -2,14 +2,16 @@
 """Hi Hi Window as an app of its own, no browser needed (2026-12-26, asked for by binsky).
 
 Shows the same page gui.py serves, in a GTK window, with the web engine Ubuntu ships for
-desktop apps (WebKitGTK). hihi-window starts it; run by hand it needs the address:
+desktop apps (WebKitGTK). Its second tab is Hi Hi's idea board, the same page and the same
+ideas as on the phone, from hihilabs.xyz. hihi-window starts it; run by hand it needs the address:
 
   HIHI_URL=http://127.0.0.1:8849/#c=<one-time code> hihi-app
   hihi-app --check      exit 0 if this computer has what the app needs
 
 The address comes in the environment, not as an argument, so the code in it stays out of
-`ps`. Nothing is written to disk but the window's size: signing in lasts until you close it.
-Needs python3-gi, gir1.2-gtk-3.0 and gir1.2-webkit2-4.1. GTK 3 on purpose: Ubuntu 26.04 on
+`ps`. The Loyd tab writes nothing to disk and signing in there lasts until you close it. The
+Ideas tab keeps you signed in to Hi Hi, as the phone app does, in ~/.local/share/hihi-window.
+Only the window's size is saved besides. HIHI_SERVER names another Hi Hi. Needs python3-gi, gir1.2-gtk-3.0 and gir1.2-webkit2-4.1. GTK 3 on purpose: Ubuntu 26.04 on
 Binsky-Box already had all three, and the GTK 4 engine would have been one more install.
 """
 import json
@@ -29,10 +31,17 @@ except (ImportError, ValueError) as e:
 
 APP_ID = "xyz.hihilabs.Window"                      # hihi-window.desktop's StartupWMClass
 STATE = os.path.join(GLib.get_user_state_dir(), "hihi-window.json")
+SIGNED_IN = os.path.join(GLib.get_user_data_dir(), "hihi-window")     # the Ideas tab's cookies
+HIHI = "https://hihilabs.xyz"
+IDEAS = "/ideas/"
 WAITING = """<!doctype html><meta charset="utf-8"><title>Hi Hi</title>
 <body style="background:#120c1f;color:#ece6f7;font:15px/1.6 monospace;display:grid;place-content:center;height:90vh">
 <h1 style="color:#ff5fa8;font-size:20px">Waiting for Loyd</h1>
 <p>The window comes back by itself once he is running.<br>If he is stopped, open Hi Hi and pick 7 (Start).</p>"""
+OFFLINE = """<!doctype html><meta charset="utf-8"><title>Hi Hi</title>
+<body style="background:#120c1f;color:#ece6f7;font:15px/1.6 monospace;display:grid;place-content:center;height:90vh">
+<h1 style="color:#ff5fa8;font-size:20px">Can't reach Hi Hi</h1>
+<p>Check this computer is online. The page comes back by itself.</p>"""
 
 
 def origin(url):
@@ -45,12 +54,20 @@ def local(url):
     return u.scheme == "http" and u.hostname == "127.0.0.1"
 
 
+def server():
+    """Where Hi Hi is: https, or this computer when testing."""
+    url = (os.environ.get("HIHI_SERVER") or HIHI).rstrip("/")
+    return url if urlsplit(url).scheme == "https" or local(url) else HIHI
+
+
 class App(Gtk.Application):
     def __init__(self, url):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.url, self.home = url, url.split("#")[0]
-        self.win = self.view = None
-        self.retry = 0
+        self.win = self.view = self.ideas = self.stack = self.back = None
+        self.hihi = server()
+        self.retry = {}                     # view -> the timer waiting to bring it back
+        self.lost = {}                      # view -> the address to bring back
 
     # A second click on the icon lands in the window that is already open, with a fresh code
     # it needs only if that window has been signed out meanwhile.
@@ -88,26 +105,31 @@ class App(Gtk.Application):
                                          default_width=size["w"], default_height=size["h"])
         if size["max"]:
             self.win.maximize()
-        self.view = WebKit.WebView.new_with_context(WebKit.WebContext.new_ephemeral())
-        dark = Gdk.RGBA()
-        dark.parse("#120c1f")
-        self.view.set_background_color(dark)            # no white flash before the page is there
-        s = self.view.get_settings()
-        s.set_enable_developer_extras(False)
-        s.set_user_agent_with_application_details("HiHiWindow", "1")    # the page leaves out the phone's offline helper
-        s.set_enable_back_forward_navigation_gestures(False)
-        self.view.connect("decide-policy", self.on_policy)
-        self.view.connect("load-failed", self.on_failed)
-        self.view.connect("web-process-terminated", lambda *_: self.wait())
-        self.view.connect("permission-request", lambda _v, r: r.deny() or True)
-        self.view.connect("context-menu", self.on_menu)
-        self.win.add(self.view)
+        self.view = self.make_view(WebKit.WebContext.new_ephemeral())
+        self.ideas = self.make_view(self.kept_context())
+        self.ideas.connect("load-changed", self.on_loaded)
+        self.stack = Gtk.Stack()
+        self.stack.add_titled(self.view, "loyd", "Loyd")
+        self.stack.add_titled(self.ideas, "ideas", "Ideas")
+        self.win.add(self.stack)
+        bar = Gtk.HeaderBar(show_close_button=True)
+        bar.set_custom_title(Gtk.StackSwitcher(stack=self.stack))
+        self.back = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.BUTTON)
+        self.back.set_tooltip_text("Back")
+        self.back.set_no_show_all(True)
+        self.back.connect("clicked", lambda *_: self.ideas.go_back())
+        bar.pack_start(self.back)
+        self.win.set_titlebar(bar)
+        self.stack.connect("notify::visible-child", self.on_switch)
         self.win.connect("delete-event", self.on_close)
         for name, keys, fn in (("reload", ["<Ctrl>r", "F5"], self.reload),
                                ("close", ["<Ctrl>q", "<Ctrl>w"], self.win.close),
                                ("bigger", ["<Ctrl>plus", "<Ctrl>equal"], lambda: self.zoom(0.1)),
                                ("smaller", ["<Ctrl>minus"], lambda: self.zoom(-0.1)),
                                ("normal", ["<Ctrl>0"], lambda: self.zoom(0)),
+                               ("loyd", ["<Ctrl>1"], lambda: self.stack.set_visible_child_name("loyd")),
+                               ("ideas", ["<Ctrl>2"], lambda: self.stack.set_visible_child_name("ideas")),
+                               ("back", ["<Alt>Left"], lambda: self.shown().go_back()),
                                ("full", ["F11"], self.full)):
             a = Gio.SimpleAction.new(name, None)
             a.connect("activate", lambda _a, _p, f=fn: f())
@@ -115,24 +137,85 @@ class App(Gtk.Application):
             self.set_accels_for_action(f"app.{name}", keys)
         self.view.load_uri(self.url)
 
+    def make_view(self, context):
+        view = WebKit.WebView.new_with_context(context)
+        dark = Gdk.RGBA()
+        dark.parse("#120c1f")
+        view.set_background_color(dark)                 # no white flash before the page is there
+        s = view.get_settings()
+        s.set_enable_developer_extras(False)
+        s.set_user_agent_with_application_details("HiHiWindow", "1")    # the page leaves out the phone's offline helper
+        s.set_enable_back_forward_navigation_gestures(False)
+        view.connect("decide-policy", self.on_policy)
+        view.connect("load-failed", self.on_failed)
+        view.connect("web-process-terminated", lambda v, *_: self.wait(v, v.get_uri()))
+        view.connect("permission-request", lambda _v, r: r.deny() or True)
+        view.connect("context-menu", self.on_menu)
+        return view
+
+    def kept_context(self):
+        """Cookies that stay, so signing in to Hi Hi is asked once. Yours alone to read."""
+        os.makedirs(SIGNED_IN, mode=0o700, exist_ok=True)
+        os.chmod(SIGNED_IN, 0o700)
+        data = WebKit.WebsiteDataManager(base_data_directory=SIGNED_IN,
+                                         base_cache_directory=os.path.join(GLib.get_user_cache_dir(), "hihi-window"))
+        context = WebKit.WebContext.new_with_website_data_manager(data)
+        context.get_cookie_manager().set_persistent_storage(os.path.join(SIGNED_IN, "cookies.sqlite"),
+                                                            WebKit.CookiePersistentStorage.SQLITE)
+        return context
+
+    def shown(self):
+        return self.stack.get_visible_child()
+
+    # Hi Hi is asked for nothing until its tab is first opened.
+    def on_switch(self, *_):
+        if self.shown() is self.ideas and not self.ideas.get_uri():
+            self.ideas.load_uri(self.hihi + IDEAS)
+        self.show_back()
+        self.shown().grab_focus()
+
+    def show_back(self):
+        # Nothing to go back to from the sign-in page.
+        path = urlsplit(self.ideas.get_uri() or "").path
+        self.back.set_visible(self.shown() is self.ideas and self.ideas.can_go_back() and path != "/login/")
+
+    # Signed out, the board sends you to the admin's sign-in: use Hi Hi's own instead.
+    def on_loaded(self, view, event):
+        if event != WebKit.LoadEvent.FINISHED:
+            return
+        if urlsplit(view.get_uri() or "").path == "/admin/login/":
+            view.load_uri(f"{self.hihi}/login/?next={IDEAS}")
+        self.show_back()
+
     # keys
     def reload(self):
-        self.view.load_uri(self.home)
+        view = self.shown()
+        if view is self.view:
+            view.load_uri(self.home)
+        else:
+            view.load_uri(self.lost.pop(view, None) or view.get_uri() or self.hihi + IDEAS)
 
     def zoom(self, by):
-        self.view.set_zoom_level(min(2.5, max(0.6, self.view.get_zoom_level() + by)) if by else 1.0)
+        view = self.shown()
+        view.set_zoom_level(min(2.5, max(0.6, view.get_zoom_level() + by)) if by else 1.0)
 
     def full(self):
         state = self.win.get_window().get_state()
         (self.win.unfullscreen if state & Gdk.WindowState.FULLSCREEN else self.win.fullscreen)()
 
-    # Only Hi Hi's own page is shown here. Any other link opens in your browser.
-    def on_policy(self, _view, decision, kind):
+    # Only Hi Hi's own pages are shown here. Any other link opens in your browser.
+    def on_policy(self, view, decision, kind):
         if kind == WebKit.PolicyDecisionType.RESPONSE:
             return False
-        url = decision.get_navigation_action().get_request().get_uri()
-        if kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION and (origin(url) == origin(self.home) or url == "about:blank"):
-            return False
+        action = decision.get_navigation_action()
+        url = action.get_request().get_uri()
+        ours = self.home if view is self.view else self.hihi
+        if kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION:
+            if origin(url) == origin(ours) or url == "about:blank":
+                return False
+            # A video inside an idea's page loads here too. Only what you click goes to the browser.
+            if view is self.ideas and not action.is_user_gesture() and urlsplit(url or "").scheme == "https":
+                return False
         decision.ignore()
         if urlsplit(url or "").scheme == "https":
             Gtk.show_uri_on_window(self.win, url, Gdk.CURRENT_TIME)
@@ -147,29 +230,34 @@ class App(Gtk.Application):
                 menu.remove(item)
         return menu.get_n_items() == 0
 
-    # Loyd stopped or updating: say so, and come back when he does.
-    def on_failed(self, _view, _event, url, error):
+    # Loyd stopped or updating, or Hi Hi out of reach: say so, and come back when it does.
+    def on_failed(self, view, _event, url, error):
         # A page load replaced by another one, or a link sent to the browser, isn't trouble.
         if (error.domain, error.code) in (("WebKitNetworkError", int(WebKit.NetworkError.CANCELLED)),
                                           ("WebKitPolicyError",
                                            int(WebKit.PolicyError.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))):
             return True
-        self.wait()
+        self.wait(view, url)
         return True
 
-    def wait(self):
-        self.view.load_alternate_html(WAITING, self.home, self.home)
-        if not self.retry:
-            self.retry = GLib.timeout_add_seconds(2, self.knock)
+    def wait(self, view, url):
+        home = self.home if view is self.view else self.hihi + IDEAS
+        self.lost[view] = self.home if view is self.view else url or home
+        view.load_alternate_html(WAITING if view is self.view else OFFLINE, home, home)
+        if not self.retry.get(view):
+            self.retry[view] = GLib.timeout_add_seconds(2, self.knock, view)
 
-    def knock(self):
-        u = urlsplit(self.home)
+    def knock(self, view):
+        u = urlsplit(self.home if view is self.view else self.hihi)
         try:
-            Gio.SocketClient(timeout=1).connect_to_host(u.hostname, u.port or 80, None).close()
+            Gio.SocketClient(timeout=1).connect_to_host(u.hostname, u.port or (443 if u.scheme == "https" else 80),
+                                                        None).close()
         except GLib.Error:
             return True
-        self.retry = 0
-        self.reload()
+        self.retry[view] = 0
+        url = self.lost.pop(view, None)
+        if url:
+            view.load_uri(url)
         return False
 
     # the window's size, kept for next time
