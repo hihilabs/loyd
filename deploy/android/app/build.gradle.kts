@@ -16,8 +16,8 @@ android {
         applicationId = "xyz.hihilabs.own"      // its own app: sits beside the hihilabs.xyz one
         minSdk = 26
         targetSdk = 34                          // 35 would draw the page under the status bar
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
     signingConfigs {
         create("release") {
@@ -39,4 +39,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation("com.google.crypto.tink:tink-android:1.16.0")    // HPKE, Ed25519, X25519
 }

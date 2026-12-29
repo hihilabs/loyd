@@ -424,6 +424,25 @@ final class Locked {
         return out;
     }
 
+    private void keepMembers(JSONObject b, JSONArray rows) throws JSONException {
+        JSONArray ids = new JSONArray();
+        for (int i = 0; i < rows.length(); i++) ids.put(rows.getJSONObject(i).getInt("id"));
+        b.put("members", ids);
+    }
+
+    /** The board that is just me and this checked person, made the first time: where one idea for them goes. */
+    String boardFor(int user) throws Exception {
+        if (!trusted(user)) throw new Refused("Check their code first.", 403);
+        sync();
+        for (Board b : boards()) {
+            JSONArray m = board(b.id).optJSONArray("members");
+            if (b.mine && m != null && m.length() == 2 && (m.getInt(0) == user || m.getInt(1) == user)) return b.id;
+        }
+        String id = createBoard(myName() + " and " + person(user).name);
+        invite(id, user);
+        return id;
+    }
+
     /** The owner adds a person they have checked, and hands them every key so they see the history. */
     void invite(String board, int user) throws Exception {
         if (!trusted(user)) throw new Refused("Check their code first.", 403);
@@ -434,8 +453,9 @@ final class Locked {
     /** Gives checked members any board keys they lack. */
     private void handOn(String id) throws Exception {
         JSONObject b = board(id);
-        if (b.getBoolean("needs_rotation") || key(b, b.getInt("epoch")) == null) return;
         JSONArray rows = api("GET", "boards/" + id + "/members", null).getJSONArray("members");
+        keepMembers(b, rows);
+        if (b.getBoolean("needs_rotation") || key(b, b.getInt("epoch")) == null) return;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject m = rows.getJSONObject(i);
             keepPerson(m);

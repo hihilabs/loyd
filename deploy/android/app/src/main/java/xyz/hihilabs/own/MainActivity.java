@@ -90,7 +90,26 @@ public class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putString(KEY, address).apply();
             show(address);
         }));
+        box.addView(button(R.string.boards, this::boards));
         setContentView(box);
+    }
+
+    private void boards() { startActivity(new Intent(this, BoardsActivity.class)); }
+
+    /** myhihi://share?idea=… or ?all=…: the window's Share buttons. The app asks where it goes. */
+    private void share(Uri to) {
+        Intent in = new Intent(this, ShareActivity.class);
+        for (String k : new String[]{ShareActivity.IDEA, ShareActivity.ALL}) {
+            String v = to.getQueryParameter(k);
+            if (v != null) in.putExtra(k, v);
+        }
+        startActivity(in);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) App.run(this, () -> Own.flush(this), left -> { });
     }
 
     private void failed(String address) {
@@ -103,6 +122,7 @@ public class MainActivity extends Activity {
         box.addView(where);
         box.addView(button(R.string.retry, () -> show(address)));
         box.addView(button(R.string.change, () -> ask(address)));
+        box.addView(button(R.string.boards, this::boards));
         setContentView(box);
     }
 
@@ -122,12 +142,17 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
+        s.setUserAgentString(s.getUserAgentString() + " MyHiHi");    // the window offers app sharing
         web.setWebChromeClient(new WebChromeClient());      // so the page's "are you sure?" boxes show
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri to = request.getUrl();
                 if (same(to, home)) return false;
+                if ("myhihi".equals(to.getScheme()) && "share".equals(to.getHost())) {
+                    share(to);
+                    return true;
+                }
                 String scheme = to.getScheme();             // a link elsewhere opens in the browser
                 if ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme)) {
                     try {
@@ -144,7 +169,14 @@ public class MainActivity extends Activity {
                 if (request.isForMainFrame()) view.post(() -> { if (view == web) failed(address); });
             }
         });
-        setContentView(web);
+        LinearLayout frame = new LinearLayout(this);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        frame.setFitsSystemWindows(true);
+        frame.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        Button bar = button(R.string.boards, this::boards);
+        bar.setAllCaps(false);
+        frame.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        setContentView(frame);
         web.loadUrl(address);
     }
 

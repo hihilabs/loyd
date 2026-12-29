@@ -8,4 +8,5 @@
     <string name="failed">Couldn\'t reach that address. Check it, and that Tailscale is on.</string>
     <string name="retry">Try again</string>
     <string name="change">Change address</string>
+    <string name="boards">Locked boards</string>
 </resources>

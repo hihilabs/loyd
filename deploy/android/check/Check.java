@@ -120,5 +120,12 @@ final class Check {
         ok(a2.items(board).size() == 2, "delete syncs");
         a.deleteBoard(board);
         ok(a.boards().isEmpty(), "board deleted");
+        String pair = a.boardFor(b.me());
+        ok(a.boardFor(b.me()).equals(pair) && a.boards().size() == 1, "one board for one person, made once");
+        a.write(pair, "just for you", "", null, "2026-12-29T00:03:00Z");
+        a.flush();
+        b.sync();
+        ok(b.items(pair).get(0).text.equals("just for you"), "they read the one idea");
+        a.deleteBoard(pair);
     }
 }

@@ -3,6 +3,10 @@
 A window onto **your own** Hi Hi (`deploy/standalone`). It asks for your address once and has
 nothing of hihilabs built in: no account, no tracking, one permission (internet).
 
+Also: share text or a link into it from any app, and **locked boards** (`LOCKED_BOARDS.md` in hihi.labs
+`apps/ideas/` is the contract): notes sealed on the phone that the board server cannot read.
+`check/Check.java` runs that code off the phone against a throwaway board server.
+
 ## On your server
 
 ```bash
