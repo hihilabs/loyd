@@ -70,7 +70,8 @@ def _connect(path=None):
     fresh = not os.path.exists(path)
     con = sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
-    con.executescript(_SCHEMA)
+    import ideas                                     # its two tables live in the same file
+    con.executescript(_SCHEMA + ideas.SCHEMA)
     if fresh and os.getenv("LOYD_BRAIN_SEED", "").strip().lower() != "off":
         _seed(con)
     return con
@@ -310,7 +311,7 @@ def _touch(pid):
 
 def export_all():
     out = {"exported": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "format": "loyd-localbrain/1"}
-    for t in ("projects", "memories", "notes", "tasks", "handoffs", "gaps"):
+    for t in ("projects", "memories", "notes", "tasks", "handoffs", "gaps", "ideas", "idea_notes"):
         out[t] = _q(f"SELECT * FROM {t} ORDER BY id")
     return out
 

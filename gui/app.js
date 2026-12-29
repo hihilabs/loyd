@@ -603,6 +603,96 @@ $('add-phone').addEventListener('click', async () => {
   } catch (x) { dialog('Hi Hi on your phone', el('p', { class: 'err' }, x.message)); }
 });
 
+// ── the idea board ───────────────────────────────────────────────────────────
+const VERDICT = { worth: 'Worth doing', maybe: 'Maybe', weak: 'Weak' };
+const STATE = { new: 'New', shelved: 'Shelved', used: 'Used', passed: 'Passed' };
+let openIdea = null, ideaTimer = 0;            // the idea on screen (null: the list)
+
+function board(...kids) {
+  $('board').replaceChildren(...kids.filter(Boolean));
+  if (!$('board').open) $('board').showModal();
+}
+const boardHead = (title, back) => el('div', { class: 'board-head' },
+  back && el('button', { type: 'button', onclick: showIdeas }, 'Back'), el('h2', {}, title),
+  el('button', { type: 'button', onclick: () => $('board').close() }, 'Close'));
+$('board').addEventListener('close', () => { clearTimeout(ideaTimer); openIdea = null; });
+
+async function showIdeas() {
+  clearTimeout(ideaTimer); openIdea = null;
+  let list;
+  try { list = (await api('ideas')).ideas; } catch (x) { return board(boardHead('Ideas'), el('p', { class: 'err' }, x.message)); }
+  const err = el('p', { class: 'err', role: 'alert' });
+  const text = el('textarea', { rows: 3, placeholder: 'A thought, a link, or both', 'aria-label': 'New idea' });
+  const drop = el('form', {}, text, err, el('button', { class: 'go' }, 'Drop it'));
+  drop.addEventListener('submit', async e => {
+    e.preventDefault(); err.textContent = '';
+    const link = (/https?:\/\/\S+/.exec(text.value) || [''])[0];
+    try {
+      const { id } = await api('ideas/add', { link, thought: text.value.replace(link, '').trim() });
+      await api('ideas/check', { id }).catch(() => {});
+      await showIdea(id);
+    } catch (x) { err.textContent = x.message; }
+  });
+  board(boardHead('Ideas'), me.operator && drop,
+    ...list.map(i => el('button', { type: 'button', class: 'idea-row', onclick: () => showIdea(i.id) },
+      el('span', { class: 'nm' }, i.title),
+      el('span', { class: 'meta' }, [i.checking ? 'Checking' : VERDICT[i.verdict], STATE[i.status], i.due && 'Due'].filter(Boolean).join(' · ')))),
+    !list.length && el('p', { class: 'meta' }, 'Nothing here yet. Drop the first one.'));
+}
+
+async function showIdea(id) {
+  clearTimeout(ideaTimer);
+  let i;
+  try { i = await api('idea' + q({ id })); } catch (x) { return board(boardHead('Ideas', true), el('p', { class: 'err' }, x.message)); }
+  const typed = openIdea === id && $('board').querySelector('textarea');
+  const draft = typed ? typed.value : '', focused = typed && document.activeElement === typed;
+  openIdea = id;
+  const err = el('p', { class: 'err', role: 'alert' });
+  const act = async send => {
+    err.textContent = '';
+    try { await send(); await showIdea(id); } catch (x) { err.textContent = x.message; }
+  };
+  const said = (label, text) => text && el('div', {}, el('h3', {}, label), el('p', {}, text));
+  const noteBox = el('textarea', { rows: 2, placeholder: 'Add a note', 'aria-label': 'Add a note', value: draft });
+  const noteForm = el('form', {}, noteBox, el('button', {}, 'Add note'));
+  noteForm.addEventListener('submit', e => { e.preventDefault(); noteBox.value.trim() && act(() => api('ideas/note', { id, text: noteBox.value })).then(() => { const b = $('board').querySelector('textarea'); if (b && !err.textContent) b.value = ''; }); });
+  const revisit = el('input', { type: 'date', value: i.revisit_on, onchange: e => act(() => api('ideas/set', { id, revisit_on: e.target.value })) });
+  const link = /^https?:\/\//.test(i.link) && el('p', {}, el('a', { href: i.link, target: '_blank', rel: 'noopener noreferrer' }, i.link));
+  board(boardHead(i.title, true), link, i.thought && i.thought !== i.title && el('p', {}, i.thought),
+    i.checking ? el('p', { class: 'meta' }, 'Loyd is checking it. This can take a few minutes.') :
+      i.verdict ? el('div', { class: 'card' }, el('b', {}, VERDICT[i.verdict]), el('p', {}, i.summary), said('Why', i.why),
+        said('Not confirmed', i.unsure), said('Plan', i.plan),
+        el('p', { class: 'meta' }, `An opinion from ${i.checked_by}, not a fact check.`)) : null,
+    i.check_note && el('p', { class: 'err' }, i.check_note),
+    el('p', { class: 'meta' }, `Status: ${STATE[i.status]}`),
+    me.operator && el('div', { class: 'quick' },
+      !i.checking && el('button', { type: 'button', onclick: () => act(() => api('ideas/check', { id })) }, i.verdict ? 'Check again' : 'Check it'),
+      i.status !== 'shelved' && el('button', { type: 'button', onclick: () => act(() => api('ideas/set', { id, status: 'shelved' })) }, 'Shelve'),
+      i.status !== 'passed' && el('button', { type: 'button', onclick: () => act(() => api('ideas/set', { id, status: 'passed' })) }, 'Pass'),
+      el('button', { type: 'button', onclick: () => useIdea(i) }, 'Make a task'),
+      el('button', { type: 'button', onclick: () => dialog('Delete this idea?', el('p', {}, 'Its notes go too.'),
+        el('button', { type: 'button', class: 'go', onclick: async () => {
+          $('dialog').close();
+          try { await api('ideas/remove', { id }); showIdeas(); } catch (x) { err.textContent = x.message; }
+        } }, 'Delete')) }, 'Delete')),
+    me.operator && i.status === 'shelved' && el('label', {}, 'Look again on ', revisit),
+    err, el('h3', {}, 'Notes'), ...i.notes.map(n => el('div', { class: 'card' },
+      el('p', {}, n.text), el('p', { class: 'meta' }, `${n.author} ${new Date(n.created * 1000).toLocaleDateString()}`))),
+    me.operator && noteForm);
+  if (focused) noteBox.focus();
+  if (i.checking) ideaTimer = setTimeout(() => openIdea === id && showIdea(id), 4000);
+}
+
+function useIdea(i) {
+  const list = (places.get('local').projects || []).filter(p => p.status === 'active');
+  dialog('Make it a task on', el('div', { class: 'quick' }, ...list.map(p => el('button', { type: 'button', onclick: async () => {
+    $('dialog').close();
+    try { await api('ideas/use', { id: i.id, project: p.id }); loadPlace(places.get('local')); showIdea(i.id); }
+    catch (x) { board(boardHead('Ideas', true), el('p', { class: 'err' }, x.message)); }
+  } }, p.name))), !list.length && el('p', {}, 'Make a project first.'));
+}
+$('show-ideas').addEventListener('click', showIdeas);
+
 // ── phone screens ────────────────────────────────────────────────────────────
 function show(view) { document.body.dataset.view = view; }
 for (const b of $('views').children) b.addEventListener('click', () => show(b.dataset.view));
@@ -612,6 +702,7 @@ async function start() {
   me = await api('me');
   $('signin').hidden = true; $('app').hidden = false;
   $('add-place').hidden = $('add-phone').hidden = !me.operator;
+  $('show-ideas').hidden = !me.ideas;
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;

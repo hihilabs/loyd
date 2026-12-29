@@ -61,6 +61,7 @@ import profiles                                    # noqa: E402
 profiles.apply()                                   # before tools reads the environment
 import audit                                       # noqa: E402
 import hihibrain                                   # noqa: E402
+import ideas                                       # noqa: E402
 import localbrain                                  # noqa: E402
 import tools                                       # noqa: E402
 from loyd_core import LoydAgent, build_system      # noqa: E402
@@ -862,7 +863,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send({
             "user": ident["user"], "operator": ident["operator"], "model": os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
             "gpu": os.getenv("LOYD_GPU_NAME", "") or ("" if os.getenv("LOYD_GPU", "cpu") == "cpu" else os.getenv("LOYD_GPU")),
-            "changes": tools.mode() == "operator",
+            "changes": tools.mode() == "operator", "ideas": localbrain.enabled(),
             "places": [self._place(p) for p in self.server.places.all()]}, extra=extra)
 
     @staticmethod
@@ -934,6 +935,47 @@ class Handler(BaseHTTPRequestHandler):
         with concurrent.futures.ThreadPoolExecutor(4) as ex:
             texts = ex.map(lambda t: p.call(t, {}, f"gui:{ident['user']}", True), have)
             self._send({"parts": [{"name": t, "text": x} for t, x in zip(have, texts)]})
+
+    # the idea board: this box's own, so it needs his own memory
+    def _board(self, ident, write=True):
+        if not localbrain.enabled():
+            raise Oops("The idea board needs Loyd's own memory (LOYD_BRAIN_DB).", 404)
+        if write:
+            self._operator(ident)
+
+    def _ideas(self, ident, fn, write=True):
+        self._board(ident, write)
+        try:
+            return fn()
+        except ValueError as e:                             # ideas.Refused, a bad id, no such project
+            raise Oops(str(e))
+
+    def ideas(self, _q, ident):
+        self._send({"ideas": self._ideas(ident, ideas.board, False)})
+
+    def idea(self, q, ident):
+        self._send(self._ideas(ident, lambda: ideas.get(q.get("id")), False))
+
+    def idea_add(self, b, ident):
+        self._send({"id": self._ideas(ident, lambda: ideas.add(b.get("title"), b.get("thought"), b.get("link")))})
+
+    def idea_set(self, b, ident):
+        self._ideas(ident, lambda: ideas.change(b.get("id"), b))
+        self._send({"ok": True})
+
+    def idea_note(self, b, ident):
+        self._ideas(ident, lambda: ideas.note(b.get("id"), b.get("text"), ident["user"]))
+        self._send({"ok": True})
+
+    def idea_check(self, b, ident):
+        self._send({"started": self._ideas(ident, lambda: ideas.start_check(b.get("id"), Chat.model_lock))})
+
+    def idea_use(self, b, ident):
+        self._send(self._ideas(ident, lambda: ideas.use(b.get("id"), self._pid(b.get("project")))))
+
+    def idea_remove(self, b, ident):
+        self._ideas(ident, lambda: ideas.remove(b.get("id")))
+        self._send({"ok": True})
 
     # Loyd
     def chat(self, b, ident):
@@ -1020,13 +1062,15 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"url": url, "code": code, "qr": qr_image(link)})
 
 
-GETS = {"/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
+GETS = {"/api/ideas": Handler.ideas, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
         "/api/glance": Handler.glance}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
-         "/api/phone": Handler.phone}
+         "/api/phone": Handler.phone, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
+         "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
+         "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove}
 
 
 class Server(ThreadingHTTPServer):
