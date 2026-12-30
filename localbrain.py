@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS handoffs (id INTEGER PRIMARY KEY, project_id INTEGER 
   next TEXT DEFAULT '', created REAL);
 CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY, project_id INTEGER, title TEXT NOT NULL, detail TEXT DEFAULT '',
   status TEXT DEFAULT 'open', created REAL, updated REAL);
+CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, user TEXT NOT NULL, place TEXT NOT NULL, project_id INTEGER,
+  q TEXT NOT NULL, a TEXT DEFAULT '', by TEXT DEFAULT 'Loyd', steps TEXT DEFAULT '[]', cleared INTEGER DEFAULT 0, created REAL,
+  key TEXT DEFAULT '', thread INTEGER, sent INTEGER);
+CREATE INDEX IF NOT EXISTS chats_where ON chats (user, place, project_id, id);
 """
 TASK_STATUSES = ("todo", "doing", "blocked", "done")
 PROJECT_STATUSES = ("active", "paused", "done", "archived")
@@ -71,6 +75,13 @@ def _connect(path=None):
     con = sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
     con.executescript(_SCHEMA)
+    have = {r["name"] for r in con.execute("PRAGMA table_info(chats)")}
+    for col in ("key TEXT DEFAULT ''", "thread INTEGER", "sent INTEGER"):       # a memory file from before 2026-12-28
+        if col.split()[0] not in have:
+            try:
+                con.execute(f"ALTER TABLE chats ADD COLUMN {col}")
+            except sqlite3.OperationalError:            # another program just added it
+                pass
     if fresh and os.getenv("LOYD_BRAIN_SEED", "").strip().lower() != "off":
         _seed(con)
     return con
@@ -313,6 +324,55 @@ def export_all():
     for t in ("projects", "memories", "notes", "tasks", "handoffs", "gaps"):
         out[t] = _q(f"SELECT * FROM {t} ORDER BY id")
     return out
+
+
+# ── what was said in the Hi Hi window (gui.py) ───────────────────────────────
+# Each person's own: none of these is a tool, so no model and no other machine can ask for
+# them. Talk about Hi Hi's projects is also sent to Hi Hi (gui.py, SharedChats). `sent`:
+# NULL stays on this box, 0 waits to be sent, 1 is there, 2 Hi Hi would not take it.
+
+def chat_save(user, place, project_id, q, a, by="Loyd", steps=(), key="", thread=None, sent=None):
+    return _q("INSERT INTO chats (user, place, project_id, q, a, by, steps, created, key, thread, sent) "
+              "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+              (user, place, project_id, q, a or "", by, json.dumps(list(steps)), time.time(), key, thread, sent), write=True)
+
+
+def chat_unsent(user, limit=20):
+    return _q("SELECT * FROM chats WHERE user=? AND sent=0 ORDER BY id LIMIT ?", (user, limit))
+
+
+def chat_sent(rowid, state):
+    _q("UPDATE chats SET sent=? WHERE id=?", (state, rowid), write=True)
+
+
+def _turn(r):
+    return {"id": r["id"], "q": r["q"], "a": r["a"], "by": r["by"], "steps": json.loads(r["steps"] or "[]"),
+            "at": r["created"]}
+
+
+def chat_load(user, place, project_id, limit=30):
+    """The last turns of one terminal, oldest first. `IS` so that no project matches no project."""
+    rows = _q("SELECT * FROM chats WHERE user=? AND place=? AND project_id IS ? AND cleared=0 ORDER BY id DESC LIMIT ?",
+              (user, place, project_id, limit))
+    return [_turn(r) for r in reversed(rows)]
+
+
+def chat_clear(user, place, project_id, forget=False):
+    """Clear hides a terminal's turns (search still finds them); forget deletes them."""
+    where = "WHERE user=? AND place=? AND project_id IS ?"
+    _q((f"DELETE FROM chats {where}" if forget else f"UPDATE chats SET cleared=1 {where}"),
+       (user, place, project_id), write=True)
+
+
+def chat_find(user, words, limit=12):
+    terms = [w for w in str(words or "").split() if w][:6]
+    if not terms:
+        return []
+    like = [f"%{w.replace(chr(92), chr(92) * 2).replace('%', chr(92) + '%').replace('_', chr(92) + '_')}%" for w in terms]
+    sql = " AND ".join([r"(q LIKE ? ESCAPE '\' OR a LIKE ? ESCAPE '\')"] * len(terms))
+    rows = _q(f"SELECT * FROM chats WHERE user=? AND {sql} ORDER BY id DESC LIMIT ?",
+              (user, *[x for t in like for x in (t, t)], limit))
+    return [{**_turn(r), "place": r["place"], "project_id": r["project_id"]} for r in rows]
 
 
 # ── schemas + install ────────────────────────────────────────────────────────

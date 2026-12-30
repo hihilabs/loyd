@@ -20,7 +20,7 @@ def test_unset_means_no_tools(monkeypatch):
 def test_discover_takes_hihilabs_own_schemas_and_only_allowed_tools():
     got = hihibrain.discover(FAKE)
     assert [t["function"]["name"] for t in got] == ["project_brief", "create_project_memory", "log_handoff", "create_task",
-                                                         "calendar_agenda", "project_admin"]  # arm_paid_api, update_task, set_reminder never offered
+                                                         "calendar_agenda", "project_admin", "give_to_loyd"]  # arm_paid_api, update_task, set_reminder never offered
     f = got[0]["function"]
     assert f["description"].startswith("[hihilabs] ") and f["parameters"]["required"] == ["project_id"]
 
@@ -48,7 +48,7 @@ def test_tools_installs_them_for_read_only_users_too_and_audits(monkeypatch, tmp
     tools = importlib.import_module("tools")
     try:
         assert tools.BRAIN_TOOLS == ["project_brief", "create_project_memory", "log_handoff", "create_task", "calendar_agenda",
-                                     "project_admin"]
+                                     "project_admin", "give_to_loyd"]
         assert not (set(tools.BRAIN_TOOLS) & (tools.WRITE_TOOLS | tools.OPERATOR_TOOLS))   # notes are for everyone
         out = tools.execute_tool("log_handoff", {"project_id": 50, "title": "x"}, actor="mcp:geoff", readonly=True)
         assert json.loads(out)["tool"] == "log_handoff"
@@ -91,3 +91,31 @@ def test_the_mcp_server_sends_the_rules(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(loyd_mcp)
+
+
+def test_shared_memory_writes_wait_for_a_person(monkeypatch):
+    import cli
+    import hihibrain
+    monkeypatch.setattr(cli, "HIVE", True)
+    assert all(cli.should_confirm(n, {}) for n in hihibrain.WRITES)
+    assert not cli.should_confirm("project_brief", {"project_id": 1})
+    monkeypatch.setattr(cli, "HIVE", False)
+    assert not cli.should_confirm("create_project_memory", {})
+
+
+def test_the_chat_line_is_its_own_verb_and_never_a_tool(tmp_path):
+    import pytest
+    door = tmp_path / "door.py"
+    door.write_text("import json,os,sys\nd=json.loads(sys.stdin.readline())\nprint('noise')\n"
+                    "if d.get('no'): print(json.dumps({'error':'Project not found'})); sys.exit(0)\n"
+                    "if d.get('old'): print(json.dumps({'error':'unknown verb'})); sys.exit(2)\n"
+                    "print(json.dumps({'argv':sys.argv[1:],'env':os.environ['SSH_ORIGINAL_COMMAND'],'got':d}))\n")
+    cmd = [sys.executable, str(door), "mcp"]
+    assert hihibrain.chats("load", {"project_id": 1}, cmd) == {"argv": ["chat", "load"], "env": "chat load", "got": {"project_id": 1}}
+    with pytest.raises(PermissionError, match="Project not found"):
+        hihibrain.chats("load", {"no": 1}, cmd)
+    with pytest.raises(RuntimeError, match="unknown verb"):
+        hihibrain.chats("load", {"old": 1}, cmd)
+    with pytest.raises(RuntimeError):
+        hihibrain.chats("load", {}, ["/nonexistent/door", "mcp"])
+    assert not [n for n in hihibrain.ALLOWED if "chat" in n]

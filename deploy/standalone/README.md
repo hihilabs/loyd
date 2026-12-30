@@ -88,9 +88,42 @@ uses the browser. Without a desktop:
   knows the open project. `Ctrl+J` or `!` runs a shell command. `/` lists the rest.
 - **Right:** the project's hard stops, tasks, memory and notes.
 
+The window keeps itself up to date while you can see it: this computer every 30 seconds, places
+over the network every 2 to 3 minutes. Sub-projects fold under their parent, which shows their
+numbers with its own. Loyd's answers appear as he writes them, and Stop stops him. A shell command
+on this computer shows its output as it runs; it keeps going if you close the window (not if Loyd
+restarts), and opening the window again picks it back up.
+
+**Shared with your phone:** in a Hi Hi project, what you ask and what Loyd answers goes into the
+project's thread in Hi Hi, the same one the phone app opens, and what was said there shows here.
+Tool output stays on this computer. The window looks for news when you come back to it and every
+3 minutes. If Hi Hi is away, your talk is kept here and sent later. `/clear` starts a new thread on
+both. It needs a Hi Hi with the `chat` door verb. The Hi Hi key acts as one person, so talk is
+shared only when this box has one operator; with more, name the one with `LOYD_GUI_CHATS=<name>`
+(`off` shares nothing).
+
+**What it remembers:** the tabs you had open and what you said to Loyd in each, everywhere else on
+this computer only, in his memory file (`chats` in `LOYD_BRAIN_DB`) and `data/gui-prefs.json`. Each person sees
+only their own. `/clear` starts a terminal fresh, `/find` searches old talk too, and `/forget`
+deletes what was said in that terminal.
+
+**Loyd at work** (under Hi Hi, or `/loyd`) shows what he is doing there by himself: now, next,
+what waits on a person, what he found while idle, and the picker's report when one is ready. It
+needs a Hi Hi that shares `loyd_status` through its brain door. It only shows; you answer on Today.
+
+**Give to Loyd**, beside each open task in a Hi Hi project, hands that task to him; the button then
+says "Loyd has it", and tapping it again takes the task back. If the task doesn't say when it is
+done, the window asks for one line (you can skip it). It won't take a task from another person.
+It needs a Hi Hi that shares `give_to_loyd`, and an operator sign-in.
+
 **Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
 The token is kept in `data/gui-places.json`, readable only by you. Give this window a
 read-only (`r`) token if you only want to look.
+
+**Music (desktop app only):** when something on this computer is playing through the standard
+Linux media controls (Plexamp, a YouTube tab, most players), a small bar appears under the window
+with the song, play and pause, skip and seek. `Ctrl+M` hides it, `F11` fills the screen. It is a
+remote only: no library and no play history.
 
 **On a phone:** run `hihi-window phone` once. It needs Tailscale on this computer and the
 phone, turns on a private https address, and shows a QR code. In Chrome, Add to Home screen
@@ -102,6 +135,24 @@ inside his container, unless `LOYD_REMOTE` points him at a machine. Each command
 own, so full-screen programs (vim, top) don't work. Loyd in the window is always the local
 model, never the cloud. If Hi Hi shows no projects, `LOYD_BRAIN_CMD` isn't set: joining the
 hive as a worker does not share them.
+
+**When Loyd fumbles:** if this computer has Claude Code or OpenCode, buttons under his answer
+hand the question to one of them, with what he already tried; `/claude` and `/opencode` do the
+same. Nothing goes to the cloud until you press. Neither can run or change anything. Claude
+can read files in one folder (`~/Documents`, or `HIHI_HELPERS_DIR`); OpenCode opens no files
+and answers from your question and project notes. Claude
+Code uses your claude.ai plan, OpenCode its free models, OpenCode Go or Ollama; API keys are
+never used. Settings go in `~/.local/share/hihi/helpers.env`; `hihi-helpers check` (in
+`deploy/desktop/`) says what it found. Free OpenCode models may keep what you send them.
+
+**Playing Lysergic:** with the Lysergic synth on this computer, put `LOYD_SYNTH=on` in `.env`,
+run `docker compose up -d`, and open the window from Hi Hi. Then ask Loyd for a sound: "darker",
+"slower, more delay", "a new hard pattern", "load Chrome Squelch", "play it". It works while
+Lysergic is open with its MCP server on (its MCP tab, which also decides what is allowed). Each
+change keeps a restore point, so "undo that" goes back to just before it, including anything you
+turned by hand since; Lysergic's own Undo brings that back. Saving a preset asks you first and never
+overwrites. The synth's token stays on the computer: `deploy/desktop/hihi-synth` reads it and
+passes on only these few actions (`hihi-synth check` says if it works).
 
 ## Let someone audit him
 
@@ -166,6 +217,16 @@ SSH key that only works here, as in `deploy/box/README.md` step 2: put the key a
 `LOYD_REMOTE=root@host.docker.internal` in `.env` and `docker compose up -d`.
 
 He stays read-only unless you set `LOYD_MODE=operator`, and every write asks first.
+
+## Sort Downloads and Desktop (desktop app only)
+
+`hihi-tidy` lists which loose files it would move into `Downloads/Sorted/<kind>/` and
+`Desktop/Sorted/<kind>/`, and changes nothing. `hihi-tidy apply` moves what was listed after
+you say yes; `hihi-tidy undo` puts them back. It never deletes, overwrites a file,
+and leaves folders, links, hidden files, launchers, Ableton sets and the audio beside them,
+project and Syncthing folders, files an app launcher runs, anything that looks like a key, and anything changed in the
+last day. It sorts by fixed rules, not by the model, and runs on your desktop, not in
+Loyd's container.
 
 ## Join the Hi Hi hive (optional)
 

@@ -275,7 +275,7 @@ def test_connecting_a_machine_shows_its_projects(owner, node, tmp_path):
     status, p = add(owner, node)
     assert status == 200 and p["tools"] == 9
     info = owner.get(f"/api/place?place={p['id']}")[1]
-    assert info["projects"] == [{"id": 7, "name": "Far", "status": "active", "client": "Dex", "open": 4, "doing": 1, "blocked": 1}]
+    assert info["projects"] == [{"id": 7, "name": "Far", "status": "active", "client": "Dex", "parent": None, "open": 4, "doing": 1, "blocked": 1}]
     d = owner.get(f"/api/project?place={p['id']}&id=7")[1]
     assert [t["status"] for t in d["tasks"]] == ["doing", "todo"] and [m["title"] for m in d["memory"]] == ["m"]
     assert "nodetoken" not in json.dumps([p, info, d, owner.get("/api/me")[1]])
@@ -344,7 +344,7 @@ def chat(w, on=None, **body):
 
 
 def kinds(events):
-    return [e["kind"] for e in events if e["kind"] != "beat"]
+    return [e["kind"] for e in events if e["kind"] not in ("beat", "delta")]
 
 
 def offered(model):
@@ -424,6 +424,143 @@ def test_the_phone_can_install_it():
         assert os.path.isfile(os.path.join(gui.STATIC, i["src"]))
 
 
+def test_an_answer_arrives_as_it_is_written(owner, monkeypatch):
+    """Pieces reach the page before the answer is whole, and Stop reaches the model."""
+    go, left = threading.Event(), threading.Event()
+
+    class H(Quiet):
+        def do_POST(self):
+            assert self.body()["stream"] is True
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for i in range(400):
+                    self.wfile.write(json.dumps({"message": {"content": f"w{i} "}, "done": False}).encode() + b"\n")
+                    self.wfile.flush()
+                    if i == 1:
+                        assert go.wait(10)
+                    if i > 1:
+                        threading.Event().wait(0.05)
+            except OSError:
+                left.set()
+    srv = serve(H)
+    monkeypatch.setenv("OLLAMA_URL", f"http://127.0.0.1:{srv.server_port}")
+    monkeypatch.setenv("LOYD_LLM_API", "ollama")
+    ids = []
+
+    def on(e):
+        if e["kind"] == "start":
+            ids.append(e["chat"])
+        if e.get("text") == "w1 ":                      # here before the model wrote the rest
+            owner.post("/api/stop", chat=ids[0])
+            go.set()
+    ev = chat(owner, place="local", text="count", on=on)
+    srv.shutdown()
+    assert [e["text"] for e in ev if e["kind"] == "delta"][:2] == ["w0 ", "w1 "]
+    assert "answer" not in kinds(ev) and left.wait(5)
+
+
+def test_what_was_said_is_kept_for_that_person_and_place_only(owner, viewer, model):
+    model.script[:] = [("project_brief", {"project_id": 1}), "It is fine."]
+    chat(owner, place="local", project=1, text="how is 100% of it?")
+    model.script[:] = ["Hello."]
+    chat(owner, place="local", text="hi")
+    turns = owner.get("/api/chats?place=local&project=1")[1]["turns"]
+    assert [(t["q"], t["a"], t["by"], len(t["steps"])) for t in turns] == [("how is 100% of it?", "It is fine.", "Loyd", 1)]
+    assert [t["q"] for t in owner.get("/api/chats?place=local&project=")[1]["turns"]] == ["hi"]
+    assert viewer.get("/api/chats?place=local&project=1")[1]["turns"] == []
+    assert [t["q"] for t in owner.get("/api/chats/find?words=100%25+fine")[1]["turns"]] == ["how is 100% of it?"]
+    assert owner.get("/api/chats/find?words=1000%25")[1]["turns"] == viewer.get("/api/chats/find?words=fine")[1]["turns"] == []
+    viewer.post("/api/chats/clear", place="local", project=1, forget=True)      # not theirs: nothing happens
+    owner.post("/api/chats/clear", place="local", project=1)
+    assert owner.get("/api/chats?place=local&project=1")[1]["turns"] == []
+    assert len(owner.get("/api/chats/find?words=fine")[1]["turns"]) == 1        # cleared, still found
+    owner.post("/api/chats/clear", place="local", project=1, forget=True)
+    assert owner.get("/api/chats/find?words=fine")[1]["turns"] == []            # forgotten
+    assert "chat_find" not in {s["function"]["name"] for s in localbrain.TOOL_SCHEMAS}
+
+
+def test_tabs_are_remembered_per_person(owner, viewer):
+    owner.post("/api/prefs", tabs=[{"place": "local", "project": 1}], open=["local/1"], other="no")
+    owner.post("/api/prefs", seen="2026-12-29")
+    assert owner.get("/api/me")[1]["prefs"] == {"tabs": [{"place": "local", "project": 1}], "open": ["local/1"], "seen": "2026-12-29"}
+    assert viewer.get("/api/me")[1]["prefs"] == {}
+    assert owner.post("/api/prefs", seen="x" * 30000)[0] == 413
+
+
+def test_a_slow_command_shows_its_output_as_it_runs(owner, viewer, monkeypatch):
+    monkeypatch.setattr(gui, "JOB_WAIT_S", 0.2)
+    r = owner.post("/api/shell", place="local", command="echo one; sleep 1; echo two >&2; exit 3", tab="local/1")[1]
+    job = r["job"]
+    a = owner.get(f"/api/job?id={job}&at=0")[1]
+    assert (a["text"], a["done"]) == ("one\n", False)
+    assert owner.get("/api/jobs")[1]["jobs"] == [{"id": job, "tab": "local/1", "command": "echo one; sleep 1; echo two >&2; exit 3"}]
+    assert viewer.get("/api/jobs")[1]["jobs"] == [] and viewer.get(f"/api/job?id={job}&at=0")[0] == 404
+    assert viewer.post("/api/job/stop", id=job)[0] == 404
+    text, at = "", a["at"]
+    while not a["done"]:
+        a = owner.get(f"/api/job?id={job}&at={at}")[1]
+        text, at = text + a["text"], a["at"]
+    assert (text, a["code"], a["stopped"]) == ("two\n", 3, False)
+    assert owner.get("/api/jobs")[1]["jobs"] == []
+
+
+def test_stop_ends_a_command_and_what_it_started(owner, tmp_path, monkeypatch):
+    monkeypatch.setattr(gui, "JOB_WAIT_S", 0.1)
+    mark = tmp_path / "late"
+    monkeypatch.setattr(tools, "_MODE", "operator")
+    job = owner.post("/api/shell", place="local", command=f"(sleep 3; touch {mark}) & sleep 30", confirmed=True)[1]["job"]
+    owner.post("/api/job/stop", id=job)
+    a = owner.get(f"/api/job?id={job}&at=0")[1]
+    assert a["done"] and a["stopped"] and a["code"] != 0
+    threading.Event().wait(3.2)
+    assert not mark.exists()
+
+
+def test_a_long_output_keeps_its_end(monkeypatch):
+    monkeypatch.setattr(gui, "JOB_KEEP", 1000)
+    proc, no = tools.shell_start("seq 1 5000")
+    assert no is None
+    job = gui.Job(proc, "andrew", "", "seq")
+    while not (r := job.since(0, 5))["done"]:
+        pass
+    assert r["text"].endswith("5000\n") and r["missed"] > 0 and len(r["text"]) <= 1250
+
+
+def test_loyd_at_work_comes_from_hi_hi_once_a_minute(owner, server, monkeypatch):
+    assert owner.get("/api/loyd")[1] == {"here": False}
+    asked = []
+    monkeypatch.setattr(gui.hihibrain, "command", lambda: ["door"])
+    monkeypatch.setattr(gui.HiHi, "call", lambda self, name, args, actor, ro: asked.append((name, ro)) or '{"mode": "shadow"}')
+    for _ in range(3):
+        assert owner.get("/api/loyd")[1] == {"here": True, "mode": "shadow"}
+    assert asked == [("loyd_status", True)]
+    server.at_work.at = 0
+    monkeypatch.setattr(gui.HiHi, "call", lambda *a: '{"error": "unknown tool"}')
+    assert owner.get("/api/loyd")[1] == {"here": True, "error": "unknown tool"}
+
+
+def test_a_person_gives_loyd_a_task_and_a_viewer_cannot(owner, viewer, server, monkeypatch):
+    got = []
+    monkeypatch.setattr(gui.hihibrain, "command", lambda: ["door"])
+
+    def door(name, args, cmd=None):
+        got.append((name, args))
+        if name == "get_project":
+            return '{"id": 5, "name": "P", "tasks": [{"id": 9, "title": "t", "with_loyd": true}, {"id": 8, "title": "old"}]}'
+        return '{"with_loyd": true, "next": "Loyd has it."}'
+    monkeypatch.setattr(gui.hihibrain, "call", door)
+    server.at_work.at = 99.0
+    r = owner.post("/api/tool", place="hihi", name="give_to_loyd", args={"task_id": 9})[1]
+    assert "confirm" not in r and '"with_loyd": true' in r["text"]                 # the tap is the yes
+    assert got == [("give_to_loyd", {"task_id": 9})] and server.at_work.at == 0    # "Next" is asked again
+    assert viewer.post("/api/tool", place="hihi", name="give_to_loyd", args={"task_id": 9})[1]["text"].startswith("DENIED: give_to_loyd sets Loyd to work")
+    assert len(got) == 1
+    d = owner.get("/api/project?place=hihi&id=5")[1]
+    assert {t["id"]: t["loyd"] for t in d["tasks"]} == {9: True, 8: None} and "give_to_loyd" in d["can"]
+    assert "update_task" not in d["can"]
+
+
 # ── the page ─────────────────────────────────────────────────────────────────
 
 def test_the_page_never_turns_text_into_html():
@@ -444,3 +581,101 @@ def test_the_stack_and_the_image_carry_the_window():
         assert '"127.0.0.1:${LOYD_GUI_PORT:-8849}:8849"' in f.read()        # never on the network by itself
     with open(os.path.join(ROOT, "Dockerfile")) as f:
         assert "COPY gui ./gui" in f.read()
+
+
+# ── talk shared with Hi Hi, so the phone shows it (2026-12-28) ───────────────
+
+@pytest.fixture
+def hive(monkeypatch):
+    """Hi Hi's chat threads, faked at the door. `away` makes it stop answering."""
+    class Hive:
+        away, refuse, saved, fresh = False, False, [], 0
+
+        def chats(self, what, data, cmd=None):
+            if self.away:
+                raise RuntimeError("away")
+            if what == "save":
+                if self.refuse:
+                    raise PermissionError("Project not found")
+                if data["key"] not in {d["key"] for d in self.saved}:
+                    self.saved.append(data)
+                return {"thread": 9, "saved": True}
+            if what == "fresh":
+                self.fresh += 1
+                return {"thread": 10, "turns": []}
+            return {"thread": 9, "turns": [{"q": "from the phone", "a": "yes", "by": "Loyd", "at": 1, "in": "", "n": 2, "key": ""}]}
+    h = Hive()
+    h.saved = []
+    monkeypatch.setenv("LOYD_BRAIN_CMD", "door mcp")
+    monkeypatch.setattr(gui.hihibrain, "chats", h.chats)
+    monkeypatch.setattr(gui.hihibrain, "discover", lambda cmd=None: [])
+    monkeypatch.setattr(gui.hihibrain, "call", lambda name, args, cmd=None: json.dumps(
+        {"id": 142, "name": "iChunez", "project": "iChunez", "tasks": [], "memory": []}))
+    return h
+
+
+def until(fn):
+    for _ in range(100):
+        if fn():
+            return True
+        threading.Event().wait(0.05)
+    return False
+
+
+def test_talk_in_a_hi_hi_project_reaches_the_phones_thread(owner, viewer, model, hive):
+    model.script[:] = ["The releases page."]
+    ev = chat(owner, place="hihi", project=142, text="what is next?", thread=9)
+    assert until(lambda: hive.saved)
+    assert hive.saved == [{"project_id": 142, "thread": 9, "key": ev[0]["chat"], "q": "what is next?", "a": "The releases page.", "by": "Loyd"}]
+    got = owner.get("/api/chats?place=hihi&project=142")[1]
+    assert got["shared"] is True and got["thread"] == 9 and got["turns"][0]["q"] == "from the phone"
+    model.script[:] = ["Fine."]
+    chat(owner, place="local", text="this box only")            # never leaves
+    model.script[:] = ["Hello."]
+    chat(viewer, place="hihi", project=142, text="not the key's person")
+    assert viewer.get("/api/chats?place=hihi&project=142")[1].get("shared") is None
+    assert len(hive.saved) == 1
+
+
+def test_what_is_said_while_hi_hi_is_away_is_kept_and_sent_later(owner, model, hive):
+    hive.away = True
+    model.script[:] = ["One.", "Two."]
+    chat(owner, place="hihi", project=142, text="first")
+    chat(owner, place="hihi", project=142, text="second")
+    got = owner.get("/api/chats?place=hihi&project=142")[1]
+    assert got["shared"] is False and [t["q"] for t in got["turns"]] == ["first", "second"]
+    assert owner.post("/api/chats/clear", place="hihi", project=142)[0] == 502       # nothing cleared
+    hive.away = False
+    owner.get("/api/chats?place=hihi&project=142")
+    assert [d["q"] for d in hive.saved] == ["first", "second"]
+    assert owner.post("/api/chats/clear", place="hihi", project=142)[1]["thread"] == 10 and hive.fresh == 1
+    hive.refuse = True                                          # a "no" is not tried forever
+    model.script[:] = ["Three."]
+    chat(owner, place="hihi", project=142, text="third")
+    assert until(lambda: not localbrain.chat_unsent("binsky") and not localbrain.chat_unsent("andrew"))
+
+
+def test_whose_talk_is_shared(monkeypatch, hive, tmp_path):
+    monkeypatch.setenv("LOYD_BRAIN_DB", str(tmp_path / "b.db"))
+    place, me = gui.HiHi(), {"user": "a", "operator": True}
+    monkeypatch.setenv("LOYD_MCP_TOKENS", "a:o:t1,b:r:t2")
+    assert gui.SharedChats.on(place, me) and not gui.SharedChats.on(place, {"user": "b", "operator": False})
+    monkeypatch.setenv("LOYD_MCP_TOKENS", "a:o:t1,c:o:t2")      # two operators, one key: nobody, unless named
+    assert not gui.SharedChats.on(place, me)
+    monkeypatch.setenv("LOYD_GUI_CHATS", "a")
+    assert gui.SharedChats.on(place, me) and not gui.SharedChats.on(place, {"user": "c", "operator": True})
+    monkeypatch.setenv("LOYD_GUI_CHATS", "off")
+    assert not gui.SharedChats.on(place, me)
+
+
+def test_an_older_memory_file_gains_the_new_columns_and_shares_nothing_old(monkeypatch, tmp_path):
+    import sqlite3
+    db = str(tmp_path / "old.db")
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE chats (id INTEGER PRIMARY KEY, user TEXT NOT NULL, place TEXT NOT NULL, project_id INTEGER, q TEXT NOT NULL, "
+                "a TEXT DEFAULT '', by TEXT DEFAULT 'Loyd', steps TEXT DEFAULT '[]', cleared INTEGER DEFAULT 0, created REAL)")
+    con.execute("INSERT INTO chats (user, place, project_id, q, a, created) VALUES ('a','hihi',142,'old','talk',1)")
+    con.commit()
+    con.close()
+    monkeypatch.setenv("LOYD_BRAIN_DB", db)
+    assert [t["q"] for t in localbrain.chat_load("a", "hihi", 142)] == ["old"] and localbrain.chat_unsent("a") == []

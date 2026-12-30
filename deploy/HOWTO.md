@@ -73,7 +73,9 @@ free port, starts him and downloads his model. After that, every click opens the
 ## The window (and your phone)
 
 `w` in the Hi Hi menu, or **Hi Hi Window** in the app grid, opens your projects, a terminal and Loyd in one window. On an
-Ubuntu desktop it is an app of its own and needs no browser. To
+Ubuntu desktop it is an app of its own and needs no browser. F11 fills
+the screen. When music is playing on the computer, the app shows a small bar to pause, skip
+and seek it. To
 have the same on your phone, pick `p` (or run `hihi-window phone`) and point the phone's camera at the
 code. It uses Tailscale, so only your own devices can reach it.
 

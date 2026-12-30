@@ -40,6 +40,8 @@ let me = null;
 const places = new Map();       // id -> {id, name, kind, acts, state, projects, shell, glance, can, error}
 const sessions = new Map();     // key -> a terminal: one per project, or per machine
 let cur = null, showAll = false;
+let unfolded = new Set(), seen = '';        // groups left open, and the last report read: kept on the computer
+let work = null;                            // what Loyd is doing by himself in Hi Hi
 
 // ── signing in ───────────────────────────────────────────────────────────────
 function showSignIn(err = '') {
@@ -60,13 +62,55 @@ $('signin-form').addEventListener('submit', async e => {
 $('signout').addEventListener('click', async () => { await api('logout', {}).catch(() => {}); location.replace('/'); });
 
 // ── places and projects (left) ───────────────────────────────────────────────
-async function loadPlace(p) {
-  p.state = 'busy'; drawPlaces();
+async function loadPlace(p, quiet = false) {
+  if (p.loading) return;
+  p.loading = true;
+  if (!quiet) { p.state = 'busy'; drawPlaces(); }
+  const was = JSON.stringify([p.state, p.error, p.projects]), old = new Map((p.projects || []).map(x => [x.id, x]));
   try {
     Object.assign(p, await api('place' + q({ place: p.id })), { state: 'up', error: '' });
+    // A project whose counts moved since the last look lights up for a moment.
+    if (quiet) for (const x of p.projects) { const o = old.get(x.id); x.moved = !o || o.open !== x.open || o.blocked !== x.blocked || o.doing !== x.doing; }
   } catch (x) { p.state = 'down'; p.error = x.message; }
-  drawPlaces(); drawStatus();
-  if (cur && cur.place === p.id) { drawMode(); if (!cur.project) drawDetail(); }
+  p.loading = false; p.at = Date.now();
+  if (places.get(p.id) !== p) return;
+  const fresh = JSON.stringify([p.state, p.error, p.projects]) !== was;
+  if (!quiet || fresh) drawPlaces();
+  drawStatus();
+  if (cur && cur.place === p.id && (!quiet || fresh)) { drawMode(); if (!cur.project) drawDetail(); }
+}
+
+// The window keeps itself up to date while you can see it: this computer often, places
+// over the network less often. Nothing is asked for while it is hidden.
+const EVERY = { local: 30e3, hive: 180e3, node: 120e3 };
+function hum(back) {
+  if (document.hidden || !me || $('app').hidden) return;
+  for (const p of places.values()) if (p.at && Date.now() - p.at > EVERY[p.kind]) loadPlace(p, true);
+  if (cur && cur.project && !cur.busy && cur.infoAt && Date.now() - cur.infoAt > EVERY[(places.get(cur.place) || {}).kind]) refreshProject(cur, true);
+  if (work && work.here && Date.now() - work.at > EVERY.hive) loadWork();
+  if (cur && cur.shared && Date.now() - cur.heardAt > (back === true ? 20e3 : EVERY.hive)) hear(cur);
+}
+setInterval(hum, 10e3);
+document.addEventListener('visibilitychange', () => hum(true));
+
+let keepTimer = 0;
+function keep() {                       // tabs and open groups, saved a moment after the last change
+  clearTimeout(keepTimer);
+  keepTimer = setTimeout(() => api('prefs', { open: [...unfolded].slice(0, 200), seen,
+    tabs: [...sessions.values()].slice(-20).map(s => ({ place: s.place, project: s.project, title: s.title, cwd: s.cwd, on: s === cur })) }).catch(() => {}), 600);
+}
+
+// Projects under their parent. Folded, a parent shows its children's numbers with its own.
+function tree(all, shown) {
+  const byId = new Map(all.map(x => [x.id, x])), want = new Set(shown.map(x => x.id)), kids = new Map(), roots = [];
+  for (const x of shown) {
+    let up = x.parent, hops = 0;
+    while (up && !want.has(up) && byId.has(up) && hops++ < 9) up = byId.get(up).parent;     // a hidden parent is skipped over
+    if (up && want.has(up) && up !== x.id) kids.set(up, [...(kids.get(up) || []), x]); else roots.push(x);
+  }
+  const sum = x => (kids.get(x.id) || []).reduce((n, k) => { const s = sum(k); return { open: n.open + s.open, blocked: n.blocked + s.blocked, n: n.n + s.n + 1 }; },
+    { open: x.open, blocked: x.blocked, n: 0 });
+  return { roots, kids, sum };
 }
 
 function drawPlaces() {
@@ -87,38 +131,111 @@ function drawPlaces() {
       p.state === 'up' && !shown.length && el('div', { class: 'place-msg' },
         want ? 'No match here.' : all.length ? 'No active projects. All shows the rest.' :
           p.can && p.can.length ? 'No projects yet.' : 'Shares its tools, not its projects.'),
-      ...shown.map(x => el('button', { type: 'button', title: x.client ? `${x.name} (${x.client})` : x.name,
-        class: 'proj' + (here && cur.project === x.id ? ' on' : '') + (x.status !== 'active' ? ' quiet' : ''),
-        onclick: () => { open(p.id, x); show('term'); } },
-        el('span', { class: 'nm' }, x.name),
-        x.blocked > 0 && el('span', { class: 'ct blocked', title: `${x.blocked} blocked` }, '!' + x.blocked),
-        x.open > 0 && el('span', { class: 'ct', title: `${x.open} open` }, String(x.open)))));
+      p.kind === 'hive' && p.state !== 'down' && work && work.here && workRow(here),
+      ...drawTree(p, all, shown, here, want));
   }));
   box.scrollTop = top;
 }
+function drawTree(p, all, shown, here, want) {
+  const t = tree(all, shown), out = [];
+  const add = (x, depth) => {
+    const kids = t.kids.get(x.id) || [], key = `${p.id}/${x.id}`, isOpen = !!want || unfolded.has(key), n = isOpen ? x : t.sum(x);
+    const b = el('button', { type: 'button', title: x.client ? `${x.name} (${x.client})` : x.name,
+      class: 'proj' + (here && cur.project === x.id ? ' on' : '') + (x.status !== 'active' ? ' quiet' : '') + (x.moved ? ' moved' : ''),
+      onclick: () => { open(p.id, x); show('term'); } },
+      el('span', { class: 'nm' }, x.name),
+      n.blocked > 0 && el('span', { class: 'ct blocked', title: `${n.blocked} blocked` }, '!' + n.blocked),
+      n.open > 0 && el('span', { class: 'ct', title: `${n.open} open` }, String(n.open)));
+    x.moved = false;                    // once is enough
+    out.push(el('div', { class: `branch d${Math.min(depth, 4)}` },
+      kids.length ? el('button', { type: 'button', class: 'fold', 'aria-expanded': String(isOpen), disabled: !!want,
+        'aria-label': `${isOpen ? 'Fold' : 'Unfold'} ${x.name}, ${kids.length} inside`,
+        onclick: () => { if (unfolded.has(key)) unfolded.delete(key); else unfolded.add(key); keep(); drawPlaces(); } }, isOpen ? '▾' : '▸')
+        : el('span', { class: 'fold' }), b));
+    if (isOpen) kids.forEach(k => add(k, depth + 1));
+  };
+  t.roots.forEach(x => add(x, 0));
+  return out;
+}
+
+// ── Loyd at work, by himself, in Hi Hi ───────────────────────────────────────
+const ago = iso => {
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  return !iso || isNaN(m) ? '' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
+const reportNew = () => !!(work && work.report && work.report.ready && seen !== work.report.day);
+async function loadWork() {
+  try { work = { ...await api('loyd'), at: Date.now() }; } catch { if (work) work.at = Date.now(); return; }
+  drawPlaces(); drawStatus();
+  if (cur && cur.work) drawDetail();
+  if (reportNew() && !loadWork.told) {
+    loadWork.told = true;
+    row(cur, 'news', el('b', {}, 'Loyd\'s picker report is ready.'), ' ', el('button', { type: 'button', onclick: openWork }, 'Read it'));
+  }
+}
+function openWork() {
+  const p = [...places.values()].find(x => x.kind === 'hive');
+  if (!p) return;
+  open(p.id); cur.work = true; drawPlaces(); drawDetail(); show('detail');
+}
+function workRow(here) {
+  const n = work.waiting_on_a_person ? work.waiting_on_a_person.calls : 0;
+  return el('div', { class: 'branch d0' }, el('span', { class: 'fold' }),
+    el('button', { type: 'button', class: 'proj work' + (here && !cur.project && cur.work ? ' on' : ''), title: 'What Loyd is doing by himself', onclick: openWork },
+      el('span', { class: 'nm' }, (work.now ? '● ' : '') + 'Loyd at work'),
+      reportNew() && el('span', { class: 'ct news' }, 'report'), n > 0 && el('span', { class: 'ct blocked', title: `${n} wait for a person` }, '?' + n)));
+}
+function drawWork(box) {
+  const w = work, link = (url, text) => url && /^https:\/\//.test(url) ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : text;
+  if (w.error) return box.replaceChildren(el('h2', {}, 'Loyd at work'), el('p', { class: 'desc' }, 'Hi Hi can\'t say yet what Loyd is doing. It may need its next update.'), el('p', { class: 'meta' }, w.error));
+  const acted = r => (r.lines || []).find(l => /^the run acted on/.test(l));
+  const item = r => el('div', { class: 'card' }, el('p', {}, r.mode === 'shadow' && r.kind === 'item' ? (acted(r) || '').replace('the run acted on:', 'Loyd acted on') : r.label),
+    r.mode === 'shadow' && r.kind === 'item' && el('p', { class: 'meta' }, `Code would have picked ${r.label}`),
+    r.mode !== 'shadow' && r.reason && el('p', { class: 'meta' }, r.reason), el('p', { class: 'meta' }, `${r.mode === 'shadow' ? '' : r.result_label + ' · '}${ago(r.finished || r.since)}`));
+  const report = w.report && el('details', { class: 'card report', open: reportNew() }, el('summary', {}, w.report.ready ? 'Picker report' : 'Picker report (still gathering)'),
+    el('pre', {}, (w.report.lines || []).join('\n')), reportNew() && el('button', { type: 'button', class: 'go', onclick: () => { seen = w.report.day; keep(); drawPlaces(); drawDetail(); } }, 'Got it'));
+  box.replaceChildren(...[el('h2', {}, 'Loyd at work'),
+    el('p', { class: 'meta' }, { shadow: 'Shadow mode: Loyd still chooses for himself, and code notes what it would have picked.', on: 'Code picks his next task.', off: 'The picker is off.' }[w.mode] || ''),
+    reportNew() && report,
+    el('h3', {}, 'Now'), w.now ? item(w.now) : el('p', { class: 'meta' }, `Resting.${w.last ? ' Last run ' + ago(w.last.finished) + '.' : ''}`),
+    el('h3', {}, 'Needs you'), ...(w.calls || []).map(c => el('div', { class: 'card' }, el('p', {}, c.question), el('p', { class: 'meta' }, `${c.project} · ${c.who} · ${ago(c.since)}`))),
+    (w.calls || []).length ? el('p', {}, link(w.today_url, 'Answer them on Today')) : el('p', { class: 'meta' }, 'Nothing.'),
+    el('h3', {}, 'Next'), ...(w.next || []).map(n => el('div', { class: 'card' }, el('p', {}, link(n.url, `#${n.task_id}`), ` ${n.title}`), el('p', { class: 'meta' }, `${n.project} · ${n.why}`))),
+    !(w.next || []).length && el('p', { class: 'meta' }, 'Nothing he can pick.'),
+    w.parked > 0 && el('p', { class: 'meta' }, `${w.parked} more wait on a person or are in the code lane.`),
+    el('h3', {}, 'Last 24 hours'), ...(w.recent || []).map(item), !(w.recent || []).length && el('p', { class: 'meta' }, 'Nothing yet.'),
+    (w.idle || []).length > 0 && el('h3', {}, 'Found while idle'), ...(w.idle || []).map(i => el('details', { class: 'card' }, el('summary', {}, `${i.job}: ${i.found}`),
+      el('p', { class: 'meta' }, ago(i.at)), ...i.lines.map(l => el('p', {}, l)))),
+    !reportNew() && el('h3', {}, 'Report'), !reportNew() && report].filter(Boolean));
+}
+
 $('filter').addEventListener('input', drawPlaces);
 $('show-all').addEventListener('click', () => {
   showAll = !showAll; $('show-all').setAttribute('aria-pressed', showAll); drawPlaces();
 });
 
 // ── terminals (middle) ───────────────────────────────────────────────────────
-function open(placeId, project = null) {
+function open(placeId, project = null, later = false) {
   const key = placeId + '/' + (project ? project.id : '');
   let s = sessions.get(key);
   const p = places.get(placeId);
   if (!s) {
     s = { key, place: placeId, project: project && project.id, title: project ? project.name : p.name, mode: 'loyd',
-      cwd: '', past: [], at: 0, draft: '', chat: null, turns: [], info: null,
+      cwd: (project && project.cwd) || '', past: [], at: 0, draft: '', chat: null, turns: [], keys: new Set(), info: null,
       screen: el('div', { class: 'screen', tabIndex: 0, role: 'log' }) };
     sessions.set(key, s);
     $('screens').append(s.screen);
     welcome(s, p);
+    recall(s);
   }
+  s.work = false;
   if (cur && cur !== s) cur.draft = $('input').value;
   cur = s;
   $('input').value = s.draft;
   for (const o of sessions.values()) o.screen.hidden = o !== s;
-  drawPlaces(); drawTabs(); drawMode(); drawStatus(); grow();
+  drawPlaces(); drawTabs(); drawMode(); drawStatus(); grow(); keep();
+  if (later) return;                    // a tab put back at the start: it loads when you look at it
+  if (s.shared && Date.now() - s.heardAt > 60e3) hear(s);
   if (s.project) refreshProject(s); else drawDetail();
   if (!phone.matches) $('input').focus();
   s.screen.scrollTop = s.screen.scrollHeight;
@@ -131,15 +248,69 @@ function welcome(s, p) {
   row(s, 'note', about + '\nType to ask him. Type / for commands.');
 }
 
+// What was said here before. The last few open, the rest folded away. In a Hi Hi project it is
+// the same thread the phone shows (shared); anywhere else it is this computer's own.
+const elsewhere = (s, t) => s.shared && t.in !== 'window';
+const drawTurn = (s, t, old = ' old') => [t.q && el('div', { class: 'row you' + old }, el('span', { class: 'p' }, '> '), t.q),
+  el('div', { class: 'row ans' + old }, (t.by !== 'Loyd' || elsewhere(s, t)) && el('p', { class: 'meta' }, elsewhere(s, t) ? `${t.by} in Hi Hi` : t.by),
+    ...(t.a ? prose(t.a) : [el('p', { class: 'meta' }, '(no answer)')]))].filter(Boolean);
+async function recall(s) {
+  if (!me.keeps) return;
+  let r;
+  s.heardAt = Date.now();
+  try { r = await api('chats' + q({ place: s.place, project: s.project ?? '' })); } catch { return; }
+  const turns = r.turns;
+  heard(s, r);
+  if (!turns.length || s.turns.length) return;
+  const top = s.screen.firstElementChild, put = n => { if (top) top.after(n); else s.screen.prepend(n); };
+  const early = turns.slice(0, -3), late = turns.slice(-3), last = `Last spoke ${ago(turns[turns.length - 1].at * 1000)}.`;
+  put(el('div', { class: 'recall' }, early.length > 0 && el('details', { class: 'row note' }, el('summary', {}, `${early.length} earlier`), ...early.flatMap(t => drawTurn(s, t))),
+    ...late.flatMap(t => drawTurn(s, t)), el('div', { class: 'row note' }, r.shared ? `${last} Shared with your phone. /clear starts fresh on both.` :
+      r.shared === false ? `${last} Hi Hi isn't answering, so this is only what was said on this computer.` : `${last} /clear starts fresh.`)));
+  s.turns = turns.slice(-4); s.lastQ = turns[turns.length - 1].q;
+  s.past = [...turns.map(t => t.q).filter(Boolean), ...s.past]; s.at = s.past.length;
+  s.screen.scrollTop = s.screen.scrollHeight;
+}
+
+function heard(s, r) {
+  if (r.shared === undefined) return;
+  s.shared = true;                      // even while Hi Hi is away: it is asked again later
+  if (!r.shared) return;
+  s.thread = r.thread; s.lastN = Math.max(s.lastN || 0, ...r.turns.map(t => t.n));
+}
+
+// Said on the phone since: put under what is here. Your own words from this window are known by key.
+async function hear(s) {
+  if (s.busy || s.hearing) return;
+  s.hearing = true; s.heardAt = Date.now();
+  let r;
+  try { r = await api('chats' + q({ place: s.place, project: s.project ?? '' })); } catch { return; } finally { s.hearing = false; }
+  if (!r.shared || s.gone) return;
+  if (s.busy) { s.heardAt = 0; return; }                     // you asked meanwhile: look again after
+  const moved = s.thread && r.thread && r.thread !== s.thread;
+  const fresh = r.turns.filter(t => t.n > (s.lastN || 0) && !s.keys.has(t.key) && t.a);
+  const waiting = r.turns.some(t => t.n > (s.lastN || 0) && !t.a);
+  if (moved) { row(s, 'note', 'A new thread was started on your phone or in Hi Hi. Going on from there.'); s.turns = r.turns.filter(t => t.a).slice(-4); }
+  heard(s, waiting ? { ...r, turns: r.turns.filter(t => t.a) } : r);     // Hi Hi is still answering that one
+  if (!fresh.length) return;
+  const low = s.screen.scrollHeight - s.screen.scrollTop - s.screen.clientHeight < 60;
+  for (const t of fresh) s.screen.append(...drawTurn(s, t, ''));
+  if (!moved) s.turns.push(...fresh);
+  if (low) s.screen.scrollTop = s.screen.scrollHeight;
+}
+
 function closeTab(s) {
   if (s.chat) api('stop', { chat: s.chat }).catch(() => {});
+  if (s.job) api('job/stop', { id: s.job }).catch(() => {});
+  s.gone = true;
   s.screen.remove(); sessions.delete(s.key);
   if (cur === s) {
     cur = null; $('input').value = '';
     const next = [...sessions.values()].pop();
-    if (next) { const p = places.get(next.place); open(next.place, next.project ? { id: next.project, name: next.title } : null, p); }
+    if (next) { open(next.place, next.project ? { id: next.project, name: next.title } : null); }
     else open('local');
   } else drawTabs();
+  keep();
 }
 
 function drawTabs() {
@@ -234,18 +405,52 @@ function askFirst(s, c, title) {
 
 async function runShell(s, command) {
   busy(s, true, 'Running');
+  const tab = s.key;
   try {
-    let r = await api('shell', { place: s.place, command, cwd: s.cwd });
+    let r = await api('shell', { place: s.place, command, cwd: s.cwd, tab });
     if (r.confirm) {
       busy(s, false);
       if (!await askFirst(s, r.confirm)) return;
       busy(s, true, 'Running');
-      r = await api('shell', { place: s.place, command, cwd: s.cwd, confirmed: true });
+      r = await api('shell', { place: s.place, command, cwd: s.cwd, tab, confirmed: true });
     }
-    if (r.cwd) { s.cwd = r.cwd; drawStatus(); }
+    if (r.job) return await follow(s, r.job);
+    if (r.cwd) { s.cwd = r.cwd; drawStatus(); keep(); }
     busy(s, false);
     if (r.text) out(s, r.text); else if (r.cwd) row(s, 'note', r.cwd);
   } catch (x) { busy(s, false); row(s, 'bad', x.message); }
+}
+
+// A command that takes a while: its output arrives as it is written, and Stop ends it. It
+// keeps going if the window closes; opening the window again picks it back up.
+async function follow(s, id) {
+  s.job = id;
+  if (!s.busy) busy(s, true, 'Running');
+  const n = row(s, 'out live'), text = document.createTextNode(''); n.append(text);
+  let at = 0, last = null, fails = 0;
+  while (!s.gone) {
+    try { last = await api('job' + q({ id, at })); fails = 0; } catch (x) {
+      if (++fails > 5 || /isn't running any more/.test(x.message)) { row(s, 'bad', x.message); break; }
+      await new Promise(r => setTimeout(r, 2000)); continue;
+    }
+    if (last.text) {
+      const low = s.screen.scrollHeight - s.screen.scrollTop - s.screen.clientHeight < 60;
+      // A lone \r redraws the line (progress bars): keep only what it was redrawn to.
+      let all = text.data + last.text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r\n/g, '\n');
+      const cut = all.lastIndexOf('\n', text.data.length - 1) + 1;
+      all = all.slice(0, cut) + all.slice(cut).replace(/[^\n]*\r(?=[^\n])/g, '');
+      text.data = all.length > 400000 ? all.slice(-300000) : all;
+      if (low) s.screen.scrollTop = s.screen.scrollHeight;
+    }
+    at = last.at;
+    if (last.done) break;
+  }
+  s.job = null; busy(s, false);
+  if (last && last.done) {
+    if (!text.data) n.remove();
+    if (last.stopped) row(s, 'note', 'Stopped.'); else if (last.code) row(s, 'bad', `Ended with code ${last.code} after ${last.for} s.`);
+    else row(s, 'note', `Done in ${last.for} s.`);
+  }
 }
 
 async function runTool(s, name, args) {
@@ -263,17 +468,26 @@ async function runTool(s, name, args) {
   } catch (x) { busy(s, false); row(s, 'bad', x.message); return null; }
 }
 
-async function askLoyd(s, text) {
-  busy(s, true, 'Loyd is thinking');
-  let answer = null;
+// Loyd by default; `who` is a stand-in from me.helpers, asked for by hand when he fumbles.
+async function askLoyd(s, text, who = null) {
+  const by = who ? who.name : 'Loyd';
+  busy(s, true, `${by} is thinking`);
+  let answer = null, stopped = false;
+  const steps = [];
+  if (!who) s.lastQ = text;
   s.abort = new AbortController();
   try {
     const r = await fetch('/api/chat', { method: 'POST', signal: s.abort.signal, headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' },
-      body: JSON.stringify({ place: s.place, project: s.project, text, history: s.turns.slice(-3) }) });
+      body: JSON.stringify({ place: s.place, project: s.project, text, who: who && who.id, history: s.turns.slice(-4), thread: s.thread }) });
     if (r.status === 401) { showSignIn(); return; }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Hi Hi answered ${r.status}.`);
     const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buf = '', tool = null;
+    let buf = '', tool = null, live = null, said = '', due = 0;
+    // The answer as it is written. If it turns out to lead into a tool, it goes again.
+    const paint = () => { due = 0; if (!live) return;
+      const low = s.screen.scrollHeight - s.screen.scrollTop - s.screen.clientHeight < 60;
+      live.replaceChildren(...prose(said)); if (low) s.screen.scrollTop = s.screen.scrollHeight; };
+    const drop = () => { if (live) live.remove(); live = null; said = ''; };
     for (;;) {
       const { value, done } = await rd.read();
       if (done) break;
@@ -281,25 +495,48 @@ async function askLoyd(s, text) {
       const lines = buf.split('\n'); buf = lines.pop();
       for (const l of lines) {
         const ev = JSON.parse(l);
-        if (ev.kind === 'start') s.chat = ev.chat;
-        else if (ev.kind === 'tool') {
+        if (ev.kind === 'start') { s.chat = ev.chat; s.keys.add(ev.chat); }
+        else if (ev.kind === 'delta') {
+          said += ev.text; live ??= row(s, 'ans live');
+          due ||= setTimeout(paint, 60);
+        } else if (ev.kind === 'tool') {
+          drop();
           const args = Object.entries(ev.args || {}).map(([k, v]) => k === 'command' ? v : `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`).join(' ');
           tool = el('details', {}, el('summary', {}, `${ev.name} ${args}`.trim()));
           row(s, 'step', tool);
-        } else if (ev.kind === 'result') { if (tool) tool.append(el('pre', {}, clean(ev.text))); }
+        } else if (ev.kind === 'result') { steps.push(clean(ev.text).slice(0, 1500)); if (tool) tool.append(el('pre', {}, clean(ev.text))); }
         else if (ev.kind === 'confirm') {
           askFirst(s, ev, `Loyd wants to do this in ${ev.where}. Allow it?`).then(ok => api('answer', { chat: ev.chat, id: ev.id, ok }))
             .catch(x => row(s, 'bad', x.message));
-        } else if (ev.kind === 'answer') { answer = ev.text; row(s, 'ans', ...prose(ev.text)); }
+        } else if (ev.kind === 'answer') { drop(); answer = ev.text; row(s, 'ans', who && el('p', { class: 'meta' }, who.name), ...prose(ev.text)); }
         else if (ev.kind === 'note') row(s, 'note', ev.text);
-        else if (ev.kind === 'error') row(s, 'bad', ev.text);
+        else if (ev.kind === 'error') { drop(); row(s, 'bad', ev.text); }
       }
     }
-    if (answer) s.turns.push({ q: text, a: answer });
-  } catch (x) { row(s, x.name === 'AbortError' ? 'note' : 'bad', x.name === 'AbortError' ? 'Stopped.' : x.message || 'The connection dropped.'); }
+  } catch (x) { stopped = x.name === 'AbortError'; row(s, x.name === 'AbortError' ? 'note' : 'bad', x.name === 'AbortError' ? 'Stopped.' : x.message || 'The connection dropped.'); }
   if (s.dropAsk) s.dropAsk();
+  for (const n of s.screen.querySelectorAll('.ans.live')) n.classList.remove('live');    // stopped half way: keep what was said
   s.chat = null; busy(s, false);
+  // A failed try is kept too: it is what a stand-in most needs to see.
+  s.turns.push({ q: text, a: answer || '', by, steps: steps.slice(-4) });
+  if (!stopped) offerHelp(s, text, who, !answer);
   if (s.project) refreshProject(s);
+}
+
+function offerHelp(s, text, asked, failed) {
+  const others = (me.helpers || []).filter(h => !asked || h.id !== asked.id);
+  if (!others.length || (asked && !failed)) return;
+  for (const old of s.screen.querySelectorAll('.row.handover')) old.remove();
+  row(s, 'handover' + (failed ? ' failed' : ''), el('span', { class: 'meta' }, failed ? `${asked ? asked.name : 'Loyd'} fumbled that. Hand it to` : 'Not good enough? Ask'),
+    ...others.map(h => el('button', { type: 'button', title: h.about,
+      onclick: e => { if (s.busy) return; e.target.closest('.row').remove(); askLoyd(s, text, h); } }, h.name)));
+}
+
+function standIn(id, question) {
+  const s = cur, h = (me.helpers || []).find(x => x.id === id);
+  if (!h) return row(s, 'bad', `${id === 'claude' ? 'Claude' : 'OpenCode'} isn't available here. Open the window from Hi Hi on your computer.`);
+  if (!question && !s.lastQ) return row(s, 'bad', `Ask it something: /${id} <question>`);
+  return askLoyd(s, question || s.lastQ, h);
 }
 
 // ── commands ─────────────────────────────────────────────────────────────────
@@ -338,11 +575,15 @@ const COMMANDS = {
     const t = await runTool(s, m[1], args); if (t !== null) out(s, t);
   }],
   refresh: ['', 'Load the projects again', () => { for (const p of places.values()) loadPlace(p); if (cur.project) refreshProject(cur); }],
-  clear: ['', 'Clear this terminal', () => { cur.screen.replaceChildren(); cur.turns = []; }],
+  claude: ['<question>', 'Ask Claude Code instead (empty: your last question)', a => standIn('claude', a)],
+  opencode: ['<question>', 'Ask OpenCode instead (empty: your last question)', a => standIn('opencode', a)],
+  loyd: ['', 'What Loyd is doing by himself in Hi Hi', () => work && work.here ? openWork() : row(cur, 'bad', 'This Loyd isn\'t joined to Hi Hi.')],
+  clear: ['', 'Clear this terminal and start fresh', () => wipe(false)],
+  forget: ['', 'Clear it and delete what was said here', () => wipe(true)],
   help: ['', 'What you can type', () => row(cur, 'out',
     Object.entries(COMMANDS).map(([k, [a, d]]) => `/${k} ${a}`.padEnd(26) + d).join('\n') +
     '\n\n' + '!<command>'.padEnd(26) + 'Run one shell command from here\n' + 'Ctrl+K'.padEnd(26) + 'Find a project\n' + 'Ctrl+J'.padEnd(26) + 'Switch between Loyd and the shell' +
-    '\n\nEach shell command runs on its own, so programs that take over the screen (vim, top) don\'t work here.')],
+    '\n\nWhat you say to Loyd is kept on this computer. A command that takes a while shows its output as it runs, and Stop ends it.\nEach shell command runs on its own, so programs that take over the screen (vim, top) don\'t work here.')],
 };
 
 async function write(tool, args, given) {
@@ -367,9 +608,27 @@ async function addProject(name) {
   } catch (x) { row(s, 'bad', x.message); }
 }
 
+async function wipe(forget) {
+  const s = cur;
+  if (s.shared) busy(s, true, 'Starting fresh');            // it asks Hi Hi first, so a failure loses nothing
+  try {
+    const r = await api('chats/clear', { place: s.place, project: s.project, forget });
+    if ('thread' in r) { s.thread = r.thread; }
+  } catch (x) { if (s.shared) busy(s, false); return row(s, 'bad', `Still kept: ${x.message}`); }
+  if (s.shared) busy(s, false);
+  s.screen.replaceChildren(); s.turns = []; s.lastQ = null;
+  if (forget) { s.past = []; s.at = 0; }
+  if (s.shared) row(s, 'note', forget ? 'Forgotten on this computer, and a fresh start on your phone too. Hi Hi still has the old thread: delete it there if you want it gone.' :
+    'A fresh start, here and on your phone. The old thread is still in Hi Hi.');
+  else if (forget) row(s, 'note', 'Forgotten.');
+}
+
 async function find(words) {
   const s = cur;
   if (!words) return row(s, 'bad', 'Find what? /find <words>');
+  if (me.keeps) try {
+    for (const h of (await api('chats/find' + q({ words }))).turns) row(s, 'out', el('span', { class: 'meta' }, `you asked ${h.by} ${ago(h.at * 1000)}\n`), h.q + '\n', h.a.slice(0, 400));
+  } catch { /* the written-down part below still answers */ }
   const t = await runTool(s, 'search_history', { query: words, ...(s.project ? { project_id: s.project } : {}) });
   if (t === null) return;
   let hits;
@@ -399,6 +658,7 @@ async function submit() {
   const s = cur;
   if (s.busy) {
     if (s.chat) api('stop', { chat: s.chat }).catch(() => {});
+    if (s.job) api('job/stop', { id: s.job }).catch(() => {});
     if (s.abort) s.abort.abort();
     return;
   }
@@ -485,16 +745,24 @@ for (const b of $('keys').children) {
 $('send').addEventListener('pointerdown', e => e.preventDefault());
 
 // ── the open project (right) ─────────────────────────────────────────────────
-async function refreshProject(s) {
-  if (s === cur && !s.info) drawDetail('Loading…');
-  try { s.info = await api('project' + q({ place: s.place, id: s.project })); s.infoErr = ''; }
-  catch (x) { s.infoErr = x.message; }
-  if (s === cur) drawDetail();
+async function refreshProject(s, quiet = false) {
+  if (s === cur && !quiet) drawDetail(s.info ? '' : 'Loading…');      // never the last tab's panel while this one loads
+  const was = JSON.stringify([s.info, s.infoErr]);
+  s.infoAt = Date.now();
+  const no = s.infoNo = (s.infoNo || 0) + 1;                 // a slow answer never covers a newer one
+  let info, bad = '';
+  try { info = await api('project' + q({ place: s.place, id: s.project })); }
+  catch (x) { bad = x.message; }
+  if (no !== s.infoNo) return;
+  if (info) s.info = info;
+  s.infoErr = bad;
+  if (s === cur && (!quiet || JSON.stringify([s.info, s.infoErr]) !== was)) drawDetail();
 }
 
 const MARK = { todo: '[ ]', doing: '[>]', blocked: '[!]', done: '[x]' };
 function drawDetail(wait) {
   const s = cur, box = $('detail'), p = places.get(s.place), i = s.info;
+  if (s.work && work && work.here) return drawWork(box);
   if (!s.project) {
     return box.replaceChildren(...[el('h2', {}, p.name),
       el('p', { class: 'desc' }, { local: `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: 'Another Loyd you connected.' }[p.kind]),
@@ -527,7 +795,10 @@ function drawDetail(wait) {
     ...left.map(t => el('div', { class: 'task' },
       can.has('update_task') ? el('button', { type: 'button', class: 'st ' + t.status, title: `${t.status}. Tap to change.`, 'aria-label': `${t.title}: ${t.status}. Change`, onclick: () => moveTask(s, t) }, MARK[t.status] || '[ ]')
         : el('span', { class: 'st ' + t.status, title: t.status }, MARK[t.status] || '[ ]'),
-      el('span', { class: 'tt' }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`)))),
+      el('span', { class: 'tt' }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`)),
+      can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && el('button', { type: 'button', class: 'give' + (t.loyd ? ' his' : ''), disabled: !!(s.giving && s.giving.has(t.id)),
+        title: t.loyd ? 'Loyd has this task. Tap to take it back.' : 'Hand this task to Loyd', 'aria-label': `${t.title}: ${t.loyd ? 'Loyd has it. Take it back' : 'Give to Loyd'}`,
+        onclick: () => giveTask(s, t) }, s.giving && s.giving.has(t.id) ? '…' : t.loyd ? 'Loyd has it' : 'Give to Loyd'))),
     !left.length && el('p', { class: 'meta' }, 'Nothing open.'), done > 0 && el('p', { class: 'meta' }, `${done} done`),
     head('Memory', 'create_project_memory', [['title', 'Short title'], ['content', 'The fact', true]], v => write('create_project_memory', v, v.content)),
     ...i.memory.map(m => card(m.title, m.updated, m.text, String(m.id))),
@@ -541,6 +812,29 @@ function drawDetail(wait) {
   box.dataset.key = s.key; box.scrollTop = top;
 }
 
+// One tap hands a task to Loyd; another takes it back. Hi Hi decides whether it may.
+async function giveTask(s, t, doneWhen) {
+  const giving = s.giving || (s.giving = new Set());
+  if (giving.has(t.id)) return;
+  giving.add(t.id); if (s === cur) drawDetail();
+  let r;
+  try {
+    const x = (await api('tool', { place: s.place, name: 'give_to_loyd', args: { task_id: t.id, ...(doneWhen ? { done_when: doneWhen } : t.loyd ? { back: true } : {}) } })).text;
+    try { r = JSON.parse(x); } catch { r = { error: x }; }
+  } catch (x) { r = { error: x.message }; }
+  giving.delete(t.id);
+  if (r.error) { if (s === cur) drawDetail(); if (doneWhen) throw new Error(r.error); row(s, 'bad', r.error); return; }
+  const now = s.info && s.info.tasks.find(x => x.id === t.id);  // the list may have reloaded meanwhile
+  if (now) now.loyd = r.with_loyd;
+  s.infoNo = (s.infoNo || 0) + 1;                            // and one still on its way is out of date
+  if (s === cur) drawDetail();
+  row(s, 'note', doneWhen ? 'Saved. Loyd will check his work against that.' : `${t.title}: ${r.next}`);
+  if (r.warning && !doneWhen) row(s, 'note', r.warning);
+  refreshProject(s, true); loadWork();
+  if (r.with_loyd && r.needs_done_when && !doneWhen && s === cur && !$('dialog').open)
+    form('How will Loyd know it\'s done?', [['done', 'Done when…', true]], 'Save', v => giveTask(s, t, v.done),
+      'Loyd has the task. One line helps him finish it, like "the page loads on a phone". Cancel to skip.');
+}
 function moveTask(s, t) {
   dialog(`Task: ${t.title}`, el('div', { class: 'quick' }, ...['todo', 'doing', 'blocked', 'done'].map(st =>
     el('button', { type: 'button', class: st === t.status ? 'go' : '', onclick: async () => {
@@ -610,15 +904,23 @@ for (const b of $('views').children) b.addEventListener('click', () => show(b.da
 // ── go ───────────────────────────────────────────────────────────────────────
 async function start() {
   me = await api('me');
+  const kept = me.prefs || {};
+  unfolded = new Set(kept.open || []); seen = kept.seen || ''; work = null; loadWork.told = false;
   $('signin').hidden = true; $('app').hidden = false;
   $('add-place').hidden = $('add-phone').hidden = !me.operator;
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;
   for (const p of me.places) places.set(p.id, p);
-  open('local');
+  // The tabs you had, then any command still running from before.
+  const tabs = (kept.tabs || []).filter(t => t && places.has(t.place));
+  for (const t of tabs) open(t.place, t.project ? { id: t.project, name: t.title, cwd: t.cwd } : null, true);
+  const on = tabs.find(t => t.on) || tabs[tabs.length - 1];
+  if (on) open(on.place, on.project ? { id: on.project, name: on.title } : null); else open('local');
   if (phone.matches) show('side');
   for (const p of places.values()) loadPlace(p);
+  if ([...places.values()].some(p => p.kind === 'hive')) loadWork();
+  api('jobs').then(r => { for (const j of r.jobs) { const s = sessions.get(j.tab); if (s && !s.job) { row(s, 'you sh', el('span', { class: 'p' }, '$ '), j.command); follow(s, j.id); } } }).catch(() => {});
 }
 (async () => {
   document.querySelectorAll('.logo').forEach(l => { l.textContent = LOGO; });

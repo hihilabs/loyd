@@ -38,12 +38,33 @@ env_set() {
 running() { dc ps --status running --services 2>/dev/null | grep -qx "$1"; }
 taken() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1\$"; }
 
+# Claude Code and OpenCode for when Loyd fumbles: a small helper on this computer (hihi-helpers).
+# The folder must be yours, so make it before Docker would make it as root.
+helpers() {
+  mkdir -p "$STACK/bridge" 2>/dev/null
+  local h="$STACK/../desktop/hihi-helpers"
+  [ -f "$h" ] && command -v python3 >/dev/null 2>&1 || return 0
+  # A second copy sees the first one on the socket and leaves.
+  HIHI_HOME="$HIHI_HOME" setsid python3 "$h" >/dev/null 2>&1 </dev/null &
+}
+
+# Loyd plays Lysergic (LOYD_SYNTH=on in .env): the relay that holds the synth's token (hihi-synth).
+synth() {
+  mkdir -p "$STACK/synth" 2>/dev/null
+  local h="$STACK/../desktop/hihi-synth"
+  case "$(env_get LOYD_SYNTH)" in on|1|true|yes) ;; *) return 0 ;; esac
+  [ -f "$h" ] && command -v python3 >/dev/null 2>&1 || return 0
+  HIHI_HOME="$HIHI_HOME" setsid python3 "$h" >/dev/null 2>&1 </dev/null &
+}
+
 ready() {
   command -v docker >/dev/null 2>&1 && [ -f "$STACK/.env" ] || die "Loyd isn't set up yet. Click Hi Hi first, then come back."
   local_docker
   docker info >/dev/null 2>&1 || die "Docker isn't answering for your user. Click Hi Hi: it sorts that out."
   dc config --services 2>/dev/null | grep -qx gui || die "This Loyd is older than the window. Click Hi Hi and pick 4 (Update), then come back."
   PORT="$(env_get LOYD_GUI_PORT)"; PORT="${PORT:-8849}"
+  helpers
+  synth
   if ! running gui; then
     local p="$PORT"; while taken "$p"; do p=$((p + 1)); done
     [ "$p" = "$PORT" ] || { env_set LOYD_GUI_PORT "$p"; PORT="$p"; }

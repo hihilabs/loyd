@@ -114,6 +114,7 @@ summary { cursor: pointer; } summary::marker { color: var(--faint); }
 .task .st { flex: none; border: 0; padding: 0; width: 3ch; text-align: left; color: var(--faint); white-space: pre; }
 .task .st.doing { color: var(--blue); } .task .st.blocked { color: var(--amber); } .task .st.done { color: var(--mint); }
 .task .tt { flex: 1; min-width: 0; overflow-wrap: anywhere; } .task.done .tt { color: var(--faint); text-decoration: line-through; }
+.task .give { flex: none; align-self: flex-start; font-size: 12px; padding: 1px 8px; color: var(--soft); } .task .give.his { color: var(--mint); border-color: transparent; background: none; }
 .card { border-top: 1px solid var(--line); padding: 7px 0; }
 .card summary { overflow-wrap: anywhere; } .card p { color: var(--soft); margin-top: 6px; font-size: 13px; }
 .meta { color: var(--faint); font-size: 12px; }
@@ -153,7 +154,30 @@ dialog img { display: block; width: min(260px, 70vw); margin: 4px auto; border-r
   .place-head, .proj { min-height: 44px; align-items: center; } .proj { font-size: 15px; }
   .find button, .side-foot button, #mode, #send, dialog button { min-height: 42px; }
   .screen { padding: 10px 14px 6px; } #line { padding: 8px 10px; }
-  .task { padding: 9px 0; } .task .st { min-width: 36px; min-height: 28px; } .card summary { padding: 6px 0; } .quick button, #detail h3 button { min-height: 38px; }
+  .task { padding: 9px 0; } .task .st { min-width: 36px; min-height: 28px; } .task .give { min-height: 38px; } .card summary { padding: 6px 0; } .quick button, #detail h3 button { min-height: 38px; }
   .tab button { min-height: 40px; } .tab .x { min-width: 36px; } .ask .btns button { min-height: 42px; flex: 1; }
   #suggest button { min-height: 44px; align-items: center; } #suggest { bottom: 62px; } .typing #suggest { bottom: 110px; }
 }
+
+.row.handover { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row.handover button { padding: 4px 12px; }
+
+/* projects under their parent */
+.branch { display: flex; } .branch .proj { flex: 1; min-width: 0; padding-left: 2px; }
+.branch .fold { flex: none; width: 26px; padding: 0 0 0 10px; border: 0; text-align: left; color: var(--faint); }
+.branch button.fold:hover { color: var(--text); } .branch button.fold:disabled { opacity: 1; }
+.branch.d1 { padding-left: 14px; } .branch.d2 { padding-left: 28px; } .branch.d3 { padding-left: 42px; } .branch.d4 { padding-left: 56px; }
+.proj.moved .ct { animation: moved 2.4s ease-out; }
+@keyframes moved { from { color: var(--mint); text-shadow: 0 0 8px var(--mint); } }
+
+/* Loyd at work */
+.proj.work .nm { color: var(--pink); } .proj .ct.news { color: var(--mint); }
+.row.news { color: var(--mint); } .row.news button { margin-left: 8px; }
+#detail .report pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12.5px; color: var(--soft); margin: 8px 0; }
+#detail div.card p { margin-top: 0; } #detail div.card .meta { margin-top: 2px; font-size: 12px; color: var(--faint); }
+
+/* words and output as they come, and what was said before */
+.row.live::after { content: "▌"; color: var(--pink); } #screens .row.out.live:not(:has(~ .wait))::after { content: none; }
+.row.old { opacity: .72; } .recall { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+@media (prefers-reduced-motion: reduce) { .proj.moved .ct { animation: none; } }
+@media (max-width: 760px) { .branch .fold { width: 40px; min-height: 44px; } }
