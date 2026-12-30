@@ -40,6 +40,15 @@ final class Phone {
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("phone", Context.MODE_PRIVATE); }
 
+    /** A new Hi Hi: send it everything on the next sync, and drop what only the old one knew. */
+    static void forgetServer(Context c) {
+        synchronized (QUEUE) {
+            prefs(c).edit().remove("slow_at").remove("actions").remove("today").remove("rings")
+                    .remove("rang").remove("written").remove("last").commit();
+        }
+        syncSoon(c, null);
+    }
+
     /** A sync that also reads health and screen time now (after Allow, or Update now). */
     static void fullSoon(Context c, Runnable then) {
         prefs(c).edit().putLong("slow_at", 0).commit();
