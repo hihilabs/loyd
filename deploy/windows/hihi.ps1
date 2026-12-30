@@ -208,6 +208,18 @@ function Get-GpuNow {
   return $k
 }
 
+function Backup-Brain {
+  # Before any update: a checked copy of his memory in data\backups (brainfile.py). No copy, no
+  # update. In his running container (it may be writing), else in a one-off one from the same image.
+  if (-not (Test-Path (Join-Path $Stack 'data\brain.db'))) { return $true }
+  $out = ComposeQuiet exec -T loyd python localbrain.py backup before-update
+  if ($LASTEXITCODE -ne 0 -or -not $out) { $out = ComposeQuiet run --rm --no-deps -T loyd python localbrain.py backup before-update }
+  $out = "$out".Trim()
+  if ($LASTEXITCODE -eq 0 -and $out -match '/backups/') { Ok "Memory backed up: data\backups\$(Split-Path $out -Leaf)"; return $true }
+  Bad "Couldn't back up his memory, so nothing was updated. Pick 5 to see the logs."
+  return $false
+}
+
 function Update-Card {
   # On Update: offer a card that wasn't there (or usable) before.
   $card = Get-Card; $was = Get-GpuNow
@@ -387,7 +399,7 @@ function Show-Menu {
       '1' { Compose exec loyd loyd; Pause-HiHi }
       '2' { $q = Read-Host 'Ask'; if ($q) { Compose exec loyd loyd $q }; Pause-HiHi }
       '3' { Show-Connect; Pause-HiHi }
-      '4' { if (Get-LoydCode) { Update-Card; Compose up -d --build; Ok 'Updated.' }; Pause-HiHi }
+      '4' { if ((Backup-Brain) -and (Get-LoydCode)) { Update-Card; Compose up -d --build; Ok 'Updated.' }; Pause-HiHi }
       '5' { Say 'Ctrl-C to go back.'; Compose logs -f --tail 50 }
       '6' { Compose stop; Ok "Stopped. His memory stays in $Stack\data."; Pause-HiHi }
       '7' { if ((Get-GpuNow) -eq 'windows') { $null = Start-WindowsOllama }; Compose up -d; Ok 'Started.'; Pause-HiHi }

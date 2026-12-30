@@ -287,7 +287,21 @@ refresh_app() {
   unpin; exec "$me"
 }
 
+# Before any update: a checked copy of his memory in data/backups (brainfile.py). No copy, no
+# update. In his running container (it may be writing), else in a one-off one from the same image.
+backup_brain() {
+  [ -f "$STACK/data/brain.db" ] || return 0
+  local out
+  out="$(dq exec -T loyd python localbrain.py backup before-update)" \
+    || out="$(dc run --rm --no-deps -T loyd python localbrain.py backup before-update </dev/null 2>/dev/null)"
+  case "$out" in
+    */backups/*) ok "Memory backed up: data/backups/${out##*/}" ;;
+    *) bad "Couldn't back up his memory, so nothing was updated. Pick 5 to see the logs."; return 1 ;;
+  esac
+}
+
 update_loyd() {
+  backup_brain || return 1
   get_update || return 1
   gpu_refresh
   dc up -d --build || { bad "The update didn't start. Pick 5 to see the logs."; return 1; }

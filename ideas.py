@@ -15,15 +15,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 import localbrain
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS ideas (id INTEGER PRIMARY KEY, title TEXT NOT NULL, thought TEXT DEFAULT '',
-  link TEXT DEFAULT '', status TEXT DEFAULT 'new', verdict TEXT DEFAULT '', summary TEXT DEFAULT '',
-  why TEXT DEFAULT '', unsure TEXT DEFAULT '', plan TEXT DEFAULT '', checked_by TEXT DEFAULT '',
-  checking REAL DEFAULT 0, check_note TEXT DEFAULT '', use_when TEXT DEFAULT '', revisit_on TEXT DEFAULT '',
-  project_id INTEGER, created REAL, updated REAL);
-CREATE TABLE IF NOT EXISTS idea_notes (id INTEGER PRIMARY KEY, idea_id INTEGER NOT NULL, text TEXT NOT NULL,
-  author TEXT DEFAULT '', created REAL);
-"""
+# Its tables are in brainfile.py, with every change to them.
 STATUSES = ("new", "shelved", "used", "passed")
 VERDICTS = ("worth", "maybe", "weak")
 GIVES_UP = 900                          # seconds: a restart mid-check leaves the mark behind

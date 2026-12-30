@@ -30,6 +30,7 @@ ships, add a row here in the same change.
 | use an AMD Radeon or Intel Arc card (not just NVIDIA) | automatic: `deploy/standalone/gpu.sh` picks CUDA, ROCm, Vulkan or CPU | `deploy/standalone/README.md` (Graphics cards) |
 | have Hi Hi send work to a Loyd on another box | `hivenode.py` (the `hive` service, or **Join the Hi Hi hive** in the app) | `deploy/standalone/README.md` |
 | keep project memory on this box instead | `LOYD_BRAIN_DB=<file>`: the same tools in SQLite | `localbrain.py` |
+| back up, export or restore that memory | **Memory** in the Hi Hi window, or `python localbrain.py backup` / `restore` | `brainfile.py`, `deploy/standalone/README.md` (Your memory is safe across updates) |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
 | audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
 | add vetted commands for a project | write a kit | `kits.py`, any `kits/*.json` |
@@ -117,6 +118,8 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `LOYD_NUM_CTX` | context window asked of Ollama, in tokens (8192; the standalone profile uses 16384) |
 | `LOYD_HIDE_MISSING` | `on` leaves tools off the menu when their program (docker, dig...) is not installed where Loyd runs, or they would describe his container |
 | `LOYD_BRAIN_DB` | Loyd's own memory file; ignored when `LOYD_BRAIN_CMD` joins the hive |
+| `LOYD_BRAIN_BACKUPS` | backups of that file kept for each reason (10), in a backups folder beside it |
+| `LOYD_BRAIN_UPLOAD_MB` | biggest file Restore takes from the window (512) |
 | `LOYD_REMOTE` | act on another host over SSH |
 | `LOYD_NO_MODEL=1` | same as `--no-model` |
 | `LOYD_OFFLINE=1` | treat the cloud as unreachable |

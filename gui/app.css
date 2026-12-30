@@ -136,7 +136,7 @@ dialog img { display: block; width: min(260px, 70vw); margin: 4px auto; border-r
 #board[open] { display: flex; flex-direction: column; gap: 10px; }
 #board > * { flex: none; }
 #board p { overflow-wrap: anywhere; white-space: pre-wrap; } #board a { color: var(--blue); }
-#board h3 { font-size: 13px; color: var(--soft); margin-top: 8px; }
+#board h3, #dialog h3 { font-size: 13px; color: var(--soft); margin-top: 8px; }
 #board form { display: grid; gap: 8px; } #board textarea { width: 100%; resize: vertical; } #board form button { justify-self: end; }
 .board-head { display: flex; align-items: center; gap: 8px; } .board-head h2 { flex: 1; font-size: 16px; overflow-wrap: anywhere; }
 .idea-row { display: grid; gap: 2px; width: 100%; text-align: left; color: var(--text); padding: 8px 10px; }

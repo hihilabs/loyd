@@ -8,14 +8,7 @@ from datetime import datetime, timedelta
 import assistant
 import localbrain
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY, text TEXT NOT NULL, at TEXT NOT NULL,
-  repeat TEXT DEFAULT '', kind TEXT DEFAULT 'reminder', off INTEGER DEFAULT 0, snooze TEXT DEFAULT '', created REAL);
-CREATE TABLE IF NOT EXISTS reminder_log (reminder INTEGER NOT NULL, day TEXT NOT NULL, what TEXT NOT NULL,
-  PRIMARY KEY (reminder, day));
-CREATE TABLE IF NOT EXISTS phone_events (title TEXT NOT NULL, starts TEXT NOT NULL, minutes INTEGER DEFAULT 60,
-  all_day INTEGER DEFAULT 0, location TEXT DEFAULT '', calendar TEXT DEFAULT '');
-"""
+# Its tables are in brainfile.py, with every change to them.
 WHEN = assistant.WHEN
 REPEATS = ("", "daily", "weekdays", "weekly")
 RING_DAYS = 7          # how far ahead the phone is told, so it keeps ringing with the server away

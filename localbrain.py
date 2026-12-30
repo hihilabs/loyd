@@ -19,6 +19,9 @@ Joining the hive: set LOYD_BRAIN_CMD (hihibrain.py). The Hi Hi tools then take t
 same names and this file is left as it is. `python3 localbrain.py export` writes
 everything here as JSON, to carry over by hand.
 
+The file has a version and is backed up before every change to its shape, and before an
+update (brainfile.py). `python3 localbrain.py` with no argument lists backup, restore, check.
+
 Stdlib only. Notes-class: these record work and run nothing, so read-only tokens get
 them, except a hard stop ('STOP: ...' memory), which needs an operator (same rule as
 hihibrain._guarded).
@@ -30,26 +33,10 @@ import sys
 import threading
 import time
 
+import brainfile
+
 _LOCK = threading.Lock()
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT DEFAULT '',
-  status TEXT DEFAULT 'active', created REAL, updated REAL);
-CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,
-  content TEXT NOT NULL, source TEXT DEFAULT '', created REAL, updated REAL, UNIQUE(project_id, title));
-CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, text TEXT NOT NULL,
-  author TEXT DEFAULT '', created REAL);
-CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,
-  description TEXT DEFAULT '', priority TEXT DEFAULT 'medium', status TEXT DEFAULT 'todo', created REAL, updated REAL);
-CREATE TABLE IF NOT EXISTS handoffs (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL,
-  agent TEXT NOT NULL, kind TEXT DEFAULT 'handoff', status TEXT DEFAULT '', did TEXT DEFAULT '', state TEXT DEFAULT '',
-  next TEXT DEFAULT '', created REAL);
-CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY, project_id INTEGER, title TEXT NOT NULL, detail TEXT DEFAULT '',
-  status TEXT DEFAULT 'open', created REAL, updated REAL);
-CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, user TEXT NOT NULL, place TEXT NOT NULL, project_id INTEGER,
-  q TEXT NOT NULL, a TEXT DEFAULT '', by TEXT DEFAULT 'Loyd', steps TEXT DEFAULT '[]', cleared INTEGER DEFAULT 0, created REAL,
-  key TEXT DEFAULT '', thread INTEGER, sent INTEGER);
-CREATE INDEX IF NOT EXISTS chats_where ON chats (user, place, project_id, id);
-"""
+# The tables themselves, and every change to them, are in brainfile.py (STEPS).
 TASK_STATUSES = ("todo", "doing", "blocked", "done")
 PROJECT_STATUSES = ("active", "paused", "done", "archived")
 EXCERPT = 400
@@ -73,18 +60,11 @@ def _connect(path=None):
         os.makedirs(d, exist_ok=True)
     fresh = not os.path.exists(path)
     con = sqlite3.connect(path, timeout=10)
+    if brainfile.version(con) != brainfile.LATEST:   # new, older or newer: brainfile decides, backing up first
+        con.close()
+        brainfile.ensure(path)
+        con = sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
-    import assistant
-    import ideas                                     # their tables live in the same file
-    import reminders
-    con.executescript(_SCHEMA + ideas.SCHEMA + assistant.SCHEMA + reminders.SCHEMA)
-    have = {r["name"] for r in con.execute("PRAGMA table_info(chats)")}
-    for col in ("key TEXT DEFAULT ''", "thread INTEGER", "sent INTEGER"):       # a memory file from before 2026-12-28
-        if col.split()[0] not in have:
-            try:
-                con.execute(f"ALTER TABLE chats ADD COLUMN {col}")
-            except sqlite3.OperationalError:            # another program just added it
-                pass
     _cap_size(con)
     if fresh and os.getenv("LOYD_BRAIN_SEED", "").strip().lower() != "off":
         _seed(con)
@@ -526,10 +506,60 @@ def install(tool_schemas, impl):
     return names
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] == ["export"]:
+USAGE = """usage: LOYD_BRAIN_DB=<file> python3 localbrain.py <what>
+  export          everything as JSON (projects, memory, notes, tasks, handoffs, gaps, ideas, calendar)
+  version         the file's version, and the one this Loyd knows
+  backup [why]    a checked copy in backups/ beside the file (why: a word, default by-hand)
+  backups         the copies kept there, newest first
+  check <file>    can this Loyd take that file? Reads only
+  restore <file>  put that file in place of the memory: checks it, backs up what is there first
+                  (a name from `backups` works too)"""
+
+
+def cli(argv):
+    what, rest = (argv[0], argv[1:]) if argv else ("", [])
+    if what == "export" and not rest:
         json.dump(export_all(), sys.stdout, indent=1, default=str)
         print()
-    else:
-        print("usage: LOYD_BRAIN_DB=<file> python3 localbrain.py export", file=sys.stderr)
-        sys.exit(2)
+        return 0
+    if what == "check" and len(rest) == 1:
+        found = brainfile.check(rest[0])
+        print(json.dumps(found, indent=1))
+        return 0 if found["ok"] else 1
+    path = db_path()
+    if what not in ("version", "backup", "backups", "restore") or not path:
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        if what == "version":
+            v = None
+            if os.path.isfile(path):
+                con = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True)
+                try:
+                    v = brainfile.version(con)
+                finally:
+                    con.close()
+            print(json.dumps({"file": path, "version": v, "this_loyd_knows": brainfile.LATEST}))
+        elif what == "backup" and len(rest) <= 1:
+            with _LOCK:
+                print(brainfile.backup(path, rest[0] if rest else "by-hand"))
+        elif what == "backups" and not rest:
+            for b in brainfile.list_backups(path):
+                print(f"{b['name']}  {b['bytes']} bytes")
+        elif what == "restore" and len(rest) == 1:
+            src = rest[0]
+            if not os.path.exists(src) and os.sep not in src:
+                src = brainfile.backup_path(path, src)
+            with _LOCK:
+                print(json.dumps(brainfile.restore(src, path), indent=1))
+        else:
+            print(USAGE, file=sys.stderr)
+            return 2
+    except (ValueError, RuntimeError, OSError, sqlite3.Error) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(cli(sys.argv[1:]))

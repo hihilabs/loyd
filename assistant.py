@@ -8,11 +8,7 @@ from datetime import datetime, timedelta, timezone
 import ideas
 import localbrain
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, title TEXT NOT NULL, starts TEXT NOT NULL,
-  minutes INTEGER DEFAULT 60, location TEXT DEFAULT '', notes TEXT DEFAULT '', created REAL);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-"""
+# Its tables are in brainfile.py, with every change to them.
 WHEN = "%Y-%m-%d %H:%M"           # always the owner's own clock
 
 

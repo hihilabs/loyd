@@ -1065,6 +1065,67 @@ async function showReminders() {
 }
 $('show-reminders').addEventListener('click', showReminders);
 
+// Loyd's memory file. Export saves a checked copy where you like; Restore puts one back after
+// backing up what is there, so a restore can be undone too.
+const size = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const WHY = { 'before-update': 'before an update', 'before-restore': 'before a restore', 'by-hand': 'made by hand' };
+const why = w => WHY[w] || (/^before-v\d+$/.test(w) ? 'before his memory changed shape' : w);
+const redo = (...a) => { if ($('dialog').open) $('dialog').close(); dialog(...a); };
+async function sent(r) {
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Hi Hi answered ${r.status}.`);
+  return r;
+}
+async function post(path, body, type) {
+  try { return await sent(await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': type, 'X-Hihi': '1' }, body })); }
+  catch (x) { throw x instanceof TypeError ? new Error("Can't reach Hi Hi on your computer.") : x; }
+}
+async function exportMemory() {
+  try {
+    const r = await post('brain/export', '{}', 'application/json');
+    const name = (/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '') || [])[1] || 'loyd-memory.db';
+    const a = el('a', { href: URL.createObjectURL(await r.blob()), download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (x) { redo("Loyd's memory", el('p', { class: 'err' }, x.message)); }
+}
+function askRestore(what, send) {
+  const go = el('button', { type: 'button', class: 'go', onclick: async () => {
+    go.disabled = true;
+    try {
+      const r = await send(), c = r.counts || {};
+      $('dialog').close();
+      await start();
+      showMemory(`Restored: ${c.projects || 0} projects, ${c.memories || 0} memories, ${c.tasks || 0} tasks.`
+        + (r.backup ? ' What was there before is kept as a backup below.' : ''));
+    } catch (x) { redo('Restore not done', el('p', { class: 'err' }, x.message), el('p', { class: 'hint' }, 'His memory was left as it was.')); }
+  } }, 'Restore');
+  redo("Restore Loyd's memory?", el('p', {}, `His memory becomes ${what}.`),
+    el('p', { class: 'hint' }, 'What is there now is backed up first, so you can go back to it.'), go);
+}
+async function showMemory(note = '') {
+  let b;
+  try { b = await api('brain'); } catch (x) { return redo("Loyd's memory", el('p', { class: 'err' }, x.message)); }
+  const c = b.counts || {};
+  const file = el('input', { type: 'file', accept: '.db,.sqlite,.sqlite3', hidden: true, onchange: () => {
+    const f = file.files[0];
+    if (f) askRestore(`the file ${f.name}`, async () => (await post('brain/restore', f, 'application/octet-stream')).json());
+  } });
+  redo("Loyd's memory", note && el('p', {}, note),
+    b.ok ? el('p', {}, `${c.projects || 0} projects, ${c.memories || 0} memories, ${c.tasks || 0} tasks, ${c.ideas || 0} ideas · ${size(b.bytes)}`)
+      : el('p', { class: 'err' }, b.problem),
+    el('p', { class: 'hint' }, 'All of it is one file on this computer. Export saves a copy wherever you choose: keep one on another device too.'),
+    el('div', { class: 'quick' }, el('button', { type: 'button', onclick: exportMemory }, 'Export'),
+      el('button', { type: 'button', onclick: () => file.click() }, 'Restore from a file'), file),
+    el('h3', {}, 'Backups on this computer'),
+    ...b.backups.map(k => el('div', { class: 'card' },
+      el('p', {}, el('b', {}, k.made), ` · ${why(k.why)}`), el('p', { class: 'meta' }, `${size(k.bytes)} · version ${k.version}`),
+      el('div', { class: 'quick' }, el('button', { type: 'button', onclick: () =>
+        askRestore(`the backup from ${k.made}`, () => api('brain/restore', { backup: k.name })) }, 'Restore')))),
+    !b.backups.length && el('p', { class: 'meta' }, 'None yet. One is made before every update.'),
+    el('p', { class: 'hint' }, `File version ${b.version ?? '?'}; this Loyd knows up to ${b.latest}.`));
+}
+$('show-memory').addEventListener('click', () => showMemory());
+
 // ── phone screens ────────────────────────────────────────────────────────────
 function show(view) { document.body.dataset.view = view; if (view === 'term') grow(); }
 for (const b of $('views').children) b.addEventListener('click', () => show(b.dataset.view));
@@ -1081,6 +1142,7 @@ async function start() {
     delete COMMANDS.check;
   }
   $('show-ideas').hidden = $('show-today').hidden = $('show-reminders').hidden = !me.ideas;
+  $('show-memory').hidden = !(me.keeps && me.operator);
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;

@@ -572,7 +572,8 @@ def test_the_page_never_turns_text_into_html():
 def test_the_page_calls_only_addresses_the_server_has():
     with open(os.path.join(gui.STATIC, "app.js")) as f:
         js = f.read()
-    called = {"/api/" + p for p in re.findall(r"api\('([a-z/]+)'", js)} | set(re.findall(r"fetch\('(/api/[a-z]+)'", js))
+    called = {"/api/" + p for p in re.findall(r"api\('([a-z/]+)'", js)} | set(re.findall(r"fetch\('(/api/[a-z]+(?:/[a-z]+)*)'", js)) \
+        | {"/api/" + p for p in re.findall(r"post\('([a-z/]+)'", js)}
     native = {"/healthz", "/api/phone/sync"}                           # the last one is the My Hi Hi app's
     assert called == (set(gui.GETS) | set(gui.POSTS)) - native
 
@@ -775,6 +776,101 @@ def test_a_read_only_key_offers_nothing_to_write(hihi_key, state):
     hihi_key.can_write = False
     place, _ = gui.Places().add("", hihi_key.url, "hll_key")
     assert gui.get_project(place, 7, OWNER)["can"] == []
+
+
+# ── Loyd's memory file: Export and Restore (2026-12-30) ──────────────────────
+
+def test_memory_shows_its_version_and_backups_to_an_operator_only(owner, viewer):
+    status, b = owner.get("/api/brain")
+    assert status == 200 and b["ok"] and b["version"] == b["latest"] and b["counts"]["projects"] == 1
+    assert b["backups"] == []
+    assert viewer.get("/api/brain")[0] == 403
+    assert viewer.post("/api/brain/export")[0] == 403
+    assert viewer.post("/api/brain/restore", backup="x")[0] == 403
+
+
+def test_export_downloads_a_whole_checked_copy(owner, tmp_path):
+    import brainfile
+    localbrain.create_project("Shed")
+    import http.client as hc
+    c = hc.HTTPConnection("127.0.0.1", owner.port, timeout=20)
+    c.request("POST", "/api/brain/export", "{}", {"X-Hihi": "1", "Cookie": owner.cookie, "Content-Type": "application/json"})
+    r = c.getresponse()
+    data = r.read()
+    assert r.status == 200 and r.getheader("Content-Disposition").startswith('attachment; filename="loyd-memory-')
+    got = tmp_path / "got.db"
+    got.write_bytes(data)
+    found = brainfile.check(str(got))
+    assert found["ok"] and found["counts"]["projects"] >= 1, found
+    assert [n for n in os.listdir(tmp_path) if n.startswith("loyd-export-")] == []      # temp copy gone
+
+
+def test_restore_a_backup_from_the_window_and_go_back(owner, tmp_path):
+    import brainfile
+    db = str(tmp_path / "brain.db")
+    owner.get("/api/brain")
+    kept = os.path.basename(brainfile.backup(db, "by-hand"))
+    localbrain.create_project("Made later")
+    status, r = owner.post("/api/brain/restore", backup=kept)
+    assert status == 200 and r["backup"].endswith("-before-restore.db")
+    assert "Made later" not in json.dumps(localbrain.list_projects())
+    assert owner.post("/api/brain/restore", backup=r["backup"])[0] == 200
+    assert "Made later" in json.dumps(localbrain.list_projects())
+    assert owner.post("/api/brain/restore", backup="../brain.db")[0] == 404
+    names = [b["name"] for b in owner.get("/api/brain")[1]["backups"]]
+    assert kept in names and r["backup"] in names
+
+
+def send_file(w, data, **headers):
+    import http.client as hc
+    c = hc.HTTPConnection("127.0.0.1", w.port, timeout=20)
+    c.request("POST", "/api/brain/restore", data, {"X-Hihi": "1", "Cookie": w.cookie,
+                                                   "Content-Type": "application/octet-stream", **headers})
+    r = c.getresponse()
+    return r.status, json.loads(r.read() or b"{}")
+
+
+def test_restore_from_a_file_sent_from_the_page(owner, tmp_path):
+    import brainfile
+    other = tmp_path / "friend" / "brain.db"
+    other.parent.mkdir()
+    brainfile.ensure(str(other))
+    import sqlite3
+    con = sqlite3.connect(other)
+    con.execute("INSERT INTO projects (name, created, updated) VALUES ('From the old laptop', 1, 1)")
+    con.commit()
+    con.close()
+    owner.get("/api/brain")
+    status, r = send_file(owner, other.read_bytes())
+    assert status == 200 and r["counts"]["projects"] == 1 and r["backup"]
+    assert [p["name"] for p in localbrain.list_projects()["projects"]] == ["From the old laptop"]
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".upload-")]
+
+
+def test_a_bad_or_huge_or_forged_upload_changes_nothing(owner, viewer, server, tmp_path, monkeypatch):
+    owner.get("/api/brain")
+    db = tmp_path / "brain.db"
+    before = db.read_bytes()
+    status, r = send_file(owner, b"SQLite format 3\x00" + b"\x00" * 5000)
+    assert status == 400 and before == db.read_bytes()
+    assert send_file(owner, before, **{"X-Hihi": "0"})[0] == 403             # another site's form
+    assert send_file(viewer, before)[0] == 403
+    assert send_file(gui_window_without_session(server), before)[0] == 401
+    monkeypatch.setenv("LOYD_BRAIN_UPLOAD_MB", "0.001")
+    assert send_file(owner, before)[0] == 413
+    assert before == db.read_bytes() and not [n for n in os.listdir(tmp_path) if n.startswith(".upload-")]
+
+
+def gui_window_without_session(server):
+    return Window(server.server_port)
+
+
+def test_hosted_restore_never_takes_more_than_the_copy_may_hold(monkeypatch):
+    monkeypatch.setenv("LOYD_BRAIN_MAX_MB", "2")
+    assert gui.upload_cap() == 2 * 1024 * 1024
+    monkeypatch.delenv("LOYD_BRAIN_MAX_MB")
+    monkeypatch.delenv("LOYD_BRAIN_UPLOAD_MB", raising=False)
+    assert gui.upload_cap() == 512 * 1024 * 1024
 
 
 def test_the_app_download_skips_the_service_worker():
