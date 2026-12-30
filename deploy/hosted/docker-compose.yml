@@ -21,6 +21,9 @@ services:
       LOYD_AUDIT_MAX_MB: "5"
       LOYD_CHATS_PER_HOUR: "${COPY_CHATS_PER_HOUR:-30}"
       LOYD_BRAIN_POLICY: local-only
+      # Locked boards: pair phones by Tailscale login, only when tailscale serve is the one way in.
+      LOYD_TAILSCALE_SIGNIN: "${COPY_TAILSCALE_SIGNIN:-}"
+      LOYD_TAILSCALE_USERS: "${COPY_TAILSCALE_USERS:-}"
       HOME: /tmp
       LOYD_GUI_HOST: 0.0.0.0
       LOYD_GUI_PORT: "8849"

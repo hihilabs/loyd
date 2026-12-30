@@ -44,10 +44,16 @@ public class BoardsActivity extends Screen {
     private void pairScreen() {
         page("Locked boards");
         say("Notes here are sealed on your phone. The server that carries them cannot read them.\n\n"
-                + "Open Ideas, then Phones, on the board server while signed in, and type the code it shows.", 15);
+                + "Your own Hi Hi can carry them: through Tailscale it needs no code, or type the one from "
+                + "Ideas, then Pair a phone, in your Hi Hi window. On another board server, use the code it shows.", 15);
+        String home = Own.address(this);
+        if (home != null) button("Use my own Hi Hi", () -> App.run(this, () -> {
+            locked().pair(home, "", Build.MODEL);
+            return true;
+        }, ok -> start()));
         EditText server = field("Board server", InputType.TYPE_TEXT_VARIATION_URI);
-        server.setText("hihilabs.xyz");
-        EditText code = field("16-character code", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        server.setText(home != null ? home.replaceAll("^https://|/$", "") : "hihilabs.xyz");
+        EditText code = field("16-character code (none needed through Tailscale)", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         button("Pair this phone", () -> {
             String address = MainActivity.clean(server.getText().toString());
             if (address == null) {

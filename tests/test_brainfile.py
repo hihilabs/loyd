@@ -18,8 +18,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # A step that has shipped never changes: a friend's file already went through it. Add the next
 # step to brainfile.STEPS and its fingerprint here.
-SHIPPED = {1: "852ced4f21baf0e1",             # first 16 hex of its SQL, as shipped 2026-12-30
-           2: "e56ab4dfe9dde133"}             # the weekly report (myweek.py)
+SHIPPED = {1: "852ced4f21baf0e1", 2: "721a37f0af4094aa",   # first 16 hex of each step's SQL, as shipped
+           3: "e56ab4dfe9dde133"}                     # the weekly report (myweek.py)
 
 
 def fingerprint(n):
@@ -154,11 +154,10 @@ def test_a_step_that_fails_changes_nothing(db, monkeypatch):
         raise sqlite3.OperationalError("disk is tired")
     with_step(monkeypatch, "CREATE TABLE half (x);\nALTER TABLE tasks ADD COLUMN due TEXT;\n", boom)
     said = lb.call("list_projects", {})
-    shipped = len(SHIPPED)
-    assert said.startswith("ERROR:") and f"left as it was, at version {shipped}" in said and "backups" in said
-    monkeypatch.setattr(bf, "STEPS", bf.STEPS[:shipped])
-    monkeypatch.setattr(bf, "LATEST", shipped)
-    assert ver(db) == shipped and "half" not in shape_of(db)
+    assert said.startswith("ERROR:") and f"left as it was, at version {len(SHIPPED)}" in said and "backups" in said
+    monkeypatch.setattr(bf, "STEPS", bf.STEPS[:-1])
+    monkeypatch.setattr(bf, "LATEST", len(SHIPPED))
+    assert ver(db) == len(SHIPPED) and "half" not in shape_of(db)
     assert "due" not in [c[0] for c in shape_of(db)["tasks"]]
 
 

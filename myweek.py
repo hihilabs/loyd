@@ -13,7 +13,7 @@ Private by design: daily totals only, never raw readings; they stay in this Loyd
 file. A read-only caller (a shared audit copy, a hive job) can't read them (localbrain.call),
 and forget_my_numbers wipes them. Not medical advice, and the report says so.
 
-Stdlib only. Its tables are in brainfile.py (version 2).
+Stdlib only. Its tables are in brainfile.py (version 3).
 """
 import json
 import time
