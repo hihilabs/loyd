@@ -444,3 +444,98 @@ def test_the_stack_and_the_image_carry_the_window():
         assert '"127.0.0.1:${LOYD_GUI_PORT:-8849}:8849"' in f.read()        # never on the network by itself
     with open(os.path.join(ROOT, "Dockerfile")) as f:
         assert "COPY gui ./gui" in f.read()
+
+
+# ── a Hi Hi project key (the partner endpoint) ───────────────────────────────
+
+@pytest.fixture
+def hihi_key():
+    """Hi Hi's partner endpoint, in the shapes apps/claude_ai/partner_mcp.py answers with."""
+    ran = []
+
+    class H(Quiet):
+        def do_POST(self):
+            m = self.body()
+            if self.headers.get("Authorization") != "Bearer hll_key":
+                return self.reply({}, 401)
+            write = srv.can_write
+            if m["method"] == "tools/list":
+                names = ["list_projects", "project_brief", "list_tasks"] + (["add_task", "add_note", "save_memory"] if write else [])
+                return self.reply({"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": n} for n in names]}})
+            name, args = m["params"]["name"], m["params"]["arguments"]
+            ran.append((name, args))
+            if args.get("expand"):
+                data = {"memory": {"id": 2, "title": "STOP: ask first", "content": "never without a yes"}}
+            else:
+                data = {
+                    "list_projects": {"projects": [{"id": 7, "name": "Shared zine", "status": "active"}]},
+                    "project_brief": {"project": {"id": 7, "name": "Shared zine", "status": "active", "description": "d"},
+                                      "memories": [{"id": 1, "title": "paper", "at": "2026-12-20T10:00:00", "content": "A5"}],
+                                      "memory_index": [{"id": 1, "title": "paper"}, {"id": 2, "title": "STOP: ask first"}],
+                                      "recent_notes": [{"id": 4, "author": "io", "at": "2026-12-21T10:00:00", "body": "hello"}]},
+                    "list_tasks": {"tasks": [{"id": 9, "title": "fold", "status": "todo", "priority": "normal", "due": "2027-01-02"}]},
+                }.get(name, {"created": {"id": 1}})
+            self.reply({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": json.dumps(data)}]}})
+    srv = serve(H)
+    srv.ran, srv.can_write, srv.url = ran, True, f"http://127.0.0.1:{srv.server_port}/mcp/"
+    yield srv
+    srv.shutdown()
+
+
+@pytest.fixture
+def state(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOYD_BRAIN_DB", str(tmp_path / "brain.db"))
+
+
+OWNER = {"user": "o", "operator": True}
+VIEWER = {"user": "v", "operator": False}
+
+
+def test_a_hihi_key_needs_no_address_or_name(hihi_key, state, monkeypatch):
+    monkeypatch.setattr(gui, "HIHI_MCP", hihi_key.url)
+    places = gui.Places()
+    node, _ = places.add("", "", "hll_key")
+    assert (node.name, node.url, node.shared) == ("Hi Hi: Shared zine", hihi_key.url, True)
+    assert gui.Places().get(node.id).shared                    # still one after a restart
+    assert places.add("", "", "hll_key")[0].name == "Hi Hi: Shared zine 2"
+
+
+def test_an_ordinary_token_still_needs_an_address(state):
+    with pytest.raises(gui.Oops):
+        gui.Places().add("x", "", "nodetoken")
+
+
+def test_a_shared_project_opens_with_its_tasks_memory_and_stops(hihi_key, state):
+    place, _ = gui.Places().add("", hihi_key.url, "hll_key")
+    p = gui.get_project(place, 7, OWNER)
+    assert p["name"] == "Shared zine"
+    assert [(t["title"], t["due"]) for t in p["tasks"]] == [("fold", "2027-01-02")]
+    assert [(m["title"], m["text"]) for m in p["memory"]] == [("paper", "A5")]
+    assert p["stops"] == [{"title": "STOP: ask first", "text": "never without a yes"}]
+    assert p["notes"] == [{"id": 4, "text": "hello", "author": "io", "date": "2026-12-21"}]
+    assert p["can"] == ["create_project_memory", "create_project_note", "create_task"]
+
+
+def test_what_a_person_writes_goes_to_hihi_in_its_words(hihi_key, state):
+    place, _ = gui.Places().add("", hihi_key.url, "hll_key")
+    for name, args in (("create_task", {"project_id": 7, "title": "cut", "priority": "medium"}),
+                       ("create_project_note", {"project_id": 7, "text": "n"}),
+                       ("create_project_memory", {"project_id": 7, "title": "t", "content": "c"})):
+        gui.person_call(place, name, args, OWNER, False)
+    assert hihi_key.ran[-3:] == [
+        ("add_task", {"project_id": 7, "title": "cut", "notes": "", "priority": "normal"}),
+        ("add_note", {"project_id": 7, "body": "n"}),
+        ("save_memory", {"project_id": 7, "title": "t", "content": "c"})]
+
+
+def test_a_read_only_sign_in_cannot_write_to_hihi(hihi_key, state):
+    place, _ = gui.Places().add("", hihi_key.url, "hll_key")
+    before = len(hihi_key.ran)
+    out = gui.person_call(place, "create_project_note", {"project_id": 7, "text": "n"}, VIEWER, True)
+    assert out["text"].startswith("DENIED") and len(hihi_key.ran) == before
+
+
+def test_a_read_only_key_offers_nothing_to_write(hihi_key, state):
+    hihi_key.can_write = False
+    place, _ = gui.Places().add("", hihi_key.url, "hll_key")
+    assert gui.get_project(place, 7, OWNER)["can"] == []

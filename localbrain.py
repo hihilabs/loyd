@@ -70,14 +70,32 @@ def _connect(path=None):
     fresh = not os.path.exists(path)
     con = sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
-    con.executescript(_SCHEMA)
+    import assistant
+    import ideas                                     # their tables live in the same file
+    con.executescript(_SCHEMA + ideas.SCHEMA + assistant.SCHEMA)
+    _cap_size(con)
     if fresh and os.getenv("LOYD_BRAIN_SEED", "").strip().lower() != "off":
         _seed(con)
     return con
 
 
+def _cap_size(con):
+    """LOYD_BRAIN_MAX_MB: the most this memory may take on disk (a hosted copy shares a disk
+    with others). Past it, saving fails with "database or disk is full"; reading still works."""
+    try:
+        most = float(os.getenv("LOYD_BRAIN_MAX_MB", "") or 0)
+    except ValueError:
+        most = 0
+    if most > 0:
+        size = con.execute("PRAGMA page_size").fetchone()[0]
+        con.execute(f"PRAGMA max_page_count = {max(1, int(most * 1024 * 1024 // size))}")
+
+
 def _seed(con):
     now = time.time()
+    if os.getenv("LOYD_HOSTED", "").strip().lower() in ("on", "1", "true", "yes"):
+        _seed_hosted(con, now)
+        return
     cur = con.execute("INSERT INTO projects (name, description, created, updated) VALUES (?,?,?,?)",
                       ("Getting started", "A sample project so a new Loyd has something to remember. "
                        "Rename it, archive it, or ask Loyd to make your own.", now, now))
@@ -91,6 +109,15 @@ def _seed(con):
     con.execute("INSERT INTO tasks (project_id, title, description, created, updated) VALUES (?,?,?,?,?)",
                 (pid, "Tell Loyd about this box",
                  "Ask Loyd to check disk, memory and containers, then save what matters as a memory.", now, now))
+    con.commit()
+
+
+def _seed_hosted(con, now):
+    """A hosted copy has no box to look after: start with the person's own first project."""
+    pid = con.execute("INSERT INTO projects (name, description, created, updated) VALUES (?,?,?,?)",
+                      ("My first project", "Rename it, or make your own with New project.", now, now)).lastrowid
+    con.execute("INSERT INTO tasks (project_id, title, description, created, updated) VALUES (?,?,?,?,?)",
+                (pid, "Add the first thing you want to get done", "", now, now))
     con.commit()
 
 
@@ -233,11 +260,11 @@ def create_task(project_id, title, description="", priority="medium"):
 def update_task(task_id, status):
     if status not in TASK_STATUSES:
         raise ValueError(f"status must be one of {', '.join(TASK_STATUSES)}")
-    rows = _q("SELECT id FROM tasks WHERE id=?", (int(task_id),))
+    rows = _q("SELECT id, title, status FROM tasks WHERE id=?", (int(task_id),))
     if not rows:
         raise ValueError(f"no task {task_id}")
     _q("UPDATE tasks SET status=?, updated=? WHERE id=?", (status, time.time(), int(task_id)), write=True)
-    return {"task": int(task_id), "status": status}
+    return {"task": int(task_id), "title": rows[0]["title"], "was": rows[0]["status"], "status": status}
 
 
 def task_brief(task_id):
@@ -310,7 +337,7 @@ def _touch(pid):
 
 def export_all():
     out = {"exported": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "format": "loyd-localbrain/1"}
-    for t in ("projects", "memories", "notes", "tasks", "handoffs", "gaps"):
+    for t in ("projects", "memories", "notes", "tasks", "handoffs", "gaps", "ideas", "idea_notes", "events"):
         out[t] = _q(f"SELECT * FROM {t} ORDER BY id")
     return out
 
@@ -365,6 +392,27 @@ _FUNCS = {"list_projects": list_projects, "get_project": get_project, "create_pr
           "create_project_note": create_project_note, "create_task": create_task, "update_task": update_task,
           "task_brief": task_brief, "log_handoff": log_handoff, "log_gap": log_gap,
           "list_open_gaps": list_open_gaps, "search_history": search_history}
+
+
+def _assistant(name):
+    def run(**args):
+        import assistant                                # it builds on this module
+        return getattr(assistant, name)(**args)
+    return run
+
+
+_AT = {"type": "string", "description": "YYYY-MM-DD HH:MM on the owner's clock"}
+TOOL_SCHEMAS += [
+    _fn("calendar_agenda", "The owner's events from today, with their ids.", {"days": {"type": "integer"}}),
+    _fn("add_event", "Put something with a day and time on the owner's calendar.",
+        {"title": {"type": "string"}, "when": _AT, "minutes": {"type": "integer"},
+         "location": {"type": "string"}, "notes": {"type": "string"}}, ["title", "when"]),
+    _fn("move_event", "Move an event to another time.",
+        {"id": {"type": "integer"}, "when": _AT, "minutes": {"type": "integer"}}, ["id", "when"]),
+    _fn("save_idea", "Keep a loose thought that is not a task or an event.", {"text": {"type": "string"}}, ["text"]),
+    _fn("what_next", "The next event and ONE task to do now. Use for 'what next' or 'what should I do'.", {}),
+]
+_FUNCS.update({n: _assistant(n) for n in ("calendar_agenda", "add_event", "move_event", "save_idea", "what_next")})
 
 
 def call(name, args, readonly=False):

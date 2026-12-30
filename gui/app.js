@@ -126,8 +126,10 @@ function open(placeId, project = null) {
 
 function welcome(s, p) {
   const about = s.project ? `Loyd has read what is written down about ${s.title}.` :
+    p.shared ? 'A project shared with you in Hi Hi. What you add here, the people on it can see.' :
     p.kind === 'node' ? `Loyd can look around ${p.name}. Commands that change it are yours to run.` :
-      p.kind === 'hive' ? 'Your Hi Hi projects. Pick one, or ask across all of them.' : `Loyd works here with ${me.model}, on this machine only.`;
+      p.kind === 'hive' ? 'Your Hi Hi projects. Pick one, or ask across all of them.' :
+        me.hosted ? 'Loyd keeps your projects, tasks and notes here.' : `Loyd works here with ${me.model}, on this machine only.`;
   row(s, 'note', about + '\nType to ask him. Type / for commands.');
 }
 
@@ -172,7 +174,7 @@ function drawStatus() {
   const p = places.get(cur.place) || {};
   $('st-where').textContent = p.name + (cur.project ? ' / ' + cur.title : '');
   $('st-cwd').textContent = cur.mode === 'sh' ? `${p.acts}:${cur.cwd || '~'}` : '';
-  $('st-model').textContent = `${me.model}${me.gpu ? ' on ' + me.gpu : ''} · ${me.operator ? (me.changes ? 'can change this machine, asks first' : 'looks only on this machine') : 'signed in read-only'}`;
+  $('st-model').textContent = me.hosted ? `${me.model} · your own private copy` : `${me.model}${me.gpu ? ' on ' + me.gpu : ''} · ${me.operator ? (me.changes ? 'can change this machine, asks first' : 'looks only on this machine') : 'signed in read-only'}`;
 }
 
 function row(s, cls, ...kids) {
@@ -341,8 +343,9 @@ const COMMANDS = {
   clear: ['', 'Clear this terminal', () => { cur.screen.replaceChildren(); cur.turns = []; }],
   help: ['', 'What you can type', () => row(cur, 'out',
     Object.entries(COMMANDS).map(([k, [a, d]]) => `/${k} ${a}`.padEnd(26) + d).join('\n') +
-    '\n\n' + '!<command>'.padEnd(26) + 'Run one shell command from here\n' + 'Ctrl+K'.padEnd(26) + 'Find a project\n' + 'Ctrl+J'.padEnd(26) + 'Switch between Loyd and the shell' +
-    '\n\nEach shell command runs on its own, so programs that take over the screen (vim, top) don\'t work here.')],
+    '\n\n' + 'Ctrl+K'.padEnd(26) + 'Find a project' + (me.hosted ? '' :
+    '\n' + '!<command>'.padEnd(26) + 'Run one shell command from here\n' + 'Ctrl+J'.padEnd(26) + 'Switch between Loyd and the shell' +
+    '\n\nEach shell command runs on its own, so programs that take over the screen (vim, top) don\'t work here.'))],
 };
 
 async function write(tool, args, given) {
@@ -497,7 +500,7 @@ function drawDetail(wait) {
   const s = cur, box = $('detail'), p = places.get(s.place), i = s.info;
   if (!s.project) {
     return box.replaceChildren(...[el('h2', {}, p.name),
-      el('p', { class: 'desc' }, { local: `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: 'Another Loyd you connected.' }[p.kind]),
+      el('p', { class: 'desc' }, { local: me.hosted ? 'Your own projects.' : `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: p.shared ? 'Shared with you in Hi Hi. What you add here, the people on it can see.' : 'Another Loyd you connected.' }[p.kind]),
       el('div', { class: 'quick' },
         p.glance && p.glance.length > 0 && el('button', { type: 'button', onclick: () => { show('term'); check(); } }, 'Check this machine'),
         p.kind === 'local' && me.operator && el('button', { type: 'button', onclick: () => form('New project', [['name', 'Name']], 'Create', v => addProject(v.name)) }, 'New project'),
@@ -575,6 +578,12 @@ $('add-place').addEventListener('click', () => form('Connect a machine', [
   places.set(p.id, p); open(p.id); show('term'); loadPlace(p);
 }, 'Any machine running Loyd: your server, Tokyo7, a friend\'s box. The address looks like https://loyd.example.com/mcp/. The token stays on this computer.'));
 
+$('add-hihi').addEventListener('click', () => form('Connect to Hi Hi', [
+  ['token', 'Project key', false, 'password']], 'Connect', async v => {
+  const p = await api('places', v);
+  places.set(p.id, p); open(p.id); show('term'); loadPlace(p);
+}, 'For a project someone shared with you. Sign in at hihilabs.xyz/workers/link/, choose "Get a partner key" for the project, and paste it here. It stays on this computer; your own projects are not sent.'));
+
 function forget(p) {
   dialog(`Disconnect ${p.name}?`, el('p', {}, 'Its projects leave this window. Nothing changes on that machine.'),
     el('button', { type: 'button', class: 'go', onclick: async () => {
@@ -603,15 +612,147 @@ $('add-phone').addEventListener('click', async () => {
   } catch (x) { dialog('Hi Hi on your phone', el('p', { class: 'err' }, x.message)); }
 });
 
+// ── the idea board ───────────────────────────────────────────────────────────
+const VERDICT = { worth: 'Worth doing', maybe: 'Maybe', weak: 'Weak' };
+const STATE = { new: 'New', shelved: 'Shelved', used: 'Used', passed: 'Passed' };
+let openIdea = null, ideaTimer = 0;            // the idea on screen (null: the list)
+
+function board(...kids) {
+  $('board').replaceChildren(...kids.filter(Boolean));
+  if (!$('board').open) $('board').showModal();
+}
+const boardHead = (title, back) => el('div', { class: 'board-head' },
+  back && el('button', { type: 'button', onclick: showIdeas }, 'Back'), el('h2', {}, title),
+  el('button', { type: 'button', onclick: () => $('board').close() }, 'Close'));
+$('board').addEventListener('close', () => { clearTimeout(ideaTimer); openIdea = null; });
+
+// Share: in the My Hi Hi app it goes to a person or a locked board; elsewhere to the phone's share sheet.
+const inApp = / MyHiHi/.test(navigator.userAgent);
+const plain = i => [i.title, i.thought !== i.title && i.thought, i.link].filter(Boolean).join('\n');
+async function shareIdeas(rows, all, button) {
+  const pick = i => ({ title: i.title, thought: i.thought, link: i.link });
+  if (inApp) {
+    location.href = `myhihi://share?${all ? 'all' : 'idea'}=` + encodeURIComponent(JSON.stringify(all ? rows.map(pick) : pick(rows[0])));
+    return;
+  }
+  const text = rows.map(plain).join('\n\n');
+  try {
+    if (navigator.share) await navigator.share({ text });
+    else { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
+  } catch { /* they closed the share sheet */ }
+}
+
+async function showIdeas() {
+  clearTimeout(ideaTimer); openIdea = null;
+  let list;
+  try { list = (await api('ideas')).ideas; } catch (x) { return board(boardHead('Ideas'), el('p', { class: 'err' }, x.message)); }
+  const err = el('p', { class: 'err', role: 'alert' });
+  const text = el('textarea', { rows: 3, placeholder: 'A thought, a link, or both', 'aria-label': 'New idea' });
+  const drop = el('form', {}, text, err, el('button', { class: 'go' }, 'Drop it'));
+  drop.addEventListener('submit', async e => {
+    e.preventDefault(); err.textContent = '';
+    const link = (/https?:\/\/\S+/.exec(text.value) || [''])[0];
+    try {
+      const { id } = await api('ideas/add', { link, thought: text.value.replace(link, '').trim() });
+      await api('ideas/check', { id }).catch(() => {});
+      await showIdea(id);
+    } catch (x) { err.textContent = x.message; }
+  });
+  board(boardHead('Ideas'), me.operator && drop,
+    ...list.map(i => el('button', { type: 'button', class: 'idea-row', onclick: () => showIdea(i.id) },
+      el('span', { class: 'nm' }, i.title),
+      el('span', { class: 'meta' }, [i.checking ? 'Checking' : VERDICT[i.verdict], STATE[i.status], i.due && 'Due'].filter(Boolean).join(' · ')))),
+    !list.length && el('p', { class: 'meta' }, 'Nothing here yet. Drop the first one.'),
+    list.length > 0 && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: async e => {
+      const button = e.currentTarget;
+      try {
+        const rows = [];
+        for (const i of list) rows.push(await api('idea' + q({ id: i.id })));
+        await shareIdeas(rows, true, button);
+      } catch (x) { err.textContent = x.message; }
+    } }, 'Share the board')));
+}
+
+async function showIdea(id) {
+  clearTimeout(ideaTimer);
+  let i;
+  try { i = await api('idea' + q({ id })); } catch (x) { return board(boardHead('Ideas', true), el('p', { class: 'err' }, x.message)); }
+  const typed = openIdea === id && $('board').querySelector('textarea');
+  const draft = typed ? typed.value : '', focused = typed && document.activeElement === typed;
+  openIdea = id;
+  const err = el('p', { class: 'err', role: 'alert' });
+  const act = async send => {
+    err.textContent = '';
+    try { await send(); await showIdea(id); } catch (x) { err.textContent = x.message; }
+  };
+  const said = (label, text) => text && el('div', {}, el('h3', {}, label), el('p', {}, text));
+  const noteBox = el('textarea', { rows: 2, placeholder: 'Add a note', 'aria-label': 'Add a note', value: draft });
+  const noteForm = el('form', {}, noteBox, el('button', {}, 'Add note'));
+  noteForm.addEventListener('submit', e => { e.preventDefault(); noteBox.value.trim() && act(() => api('ideas/note', { id, text: noteBox.value })).then(() => { const b = $('board').querySelector('textarea'); if (b && !err.textContent) b.value = ''; }); });
+  const revisit = el('input', { type: 'date', value: i.revisit_on, onchange: e => act(() => api('ideas/set', { id, revisit_on: e.target.value })) });
+  const link = /^https?:\/\//.test(i.link) && el('p', {}, el('a', { href: i.link, target: '_blank', rel: 'noopener noreferrer' }, i.link));
+  board(boardHead(i.title, true), link, i.thought && i.thought !== i.title && el('p', {}, i.thought),
+    i.checking ? el('p', { class: 'meta' }, 'Loyd is checking it. This can take a few minutes.') :
+      i.verdict ? el('div', { class: 'card' }, el('b', {}, VERDICT[i.verdict]), el('p', {}, i.summary), said('Why', i.why),
+        said('Not confirmed', i.unsure), said('Plan', i.plan),
+        el('p', { class: 'meta' }, `An opinion from ${i.checked_by}, not a fact check.`)) : null,
+    i.check_note && el('p', { class: 'err' }, i.check_note),
+    el('p', { class: 'meta' }, `Status: ${STATE[i.status]}`),
+    el('div', { class: 'quick' }, el('button', { type: 'button', onclick: e => shareIdeas([i], false, e.currentTarget) }, 'Share')),
+    me.operator && el('div', { class: 'quick' },
+      !i.checking && el('button', { type: 'button', onclick: () => act(() => api('ideas/check', { id })) }, i.verdict ? 'Check again' : 'Check it'),
+      i.status !== 'shelved' && el('button', { type: 'button', onclick: () => act(() => api('ideas/set', { id, status: 'shelved' })) }, 'Shelve'),
+      i.status !== 'passed' && el('button', { type: 'button', onclick: () => act(() => api('ideas/set', { id, status: 'passed' })) }, 'Pass'),
+      el('button', { type: 'button', onclick: () => useIdea(i) }, 'Make a task'),
+      el('button', { type: 'button', onclick: () => dialog('Delete this idea?', el('p', {}, 'Its notes go too.'),
+        el('button', { type: 'button', class: 'go', onclick: async () => {
+          $('dialog').close();
+          try { await api('ideas/remove', { id }); showIdeas(); } catch (x) { err.textContent = x.message; }
+        } }, 'Delete')) }, 'Delete')),
+    me.operator && i.status === 'shelved' && el('label', {}, 'Look again on ', revisit),
+    err, el('h3', {}, 'Notes'), ...i.notes.map(n => el('div', { class: 'card' },
+      el('p', {}, n.text), el('p', { class: 'meta' }, `${n.author} ${new Date(n.created * 1000).toLocaleDateString()}`))),
+    me.operator && noteForm);
+  if (focused) noteBox.focus();
+  if (i.checking) ideaTimer = setTimeout(() => openIdea === id && showIdea(id), 4000);
+}
+
+function useIdea(i) {
+  const list = (places.get('local').projects || []).filter(p => p.status === 'active');
+  dialog('Make it a task on', el('div', { class: 'quick' }, ...list.map(p => el('button', { type: 'button', onclick: async () => {
+    $('dialog').close();
+    try { await api('ideas/use', { id: i.id, project: p.id }); loadPlace(places.get('local')); showIdea(i.id); }
+    catch (x) { board(boardHead('Ideas', true), el('p', { class: 'err' }, x.message)); }
+  } }, p.name))), !list.length && el('p', {}, 'Make a project first.'));
+}
+$('show-ideas').addEventListener('click', showIdeas);
+
+// One thing to do now, without waiting for the model.
+$('show-today').addEventListener('click', async () => {
+  let t;
+  try { t = await api('today'); } catch (x) { return dialog('What next', el('p', { class: 'err' }, x.message)); }
+  const e = t.next_event, k = t.one_task;
+  dialog('What next',
+    e ? el('p', {}, `${e.title}, ${e.starts}${e.location ? ', ' + e.location : ''}`) : el('p', { class: 'meta' }, 'Nothing on the calendar in the next day.'),
+    k ? el('p', {}, el('b', {}, k.title), el('span', { class: 'meta' }, ` ${k.project}`)) : el('p', { class: 'meta' }, 'No open tasks.'),
+    ...t.events.filter(x => !e || x.id !== e.id).map(x => el('p', { class: 'meta' }, `${x.starts} ${x.title}`)),
+    el('p', { class: 'hint' }, 'Head full? Tell Loyd "dump" and then everything on your mind.'));
+});
+
 // ── phone screens ────────────────────────────────────────────────────────────
 function show(view) { document.body.dataset.view = view; }
 for (const b of $('views').children) b.addEventListener('click', () => show(b.dataset.view));
 
 // ── go ───────────────────────────────────────────────────────────────────────
 async function start() {
-  me = await api('me');
+  me = await api('me' + q({ ahead: -new Date().getTimezoneOffset() }));
   $('signin').hidden = true; $('app').hidden = false;
-  $('add-place').hidden = $('add-phone').hidden = !me.operator;
+  $('add-hihi').hidden = $('add-place').hidden = $('add-phone').hidden = !me.operator;
+  if (me.hosted) {                       // no machine here: no shell, no other boxes
+    $('add-place').hidden = $('mode').hidden = true;
+    delete COMMANDS.check;
+  }
+  $('show-ideas').hidden = $('show-today').hidden = !me.ideas;
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;
