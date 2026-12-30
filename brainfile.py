@@ -96,11 +96,36 @@ def _fill_columns(con, sql):
         model.close()
 
 
+# Version 2 (2026-12-30): locked boards served by this Loyd (boards.py). Sealed bytes and who
+# is on which board; no key that opens them.
+V2 = """
+CREATE TABLE IF NOT EXISTS board_people (id INTEGER PRIMARY KEY, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+  created REAL);
+CREATE TABLE IF NOT EXISTS board_pairings (person INTEGER NOT NULL, digest TEXT NOT NULL UNIQUE, expires REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS board_tokens (id INTEGER PRIMARY KEY, person INTEGER NOT NULL, label TEXT NOT NULL,
+  digest TEXT NOT NULL UNIQUE, created REAL);
+CREATE TABLE IF NOT EXISTS board_keys (person INTEGER PRIMARY KEY, person_id TEXT NOT NULL UNIQUE,
+  enc_public TEXT NOT NULL, sign_public TEXT NOT NULL, recovery_blob TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS locked_boards (id TEXT PRIMARY KEY, owner INTEGER NOT NULL, name_data TEXT NOT NULL,
+  name_epoch INTEGER DEFAULT 1, epoch INTEGER DEFAULT 1, needs_rotation INTEGER DEFAULT 0, seq INTEGER DEFAULT 0,
+  created REAL);
+CREATE TABLE IF NOT EXISTS board_members (board TEXT NOT NULL, person INTEGER NOT NULL, created REAL,
+  PRIMARY KEY (board, person));
+CREATE TABLE IF NOT EXISTS board_envelopes (board TEXT NOT NULL, epoch INTEGER NOT NULL, person INTEGER NOT NULL,
+  sender INTEGER, sender_person TEXT, sealed TEXT NOT NULL, signature TEXT NOT NULL, PRIMARY KEY (board, epoch, person));
+CREATE TABLE IF NOT EXISTS board_items (board TEXT NOT NULL, item TEXT NOT NULL, author INTEGER NOT NULL,
+  author_person TEXT NOT NULL, epoch INTEGER NOT NULL, data TEXT NOT NULL, seq INTEGER NOT NULL,
+  deleted INTEGER DEFAULT 0, created REAL, updated REAL, PRIMARY KEY (board, item));
+CREATE INDEX IF NOT EXISTS board_items_seq ON board_items (board, seq);
+"""
+
+
 # (sql, then python run after it or None, one line on what it does). Index + 1 = the version
 # the step makes. Append only.
 STEPS = [
     (V1, _fill_columns, "the shape of 2026-12-30: projects, memory, notes, tasks, handoffs, gaps, "
                         "chats, ideas, calendar, settings, reminders, phone calendar"),
+    (V2, None, "locked boards this Loyd serves: people, phones, public keys, boards, sealed notes"),
 ]
 LATEST = len(STEPS)
 

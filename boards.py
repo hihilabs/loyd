@@ -1,0 +1,518 @@
+"""Locked boards served by your own Loyd: the board server half of LOCKED_BOARDS.md (hihi.labs
+apps/ideas/), so My Hi Hi's locked boards work with no hihilabs account.
+
+The server only files sealed bytes and says who is on which board. It never holds a key that
+opens them, so nothing here reads, searches or checks a note. It follows hihi.labs'
+apps/ideas/locked.py call for call; the app's own check (deploy/android/check/Check.java) runs
+against both.
+
+Who is who. A phone pairs one of two ways:
+  * a 16-character code from the window (Ideas, then "Pair a phone"), for whoever is signed in
+    there, or
+  * no code at all, through `tailscale serve`, which tells us the caller's Tailscale login and
+    strips any copy a caller sends. Only on when LOYD_TAILSCALE_SIGNIN=on, which says the copy
+    is reachable only through tailscale serve. LOYD_TAILSCALE_USERS lists the logins allowed;
+    left empty, the first login to pair is the owner and the only one let in.
+Stdlib only."""
+import base64
+import binascii
+import hashlib
+import json
+import os
+import re
+import secrets
+import time
+import uuid
+
+import localbrain
+
+MAX_ITEM = 256 * 1024
+MAX_OWNER_TOTAL = 200 * 1024 * 1024
+MAX_BOARDS = 50
+MAX_TOKENS = 10
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+CODE_MINUTES = 15
+
+
+class Refused(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+# ── storage (tables made by brainfile step 2) ────────────────────────────────
+
+def _q(sql, args=(), write=False):
+    return localbrain._q(sql, args, write)
+
+
+def _one(sql, args=()):
+    rows = _q(sql, args)
+    return rows[0] if rows else None
+
+
+def _tx(fn):
+    """Run fn(con) in one transaction, under the brain's lock."""
+    with localbrain._LOCK:
+        con = localbrain._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            out = fn(con)
+            con.commit()
+            return out
+        except BaseException:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+
+def _digest(raw):
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+# ── checks on what arrives ───────────────────────────────────────────────────
+
+def _b64(value, what, size=None, most=None):
+    if not isinstance(value, str) or not value or (most and len(value) > most):
+        raise Refused(f"{what} is missing or too big")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        raise Refused(f"{what} is not base64") from None
+    if size and len(raw) != size:
+        raise Refused(f"{what} has the wrong size")
+    return value
+
+
+def _int(value, what):
+    if type(value) is not int or value < 1:
+        raise Refused(f"{what} must be a whole number")
+    return value
+
+
+def _uuid(value, what):
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        raise Refused(f"{what} is not an id") from None
+
+
+# ── people and pairing ───────────────────────────────────────────────────────
+
+def _person_row(login, name, fallback=None):
+    row = _one("SELECT * FROM board_people WHERE login=?", (login,))
+    if row:
+        if name and name != row["name"]:
+            _q("UPDATE board_people SET name=? WHERE id=?", (name[:80], row["id"]), write=True)
+        return row["id"]
+    return _q("INSERT INTO board_people (login, name, created) VALUES (?,?,?)",
+              (login, (name or fallback or login)[:80], time.time()), write=True)
+
+
+def code_for(user):
+    """A fresh pairing code for the person signed in to the window as `user`."""
+    pid = _person_row("window:" + user, user)
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
+    _q("DELETE FROM board_pairings WHERE person=?", (pid,), write=True)
+    _q("INSERT INTO board_pairings (person, digest, expires) VALUES (?,?,?)",
+       (pid, _digest(code), time.time() + CODE_MINUTES * 60), write=True)
+    return "-".join(code[i:i + 4] for i in range(0, 16, 4))
+
+
+def tailscale_on():
+    return os.getenv("LOYD_TAILSCALE_SIGNIN", "").strip().lower() in ("on", "1", "true", "yes")
+
+
+def _allowed(login):
+    listed = {x.strip().lower() for x in os.getenv("LOYD_TAILSCALE_USERS", "").split(",") if x.strip()}
+    if listed:
+        return login.lower() in listed
+    owner = _one("SELECT value FROM settings WHERE key='tailscale_owner'")
+    if owner is None:                                     # the first one in is the owner
+        _q("INSERT OR IGNORE INTO settings (key, value) VALUES ('tailscale_owner', ?)", (login.lower(),), write=True)
+        owner = _one("SELECT value FROM settings WHERE key='tailscale_owner'")
+    return owner["value"] == login.lower()
+
+
+def pair(body, headers):
+    label = str(body.get("label") or "Phone").strip()[:60]
+    code = "".join(c for c in str(body.get("code") or "").upper() if c.isalnum())
+    if code:
+        row = _one("SELECT * FROM board_pairings WHERE digest=?", (_digest(code),))
+        if row is None or row["expires"] < time.time():
+            raise Refused("that code is wrong or has expired", 403)
+        _q("DELETE FROM board_pairings WHERE digest=?", (_digest(code),), write=True)      # once only
+        pid = row["person"]
+    else:
+        login = (headers.get("Tailscale-User-Login") or "").strip()
+        if not tailscale_on():
+            raise Refused("type the code from Ideas, then Pair a phone, in your Hi Hi window", 403)
+        if not login:
+            raise Refused("open your Hi Hi through Tailscale (tailscale serve) to pair without a code", 403)
+        if not _allowed(login):
+            raise Refused("this Hi Hi doesn't let that Tailscale account in", 403)
+        pid = _person_row("tailscale:" + login.lower(), (headers.get("Tailscale-User-Name") or "").strip(),
+                          fallback=login)
+    raw = "hihilk_" + secrets.token_urlsafe(32)
+    _q("INSERT INTO board_tokens (person, label, digest, created) VALUES (?,?,?,?)",
+       (pid, label, _digest(raw), time.time()), write=True)
+    _q("DELETE FROM board_tokens WHERE person=? AND id NOT IN (SELECT id FROM board_tokens WHERE person=? "
+       "ORDER BY created DESC, id DESC LIMIT ?)", (pid, pid, MAX_TOKENS), write=True)
+    return {"token": raw, "user": pid, "name": _name(pid)}
+
+
+def who(headers):
+    """The person a phone's token belongs to, or None."""
+    auth = headers.get("Authorization") or ""
+    if not auth.startswith("Bearer hihilk_"):
+        return None
+    row = _one("SELECT person FROM board_tokens WHERE digest=?", (_digest(auth[7:].strip()),))
+    return row["person"] if row else None
+
+
+def _name(pid):
+    row = _one("SELECT name FROM board_people WHERE id=?", (pid,))
+    return row["name"] if row else ""
+
+
+def _key(row):
+    return ({"person": row["person_id"], "enc_public": row["enc_public"], "sign_public": row["sign_public"]}
+            if row else None)
+
+
+def _keys():
+    return {r["person"]: r for r in _q("SELECT * FROM board_keys")}
+
+
+def _person_id(pid, con=None):
+    """Inside a transaction pass its con: the brain's lock is already held there."""
+    row = (con.execute("SELECT person_id FROM board_keys WHERE person=?", (pid,)).fetchone() if con
+           else _one("SELECT person_id FROM board_keys WHERE person=?", (pid,)))
+    if row is None:
+        raise Refused("set up keys first", 409)
+    return row["person_id"]
+
+
+# ── boards ───────────────────────────────────────────────────────────────────
+
+def _card(b):
+    return {"id": b["id"], "owner": b["owner"], "epoch": b["epoch"], "name_data": b["name_data"],
+            "name_epoch": b["name_epoch"], "needs_rotation": bool(b["needs_rotation"]), "seq": b["seq"]}
+
+
+def _my_boards(me):
+    return _q("SELECT b.* FROM locked_boards b JOIN board_members m ON m.board=b.id WHERE m.person=? "
+              "ORDER BY b.created", (me,))
+
+
+def _board(me, pk):
+    pk = _uuid(pk, "board")
+    b = _one("SELECT b.* FROM locked_boards b JOIN board_members m ON m.board=b.id WHERE m.person=? AND b.id=?",
+             (me, pk))
+    if b is None:
+        raise Refused("no such board", 404)
+    return b
+
+
+def me_(me, _body, _q_):
+    k = _one("SELECT * FROM board_keys WHERE person=?", (me,))
+    return {"user": me, "person": k["person_id"] if k else None, "name": _name(me), "key": _key(k),
+            "recovery_blob": k["recovery_blob"] if k else None, "boards": [_card(b) for b in _my_boards(me)]}
+
+
+def key_(me, data, _q_):
+    fields = {"person_id": _uuid(data.get("person"), "person"),
+              "enc_public": _b64(data.get("enc_public"), "enc_public", size=32),
+              "sign_public": _b64(data.get("sign_public"), "sign_public", size=32),
+              "recovery_blob": _b64(data.get("recovery_blob"), "recovery_blob", most=16384)}
+
+    def go(con):
+        clash = con.execute("SELECT 1 FROM board_keys WHERE person_id=? AND person!=?",
+                            (fields["person_id"], me)).fetchone()
+        if clash:
+            raise Refused("that person id belongs to another account", 409)
+        row = con.execute("SELECT person_id, enc_public, sign_public FROM board_keys WHERE person=?", (me,)).fetchone()
+        if row is None:
+            con.execute("INSERT INTO board_keys (person, person_id, enc_public, sign_public, recovery_blob) "
+                        "VALUES (?,?,?,?,?)", (me, *fields.values()))
+            return
+        changed = tuple(row) != (fields["person_id"], fields["enc_public"], fields["sign_public"])
+        if changed and data.get("replace") is not True:
+            raise Refused("this account already has keys: restore them with the recovery code", 409)
+        con.execute("UPDATE board_keys SET person_id=?, enc_public=?, sign_public=?, recovery_blob=? WHERE person=?",
+                    (*fields.values(), me))
+        if changed:                                      # sealed to the old key: nothing can open them
+            con.execute("DELETE FROM board_envelopes WHERE person=?", (me,))
+    _tx(go)
+    return {"ok": True}
+
+
+def people_(me, _body, _q_):
+    keys = _keys()
+    return {"people": [{"id": p["id"], "name": p["name"], "key": _key(keys.get(p["id"]))}
+                       for p in _q("SELECT id, name FROM board_people ORDER BY name") if p["id"] != me]}
+
+
+def _envelope(con, data, board, epoch, to, sender):
+    con.execute("INSERT INTO board_envelopes (board, epoch, person, sender, sender_person, sealed, signature) "
+                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(board, epoch, person) DO UPDATE SET sender=excluded.sender, "
+                "sender_person=excluded.sender_person, sealed=excluded.sealed, signature=excluded.signature",
+                (board, epoch, to, sender, _person_id(sender, con),
+                 _b64(data.get("sealed"), "sealed", size=80, most=200),
+                 _b64(data.get("signature"), "signature", size=64, most=100)))
+
+
+def boards_(me, data, _q_, method="GET"):
+    if method == "GET":
+        return {"boards": [_card(b) for b in _my_boards(me)]}
+    pk = _uuid(data.get("id"), "id")
+    _person_id(me)
+    if _one("SELECT COUNT(*) n FROM locked_boards WHERE owner=?", (me,))["n"] >= MAX_BOARDS:
+        raise Refused("too many boards")
+    name = _b64(data.get("name_data"), "name_data", most=2048)
+
+    def go(con):
+        if con.execute("SELECT 1 FROM locked_boards WHERE id=?", (pk,)).fetchone():
+            raise Refused("that board exists", 409)
+        con.execute("INSERT INTO locked_boards (id, owner, name_data, created) VALUES (?,?,?,?)",
+                    (pk, me, name, time.time()))
+        con.execute("INSERT INTO board_members (board, person, created) VALUES (?,?,?)", (pk, me, time.time()))
+        _envelope(con, data.get("envelope") or {}, pk, 1, me, me)
+    _tx(go)
+    return _card(_one("SELECT * FROM locked_boards WHERE id=?", (pk,)))
+
+
+def board_(me, pk, method):
+    b = _board(me, pk)
+    if b["owner"] != me:
+        raise Refused("only the person who made the board deletes it", 403)
+
+    def go(con):
+        for t in ("board_items", "board_envelopes", "board_members"):
+            con.execute(f"DELETE FROM {t} WHERE board=?", (b["id"],))
+        con.execute("DELETE FROM locked_boards WHERE id=?", (b["id"],))
+    _tx(go)
+    return {"ok": True}
+
+
+def members_(me, pk, data, method):
+    b = _board(me, pk)
+    if method == "POST":
+        if b["owner"] != me:
+            raise Refused("only the person who made the board adds people", 403)
+        wanted = _int(data.get("user"), "user")
+        if not _one("SELECT 1 FROM board_people WHERE id=?", (wanted,)):
+            raise Refused("they have not paired a phone with this Hi Hi yet", 404)
+        _q("INSERT OR IGNORE INTO board_members (board, person, created) VALUES (?,?,?)",
+           (b["id"], wanted, time.time()), write=True)
+    keys = _keys()
+    sealed = {r["person"] for r in _q("SELECT person FROM board_envelopes WHERE board=? AND epoch=?",
+                                      (b["id"], b["epoch"]))}
+    rows = _q("SELECT m.person, p.name FROM board_members m JOIN board_people p ON p.id=m.person "
+              "WHERE m.board=? ORDER BY m.created, m.rowid", (b["id"],))
+    return {"members": [{"id": r["person"], "name": r["name"], "key": _key(keys.get(r["person"])),
+                         "has_current_key": r["person"] in sealed} for r in rows]}
+
+
+def member_(me, pk, user):
+    b = _board(me, pk)
+    if me not in (b["owner"], user):
+        raise Refused("only the person who made the board removes people", 403)
+    if user == b["owner"]:
+        raise Refused("the person who made the board stays; delete the board instead")
+
+    def go(con):
+        if not con.execute("SELECT 1 FROM board_members WHERE board=? AND person=?", (b["id"], user)).fetchone():
+            raise Refused("not on this board", 404)
+        con.execute("DELETE FROM board_members WHERE board=? AND person=?", (b["id"], user))
+        con.execute("DELETE FROM board_envelopes WHERE board=? AND person=?", (b["id"], user))
+        con.execute("UPDATE locked_boards SET needs_rotation=1 WHERE id=?", (b["id"],))
+    _tx(go)
+    return {"ok": True}
+
+
+def keys_(me, pk, data, method):
+    if method == "GET":
+        b = _board(me, pk)
+        rows = _q("SELECT * FROM board_envelopes WHERE board=? AND person=? ORDER BY epoch", (b["id"], me))
+        return {"epoch": b["epoch"], "envelopes": [
+            {"epoch": e["epoch"], "sender": e["sender"], "sender_person": e["sender_person"],
+             "sealed": e["sealed"], "signature": e["signature"]} for e in rows]}
+    epoch = _int(data.get("epoch"), "epoch")
+    rows = data.get("envelopes")
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        raise Refused("envelopes must be a list")
+
+    def go(con):
+        b = con.execute("SELECT b.* FROM locked_boards b JOIN board_members m ON m.board=b.id "
+                        "WHERE m.person=? AND b.id=?", (me, _uuid(pk, "board"))).fetchone()
+        if b is None:
+            raise Refused("no such board", 404)
+        b = dict(b)
+        on = {r[0] for r in con.execute("SELECT person FROM board_members WHERE board=?", (b["id"],))}
+        with_keys = {r[0] for r in con.execute("SELECT person FROM board_keys")} & on
+        targets = [r.get("user") for r in rows]
+        if not set(targets) <= with_keys or len(set(targets)) != len(targets):
+            raise Refused("each envelope is for one member who has keys", 409)
+        mine = {r[0] for r in con.execute("SELECT epoch FROM board_envelopes WHERE board=? AND person=?",
+                                          (b["id"], me))}
+        if epoch == b["epoch"] + 1:                       # a new board key
+            if b["epoch"] not in mine:
+                raise Refused("you do not hold the current key", 403)
+            if set(targets) != with_keys:
+                raise Refused("a new key is sealed to everyone on the board", 409)
+            b["epoch"] = epoch
+            if data.get("name_data"):
+                con.execute("UPDATE locked_boards SET name_data=?, name_epoch=? WHERE id=?",
+                            (_b64(data["name_data"], "name_data", most=2048), epoch, b["id"]))
+            con.execute("UPDATE locked_boards SET epoch=?, needs_rotation=0 WHERE id=?", (epoch, b["id"]))
+        elif epoch > b["epoch"] or epoch not in mine:     # hand on a key: only one you hold
+            raise Refused("you do not hold that key", 403)
+        taken = {r[0] for r in con.execute("SELECT person FROM board_envelopes WHERE board=? AND epoch=?",
+                                           (b["id"], epoch))}
+        if taken & set(targets):
+            raise Refused("they already have that key", 409)
+        for row in rows:
+            _envelope(con, row, b["id"], epoch, row["user"], me)
+        return b["epoch"]
+    return {"ok": True, "epoch": _tx(go)}
+
+
+def _item(r):
+    return {"id": r["item"], "author": r["author"], "author_person": r["author_person"], "epoch": r["epoch"],
+            "data": r["data"], "seq": r["seq"], "deleted": bool(r["deleted"]),
+            "created_at": _iso(r["created"]), "updated_at": _iso(r["updated"])}
+
+
+def _iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(t or 0))
+
+
+def _writable(b, epoch):
+    if b["needs_rotation"]:
+        raise Refused("someone left this board: make a new key first", 409)
+    if epoch != b["epoch"]:
+        raise Refused("use the current board key", 409)
+
+
+def _room(con, owner, data):
+    used = con.execute("SELECT COALESCE(SUM(LENGTH(i.data)),0) FROM board_items i JOIN locked_boards b "
+                       "ON b.id=i.board WHERE b.owner=?", (owner,)).fetchone()[0]
+    if used + len(data) > MAX_OWNER_TOTAL:
+        raise Refused("the board is full", 413)
+
+
+def _stamp(con, board):
+    con.execute("UPDATE locked_boards SET seq=seq+1 WHERE id=?", (board,))
+    return con.execute("SELECT seq FROM locked_boards WHERE id=?", (board,)).fetchone()[0]
+
+
+def _locked(con, me, pk):
+    b = con.execute("SELECT b.* FROM locked_boards b JOIN board_members m ON m.board=b.id "
+                    "WHERE m.person=? AND b.id=?", (me, _uuid(pk, "board"))).fetchone()
+    if b is None:
+        raise Refused("no such board", 404)
+    return dict(b)
+
+
+def items_(me, pk, data, method, query):
+    if method == "GET":
+        b = _board(me, pk)
+        since = str(query.get("since", "0"))
+        since = int(since) if since.isdigit() and len(since) < 18 else 0
+        rows = _q("SELECT * FROM board_items WHERE board=? AND seq>? ORDER BY seq LIMIT 201", (b["id"], since))
+        return {"items": [_item(r) for r in rows[:200]], "more": len(rows) > 200}
+    item_id = _uuid(data.get("id"), "id")
+    epoch = _int(data.get("epoch"), "epoch")
+    sealed = _b64(data.get("data"), "data", most=MAX_ITEM)
+
+    def go(con):
+        b = _locked(con, me, pk)
+        row = con.execute("SELECT * FROM board_items WHERE board=? AND item=?", (b["id"], item_id)).fetchone()
+        if row is not None:                               # the phone's outbox sending again
+            if row["author"] == me and row["data"] == sealed:
+                return dict(row)
+            raise Refused("that item exists", 409)
+        _writable(b, epoch)
+        _room(con, b["owner"], sealed)
+        now = time.time()
+        con.execute("INSERT INTO board_items (board, item, author, author_person, epoch, data, seq, deleted, "
+                    "created, updated) VALUES (?,?,?,?,?,?,?,0,?,?)",
+                    (b["id"], item_id, me, _person_id(me, con), epoch, sealed, _stamp(con, b["id"]), now, now))
+        return dict(con.execute("SELECT * FROM board_items WHERE board=? AND item=?", (b["id"], item_id)).fetchone())
+    return _item(_tx(go))
+
+
+def item_(me, pk, item_id, data, method):
+    item_id = _uuid(item_id, "item")
+
+    def go(con):
+        b = _locked(con, me, pk)
+        row = con.execute("SELECT * FROM board_items WHERE board=? AND item=? AND deleted=0",
+                          (b["id"], item_id)).fetchone()
+        if row is None:
+            raise Refused("no such item", 404)
+        if method == "DELETE":
+            if me not in (row["author"], b["owner"]):
+                raise Refused("not yours", 403)
+            con.execute("UPDATE board_items SET data='', deleted=1, seq=?, updated=? WHERE board=? AND item=?",
+                        (_stamp(con, b["id"]), time.time(), b["id"], item_id))
+        else:
+            if row["author"] != me:
+                raise Refused("not yours", 403)
+            epoch = _int(data.get("epoch"), "epoch")
+            _writable(b, epoch)
+            sealed = _b64(data.get("data"), "data", most=MAX_ITEM)
+            _room(con, b["owner"], sealed)
+            con.execute("UPDATE board_items SET data=?, author_person=?, epoch=?, seq=?, updated=? "
+                        "WHERE board=? AND item=?", (sealed, _person_id(me, con), epoch, _stamp(con, b["id"]),
+                                                     time.time(), b["id"], item_id))
+        return dict(con.execute("SELECT * FROM board_items WHERE board=? AND item=?", (b["id"], item_id)).fetchone())
+    return _item(_tx(go))
+
+
+# ── the door ─────────────────────────────────────────────────────────────────
+
+_ID = r"([0-9a-fA-F-]{36})"
+ROUTES = [
+    (r"me", ("GET",), lambda me, m, d, q, how: me_(me, d, q)),
+    (r"key", ("PUT",), lambda me, m, d, q, how: key_(me, d, q)),
+    (r"people", ("GET",), lambda me, m, d, q, how: people_(me, d, q)),
+    (r"boards", ("GET", "POST"), lambda me, m, d, q, how: boards_(me, d, q, how)),
+    (rf"boards/{_ID}", ("DELETE",), lambda me, m, d, q, how: board_(me, m[0], how)),
+    (rf"boards/{_ID}/members", ("GET", "POST"), lambda me, m, d, q, how: members_(me, m[0], d, how)),
+    (rf"boards/{_ID}/members/(\d+)", ("DELETE",), lambda me, m, d, q, how: member_(me, m[0], int(m[1]))),
+    (rf"boards/{_ID}/keys", ("GET", "POST"), lambda me, m, d, q, how: keys_(me, m[0], d, how)),
+    (rf"boards/{_ID}/items", ("GET", "POST"), lambda me, m, d, q, how: items_(me, m[0], d, how, q)),
+    (rf"boards/{_ID}/items/{_ID}", ("PUT", "DELETE"), lambda me, m, d, q, how: item_(me, m[0], m[1], d, how)),
+]
+
+
+def handle(method, path, headers, body, query):
+    """(status, answer) for /ideas/api/<path>. body is the raw request body."""
+    if not localbrain.enabled():
+        return 404, {"error": "locked boards need Loyd's own memory (LOYD_BRAIN_DB)"}
+    try:
+        data = json.loads(body or b"{}") if method in ("POST", "PUT") else {}
+    except ValueError:
+        return 400, {"error": "not JSON"}
+    if not isinstance(data, dict):
+        return 400, {"error": "not a JSON object"}
+    try:
+        if path == "pair":
+            if method != "POST":
+                return 405, {"error": "method not allowed"}
+            return 200, pair(data, headers)
+        me = who(headers)
+        if me is None:
+            return 401, {"error": "sign this phone in again"}
+        for pattern, methods, fn in ROUTES:
+            m = re.fullmatch(pattern, path)
+            if m:
+                if method not in methods:
+                    return 405, {"error": "method not allowed"}
+                return 200, fn(me, m.groups(), data, query, method)
+        return 404, {"error": "nothing here"}
+    except Refused as e:
+        return e.status, {"error": str(e)}

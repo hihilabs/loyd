@@ -75,6 +75,7 @@ import profiles                                    # noqa: E402
 profiles.apply()                                   # before tools reads the environment
 import assistant                                   # noqa: E402
 import brainfile                                   # noqa: E402
+import boards                                      # noqa: E402
 import reminders                                   # noqa: E402
 import audit                                       # noqa: E402
 import hihibrain                                   # noqa: E402
@@ -1329,8 +1330,38 @@ class Handler(BaseHTTPRequestHandler):
             print(f"{path.path}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             self._send({"error": "Something went wrong in the Hi Hi window. Its log says what."}, 500)
 
+    # Locked boards for My Hi Hi (boards.py): a phone's own token, never the window's cookie.
+    BOARD_BODY = 320 * 1024
+
+    def _boards(self):
+        parts = urlsplit(self.path)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 <= n <= self.BOARD_BODY:
+            self.close_connection = True
+            return self._send({"error": "too big"}, 413)
+        raw = self.rfile.read(n) if n else b""
+        query = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        try:
+            status, answer = boards.handle(self.command, parts.path[len("/ideas/api/"):], self.headers, raw, query)
+        except Exception as e:
+            print(f"boards: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            status, answer = 500, {"error": "something went wrong on this board server"}
+        self._send(answer, status)
+
+    def do_PUT(self):
+        if urlsplit(self.path).path.startswith("/ideas/api/"):
+            return self._boards()
+        self._send({"error": "Nothing here."}, 405)
+
+    do_DELETE = do_PUT
+
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path.startswith("/ideas/api/") and self.command == "GET":
+            return self._boards()
         if path.startswith("/api/") or path == "/healthz":
             return self._route(GETS)
         name = "index.html" if path == "/" else path[1:]
@@ -1349,6 +1380,8 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
+        if urlsplit(self.path).path.startswith("/ideas/api/"):
+            return self._boards()
         self._route(POSTS)
 
     # signing in
@@ -1684,6 +1717,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"ok": True})
 
     # phones
+    def board_code(self, _b, ident):
+        """A one-time code that pairs My Hi Hi's locked boards with this Hi Hi."""
+        self._operator(ident)
+        if not localbrain.enabled():
+            raise Oops("Locked boards need Loyd's own memory (LOYD_BRAIN_DB).", 404)
+        self._send({"code": boards.code_for(ident["user"]), "minutes": boards.CODE_MINUTES,
+                    "tailscale": boards.tailscale_on()})
+
     def phone(self, _b, ident):
         self._operator(ident)
         url = phone_url(self.headers.get("Host"), "https" if self._https() else "http")
@@ -1790,7 +1831,7 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
-         "/api/phone": Handler.phone, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
+         "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs,
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
          "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
