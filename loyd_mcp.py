@@ -681,6 +681,9 @@ def main():
     ops = sum(v["operator"] for v in TOKENS.values())
     print(f"Loyd MCP · acts={where()} · {len(TOKENS)} users ({ops} operator) · "
           f"listening http://{host}:{port}{PATH}", file=sys.stderr)
+    if len(TOKENS) > ops:
+        import tools as _tools
+        print(f"Loyd MCP · {_tools.readonly_isolation()}", file=sys.stderr)
     # LOYD_MCP_LOG_LEVEL=info surfaces per-request access logs — invaluable when a
     # client (e.g. a hosted connector) says "can't reach" and you need to know
     # whether its request arrives at all, and with what status.

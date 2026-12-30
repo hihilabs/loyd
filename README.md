@@ -38,5 +38,11 @@ loyd                             # interactive; /help, /audit, /local, /update
 - **Tests:** `pip install -r requirements-mcp.txt pytest httpx && pytest -q tests/` (CI runs them on every push)
 
 Key env: `LOYD_KITS`, `LOYD_MODE` (`readonly` | `operator`), `LOYD_REMOTE` / `LOYD_REMOTE_PORT`,
-`LOYD_REMOTE_READONLY`, `LOYD_AUDIT_LOG`, `ANTHROPIC_API_KEY`, `LOYD_CLAUDE_MODEL`
+`LOYD_REMOTE_READONLY`, `LOYD_READONLY_USER`, `LOYD_AUDIT_LOG`, `ANTHROPIC_API_KEY`, `LOYD_CLAUDE_MODEL`
 (default `claude-opus-5-5`), `LOYD_CLAUDE_EFFORT` (`high`), `LOYD_OFFLINE` (`1` force local, `0` skip the probe), `OLLAMA_URL`, `OLLAMA_AI_MODEL`.
+
+## Licence
+
+Loyd is free software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+You may use, change and share it. If you change it and let other people use your copy over a
+network, you must offer them your source too.

@@ -59,6 +59,8 @@ plan as prose ("Call `get_container_status`…") and asked to continue — did n
 - `run_shell` read-only guard is still a denylist (now much wider), but read-only
   callers can be routed to an unprivileged SSH login (`LOYD_REMOTE_READONLY`) for an
   OS-enforced boundary. See MCP.md.
+- **Fixed 2026-12-30:** viewers (MCP, window, hive jobs) could `printenv` Loyd's secrets.
+  See MCP.md "Secrets stay out of a viewer's reach" (`secretguard.py`).
 - **Fixed 2026-11:** read-only MCP tokens got the operator shell when the server ran
   `LOYD_MODE=operator` (only write tools were hidden). `write_file` ignored
   `LOYD_REMOTE` and wrote on the MCP host instead of the target.

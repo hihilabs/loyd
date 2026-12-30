@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""Lets Loyd play Lysergic, the software synth on this computer (2026-12-27, asked for by binsky).
+
+Lysergic has its own MCP server, on 127.0.0.1 with a token, up only while the app is open.
+Loyd lives in a container and can't reach that address. So this small relay runs on the
+computer, listens on a unix socket that only Loyd's containers are given, and does a short
+list of things on the synth for him. The token never leaves this side: it is read from
+Lysergic's own settings on every call, so a new token or port needs nothing here.
+
+  hihi-synth              serve (hihi-window starts it when LOYD_SYNTH=on)
+  hihi-synth check        say whether Lysergic answers
+
+Why not hand Loyd all 34 of Lysergic's tools: their descriptions alone are about 36,000
+characters, and a small model gets lost in them. Tried on 2026-12-27 with qwen3.5:4b, he also
+reported a bigger reverb while the reverb wasn't in the effects rack, so nothing had changed.
+Hence, here:
+  * setting an effect's control also switches that effect on, and says if its mix is still 0;
+  * every change keeps a restore point first, and `undo` goes back to it. Tempo is put back by
+    hand: Lysergic keeps it outside its own undo and its checkpoints;
+  * saving never overwrites. Loyd asks a person before he saves (tools.py).
+What you allow in Lysergic's MCP tab still decides: a refusal there is passed on as it is.
+
+Protocol: one JSON line in, {"tool": "set", "args": {...}}; one out, {"text": "..."}.
+Env: HIHI_SYNTH_SOCKET (default: the stack's synth/synth.sock), HIHI_LYSERGIC_SETTINGS.
+Stdlib only.
+"""
+import html
+import json
+import os
+import random
+import re
+import socket
+import socketserver
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+HOME = os.path.expanduser("~")
+HIHI_HOME = os.getenv("HIHI_HOME") or os.path.join(HOME, ".local/share/hihi")
+MAX_REQUEST = 50_000
+MAX_CHANGES = 20
+KEEP = 8                                                # restore points kept for undo
+MARK = "loyd undo "
+TEMPO = "seqbpm"
+MAIN = ["cutoff", "resonance", "envmod", "decay", "volume", TEMPO, "seqon"]
+STYLES = ("Classic", "Hard", "Melodic", "Sparse")
+# Which effect a control belongs to, by how its id starts (lysergic://reference/fx).
+FX = [("shaper", r"fx(mode|drive|tone|mix|out|law)|shaperpos"), ("eq", r"eq(low|mid|high)"),
+      ("chorus", r"chorus"), ("squash", r"squash"), ("delay", r"delay"), ("reverb", r"rev"),
+      ("duck", r"duck"), ("comp", r"comp"), ("filt", r"filt(?!er)"), ("stutter", r"stutter"),
+      ("crush", r"crush"), ("tsh", r"tsh")]
+MIX = {"shaper": "fxmix", "chorus": "chorusmix", "delay": "delaymix", "reverb": "revmix", "comp": "compmix",
+       "filt": "filtmix", "stutter": "stuttermix", "crush": "crushmix", "tsh": "tshmix"}
+
+
+# Words people use that no control is named after.
+WORDS = {"distortion": "fxdrive", "overdrive": "fxdrive", "tempo": "bpm", "speed": "bpm", "brightness": "cutoff",
+         "echo": "delay", "loudness": "volume", "wet": "mix"}
+
+
+class Oops(Exception):
+    pass
+
+
+def socket_path():
+    return os.getenv("HIHI_SYNTH_SOCKET") or os.path.join(HIHI_HOME, "loyd/deploy/standalone/synth/synth.sock")
+
+
+def door():
+    """(url, token) from Lysergic's own settings file."""
+    path = os.getenv("HIHI_LYSERGIC_SETTINGS") or os.path.join(HOME, ".config/Lysergic/Lysergic-mcp.settings")
+    try:
+        with open(path) as f:
+            text = f.read()
+    except OSError:
+        raise Oops("Lysergic isn't set up on this computer, or its MCP tab was never switched on.")
+    have = {k: html.unescape(v) for k, v in re.findall(r'name="mcp\.(\w+)"\s+val="([^"]*)"', text)}
+    if have.get("enabled") != "1" or not have.get("token") or not have.get("port", "").isdigit():
+        raise Oops("Lysergic's MCP server is switched off. Turn it on in Lysergic's MCP tab.")
+    return f"http://127.0.0.1:{int(have['port'])}/mcp", have["token"]
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None                                     # the token goes to Lysergic and nowhere else
+
+
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+
+
+class Lysergic:
+    """One short conversation with the synth."""
+
+    def __init__(self):
+        self.url, self.token = door()
+        self.session = None
+        self._post("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                  "clientInfo": {"name": "loyd", "version": "1"}})
+        self._post("notifications/initialized", None)
+
+    def _post(self, method, params):
+        body = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+        if not method.startswith("notifications/"):
+            body["id"] = 1
+        head = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream"}
+        if self.session:
+            head["Mcp-Session-Id"] = self.session
+        try:
+            with _opener.open(urllib.request.Request(self.url, json.dumps(body).encode(), head), timeout=45) as r:
+                self.session = r.headers.get("Mcp-Session-Id") or self.session
+                raw = r.read(4 * 1024 * 1024).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            raise Oops(f"Lysergic refused the connection ({e.code}).")
+        except (OSError, ValueError):
+            raise Oops("Lysergic isn't open. Open it on this computer, then try again.")
+        if raw.lstrip().startswith(("event:", "data:", ":")):
+            raw = "".join(ln[5:] for ln in raw.splitlines() if ln.startswith("data:"))
+        if not raw.strip():
+            return {}
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            raise Oops("Lysergic gave an answer that makes no sense.")
+        if msg.get("error"):
+            raise Oops(f"Lysergic: {(msg['error'] or {}).get('message') or 'refused'}"[:400])
+        return msg.get("result") or {}
+
+    def __call__(self, tool, **args):
+        res = self._post("tools/call", {"name": tool, "arguments": args})
+        text = "\n".join(c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text")
+        try:
+            out = json.loads(text)
+        except ValueError:
+            out = {"text": text}
+        if res.get("isError") or out.get("error"):
+            raise Oops(f"Lysergic: {out.get('error') or out.get('text') or 'refused'}"[:600])
+        return out
+
+
+def values(syn, ids):
+    return {p["id"]: p for p in syn("get_parameters", params=ids).get("parameters") or []}
+
+
+# ── restore points ───────────────────────────────────────────────────────────
+
+_points = []                                            # [{"name", "what", "tempo"}], newest last
+_count = 0
+
+
+def remember(syn, what):
+    global _count
+    _count += 1
+    # The process number keeps a restarted relay from taking an older one's points for its own.
+    point = {"name": f"{MARK}{os.getpid()}-{_count}", "what": what, "tempo": values(syn, [TEMPO])[TEMPO]["number"]}
+    syn("checkpoint", op="save", name=point["name"])
+    _points.append(point)
+    while len(_points) > KEEP:
+        _forget(syn, _points.pop(0))
+    return point
+
+
+def _forget(syn, point):
+    try:
+        syn("checkpoint", op="delete", name=point["name"])
+    except Oops:
+        pass
+
+
+def _back(syn, point):
+    syn("checkpoint", op="restore", name=point["name"])
+    syn("set_parameters", changes=[{"param": TEMPO, "value": point["tempo"]}])
+    _forget(syn, point)
+
+
+def change(syn, what, fn):
+    """Run one change with a restore point. A change that fails halfway is taken back."""
+    point = remember(syn, what)
+    try:
+        return fn()
+    except Oops:
+        _points.remove(point)
+        _back(syn, point)
+        raise
+
+
+# ── what Loyd can do ─────────────────────────────────────────────────────────
+
+def effect_of(pid, name):
+    """(module, rack, instance) for an effect's control, or None. Copies carry their number in
+    the display name: 'Reverb Mix 2' is the second one, 'Reverb Mix 2 FX2' the second in rack 2."""
+    for module, start in FX:
+        if re.match(start, pid):
+            m = re.search(r"(?: ([23]))?( FX2)?$", name)
+            return module, 2 if m.group(2) else 1, int(m.group(1) or 1)
+    return None
+
+
+def status(syn, args):
+    d = syn("describe_patch")
+    now = values(syn, MAIN)
+    seq = {p["which"]: p.get("notes", 0) for p in (d.get("sequencer") or {}).get("patterns") or []}
+    chain = [(r.get("rack"), m) for r in d.get("fx") or [] for m in r.get("chain") or []]
+    first = {MIX[m["module"]] for rack, m in chain if rack == 1 and m.get("instance") == 1 and m.get("module") in MIX}
+    mixes = values(syn, sorted(first)) if first else {}
+    fx = []
+    for rack, m in chain:
+        mix = MIX.get(m.get("module")) if rack == 1 and m.get("instance") == 1 else None
+        about = ([] if m.get("power") else ["off"]) + ([f"{mix} {mixes[mix]['value']}"] if mix in mixes else [])
+        fx.append(m.get("module", "?") + (f" ({', '.join(about)})" if about else ""))
+    return (f"Loaded: {d.get('preset')}. " + ", ".join(f"{k} {now[k]['value']}" for k in MAIN if k in now) +
+            f". Pattern A has {seq.get('A', 0)} notes. Effects in use: {', '.join(fx) or 'none'}.")
+
+
+def find_control(syn, args):
+    q = str(args.get("query") or "").strip()
+    if not q:
+        raise Oops("Say which control to look for, such as reverb.")
+    got = syn("search_parameters", query=WORDS.get(q.lower(), q), limit=60).get("parameters") or []
+    # The first copy of each effect is the one a person means; the copies would bury it.
+    first = [p for p in got if not re.search(r" [23]$| FX2$", p["name"]) and not p["name"].startswith("Order:")]
+    if not first:
+        return f"No control matches {q!r}. Try one word, such as reverb, delay, drive, attack or swing."
+    out = []
+    for p in first[:20]:
+        r = p.get("range") or {}
+        can = "one of " + ", ".join(p["choices"][:16]) if p.get("choices") else f"{r.get('min')} to {r.get('max')}"
+        out.append(f"{p['id']} = {p['value']} ({p['name']}; {can})")
+    return "\n".join(out)
+
+
+def moved(syn, param, by):
+    """Where a control lands when it is turned up or down from where it is now."""
+    now = (syn("get_parameters", params=[param]).get("parameters") or [None])[0]
+    try:
+        by = float(by)
+    except (TypeError, ValueError):
+        raise Oops("by must be a number, such as 10 or -10.")
+    if not now or now.get("choices"):
+        raise Oops(f"{param} can't be turned up or down: give it a value.")
+    r = now.get("range") or {}
+    return round(min(max(now["number"] + by, r.get("min", float("-inf"))), r.get("max", float("inf"))), 4)
+
+
+def set_controls(syn, args):
+    changes = args.get("changes")
+    if not isinstance(changes, list) or not changes or len(changes) > MAX_CHANGES or \
+            not all(isinstance(c, dict) and isinstance(c.get("param"), str) and ("value" in c) != ("by" in c) for c in changes):
+        raise Oops('changes must be a list such as [{"param": "cutoff", "value": 300}] or [{"param": "delaymix", "by": 10}].')
+    changes = [{"param": c["param"], "value": c["value"] if "value" in c else moved(syn, c["param"], c["by"])} for c in changes]
+    syn("set_parameters", changes=changes, dry_run=True)  # a bad item stops here, before any restore point
+
+    def go():
+        done = syn("set_parameters", changes=changes).get("changes") or []
+        names = values(syn, [c["id"] for c in done])
+        said = [f"{c['id']} {c['before']} -> {c['after']}" for c in done]
+        touched = []
+        for c in done:
+            fx = effect_of(c["id"], names[c["id"]]["name"])
+            if fx and fx not in touched:
+                touched.append(fx)
+        for module, rack, inst in touched:
+            r = syn("edit_fx_rack", rack=rack)
+            chain = [m for x in r.get("racks") or [] if x.get("rack") == rack for m in x.get("chain") or []
+                     if m.get("module") == module and m.get("instance") == inst]
+            if not (chain and chain[0].get("power")):
+                op = {"module": module, "instance": inst, "power": True}
+                syn("edit_fx_rack", rack=rack, ops=[op if chain else dict(op, add=True)])
+                said.append(f"switched the {module} on")
+            if module in MIX:
+                mix = MIX[module] + {1: "", 2: "2", 3: "3", 4: "4", 5: "5", 6: "6"}[inst + 3 * (rack - 1)]
+                if float(values(syn, [mix])[mix]["number"]) <= 0:
+                    said.append(f"but {mix} is 0, so the {module} can't be heard yet: raise {mix}")
+        return "Changed: " + "; ".join(said) + ". Nothing else was changed."
+    return change(syn, "set " + ", ".join(c["param"] for c in changes), go)
+
+
+def find_preset(syn, args):
+    got = syn("list_presets", query=str(args.get("query") or "").strip(), limit=25)
+    names = [p["handle"] for p in got.get("presets") or []]
+    if not names:
+        return "No preset matches that. Try one word, such as acid, bass, pad or lead."
+    return "\n".join(names) + (f"\n({got['total']} in all)" if got.get("total", 0) > len(names) else "")
+
+
+def load_preset(syn, args):
+    name = str(args.get("name") or "").strip()
+    if not name:
+        raise Oops("Say which preset to load.")
+    got = [p["handle"] for p in syn("list_presets", query=name.split("/")[-1], limit=25).get("presets") or []]
+    same = [h for h in got if h.lower() == name.lower() or h.split("/")[-1].lower() == name.split("/")[-1].lower()]
+    pick = [h for h in same if h.lower() == name.lower()] or same or (got if len(got) == 1 else [])
+    if len(pick) != 1:
+        raise Oops(f"No single preset is called {name!r}. " + (f"Close: {', '.join((same or got)[:8])}." if got else
+                   "Look for one with synth_find_preset."))
+    return change(syn, f"load {pick[0]}", lambda: f"Loaded {syn('load_preset', handle=pick[0])['loaded']}.")
+
+
+def new_pattern(syn, args):
+    style = str(args.get("style") or "Classic").strip().capitalize()
+    if style not in STYLES:
+        raise Oops(f"style must be one of {', '.join(STYLES)}.")
+
+    def go():
+        got = syn("generate_pattern", which="A", style=style, seed=random.randint(1, 9999))
+        steps = next(p for p in got["patterns"] if p["which"] == "A")["step_list"]
+        line = " ".join(s["note"] + ("!" if s.get("accent") else "") + ("~" if s.get("slide") else "")
+                        if s["gate"] == "note" else ("=" if s["gate"] == "tie" else ".") for s in steps)
+        return (f"Wrote a new {style} pattern: {line} (! accent, ~ slide, . rest). The sound, tempo and effects "
+                "are as they were. This request is finished.")
+    return change(syn, f"new {style} pattern", go)
+
+
+def play(syn, args):
+    on = args.get("on", True)
+    if not isinstance(on, bool):
+        on = str(on).strip().lower() in ("on", "true", "yes", "1")
+    if not on:
+        syn("set_parameters", changes=[{"param": "seqon", "value": "off"}])
+        syn("stop_all_notes")
+        return "Stopped."
+    if not syn("get_capabilities").get("may_play_notes"):
+        raise Oops("Playing is switched off for helpers in Lysergic's MCP tab.")
+    patterns = (syn("describe_patch").get("sequencer") or {}).get("patterns") or []
+    if not any(p.get("notes") for p in patterns):
+        raise Oops("The pattern is empty, so there is nothing to play. Write one first with synth_new_pattern.")
+    syn("set_parameters", changes=[{"param": "seqon", "value": "on"}])
+    return "Playing the pattern. It loops until it is stopped."
+
+
+def check_sound(syn, args):
+    r = syn("render_audition", notes=["A1"], seconds=4, gate_seconds=3.5)
+    if r.get("silent"):
+        return "Silent: this sound makes no output on a test note."
+    c = r["spectral_centroid_hz"]
+    return (f"Test note, not heard by anyone: peak {r['peak_dbfs']:.1f} dBFS, average {r['rms_dbfs']:.1f} dBFS, "
+            f"brightness centre {c:.0f} Hz, stereo width {r['stereo_width']:.2f}, "
+            f"{r['clipped_samples']} clipped samples.")
+
+
+def undo(syn, args):
+    if not _points:
+        return "Nothing to undo: Loyd hasn't changed the sound since he was started."
+    point = _points.pop()
+    try:
+        _back(syn, point)
+    except Oops as e:
+        raise Oops(f"That restore point is gone (was Lysergic closed?). {e}")
+    return f"Undone: {point['what']}. The sound is back to how it was just before that."
+
+
+def save(syn, args):
+    name = " ".join(str(args.get("name") or "").split())[:64]
+    if not name:
+        raise Oops("Give the preset a name.")
+    category = re.sub(r"[^A-Z0-9 ]", "", str(args.get("category") or "").upper())[:32] or "LOYD"
+    return f"Saved as {syn('save_preset', name=name, category=category, comment='Made with Loyd')['handle']}."
+
+
+TOOLS = {"status": status, "find_control": find_control, "set": set_controls, "find_preset": find_preset,
+         "load_preset": load_preset, "new_pattern": new_pattern, "play": play, "check_sound": check_sound,
+         "undo": undo, "save": save}
+_one_at_a_time = threading.Lock()
+
+
+def answer(req):
+    tool = req.get("tool") if isinstance(req, dict) else None
+    args = req.get("args") if isinstance(req, dict) else None
+    if tool not in TOOLS or not isinstance(args or {}, dict):
+        return "ERROR: the synth relay didn't understand that."
+    with _one_at_a_time:
+        try:
+            return TOOLS[tool](Lysergic(), args or {})
+        except Oops as e:
+            return f"ERROR: {e}"
+        except (KeyError, TypeError, ValueError, StopIteration, AttributeError) as e:
+            return f"ERROR: Lysergic answered in a way this relay doesn't know ({type(e).__name__})."
+
+
+class Handler(socketserver.StreamRequestHandler):
+    timeout = 10
+
+    def handle(self):
+        try:
+            line = self.rfile.readline(MAX_REQUEST + 1)
+            req = json.loads(line) if len(line) <= MAX_REQUEST else None
+        except (OSError, ValueError):
+            req = None
+        try:
+            self.wfile.write(json.dumps({"text": answer(req)}).encode() + b"\n")
+        except OSError:
+            pass
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def listen(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    probe = socket.socket(socket.AF_UNIX)
+    try:
+        probe.connect(path)
+        return None                                     # another copy is already serving
+    except OSError:
+        pass
+    finally:
+        probe.close()
+    if os.path.exists(path):
+        os.unlink(path)
+    old = os.umask(0o177)                               # the socket is yours alone
+    try:
+        return Server(path, Handler)
+    finally:
+        os.umask(old)
+
+
+def follow_updates(every=5.0):
+    """An update replaces this file under a running relay: start the new one."""
+    me = os.path.abspath(__file__)
+    was = os.path.getmtime(me)
+    while True:
+        time.sleep(every)
+        try:
+            now = os.path.getmtime(me)
+        except OSError:
+            continue
+        if now != was and _one_at_a_time.acquire(blocking=False):
+            os.execv(sys.executable, [sys.executable, me])
+
+
+def main(argv):
+    if argv == ["check"]:
+        print(answer({"tool": "status"}))
+        return 0
+    if argv:
+        print("usage: hihi-synth [check]", file=sys.stderr)
+        return 2
+    srv = listen(socket_path())
+    if srv:
+        threading.Thread(target=follow_updates, daemon=True).start()
+        with srv:
+            srv.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

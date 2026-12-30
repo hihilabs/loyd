@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 import audit
+import secretguard
 
 # Cap tool output so a small model isn't flooded. Head AND tail are kept (errors
 # and summaries live at the end). The MCP server raises these — full Claude can
@@ -47,20 +48,76 @@ _REMOTE_RO   = os.getenv("LOYD_REMOTE_READONLY", "").strip()
 _MODE = os.getenv("LOYD_MODE", "readonly").strip().lower()
 
 
-def _exec(command: str, input: str = None, ro: bool = False, timeout: int = None):
+# Read-only callers' local commands run as this unprivileged user, so they can't read the
+# server's environment (/proc/<pid>/environ) or its private files: LOYD_MCP_TOKENS lives
+# there (secretguard.py). "off" turns it off. Needs root with CAP_SETUID and CAP_SETGID.
+_RO_USER = os.getenv("LOYD_READONLY_USER", "65534").strip()
+_drop_cache = []
+
+
+def _ro_drop():
+    """The setpriv prefix that drops to _RO_USER, or None when this box can't (checked once)."""
+    if _drop_cache:
+        return _drop_cache[0]
+    prefix = None
+    if _RO_USER.lower() not in ("", "off", "0", "no") and hasattr(os, "geteuid") and os.geteuid() == 0 \
+            and shutil.which("setpriv"):
+        import pwd
+        try:
+            ent = pwd.getpwnam(_RO_USER) if not _RO_USER.isdigit() else pwd.getpwuid(int(_RO_USER))
+            uid, gid = ent.pw_uid, ent.pw_gid
+        except (KeyError, ValueError):
+            uid = gid = int(_RO_USER) if _RO_USER.isdigit() else None
+        if uid:
+            cand = ["setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "--inh-caps=-all"]
+            try:
+                if subprocess.run(cand + ["true"], capture_output=True, timeout=10).returncode == 0:
+                    prefix = cand
+            except (OSError, subprocess.SubprocessError):
+                pass
+    _drop_cache.append(prefix)
+    return prefix
+
+
+def readonly_isolation() -> str:
+    """One line for the start-up log: how read-only callers are kept from Loyd's secrets."""
+    if _REMOTE_RO:
+        return f"read-only callers act through {_REMOTE_RO}"
+    if _REMOTE:
+        return (f"WARNING: read-only callers act on {_REMOTE} with the main login; only their output is "
+                "filtered for Loyd's secrets. Set LOYD_REMOTE_READONLY (MCP.md).")
+    drop = _ro_drop()
+    if drop:
+        return f"read-only callers' commands run as uid {drop[1].split('=')[1]}"
+    return ("WARNING: read-only callers' commands run as Loyd's own user (needs root with CAP_SETUID and "
+            "CAP_SETGID, and setpriv, to drop them); only a filter keeps them from his tokens.")
+
+
+def _exec(command: str, input: str = None, ro: bool = False, timeout: int = None, guest: bool = False):
     """Run a bash command locally, or on LOYD_REMOTE via SSH when set.
     Uses a NON-login shell (bash -c): login shells (-l) source /etc/profile +
     ~/.bash_profile, which on managed hosts print banners (e.g. Plesk) that
     pollute tool output — and give no benefit here since docker/standard tools
-    are on the default PATH."""
+    are on the default PATH. guest=True (a read-only caller, not the owner of a
+    read-only server) gets no secret-named variables and, locally, an
+    unprivileged user (_ro_drop)."""
     target = _REMOTE_RO if (ro and _REMOTE_RO) else _REMOTE
+    env, cwd = (secretguard.clean_env(), None) if guest else (None, None)
     if target:
         full = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
                 "-p", _REMOTE_PORT, target, f"bash -c {shlex.quote(command)}"]
     else:
         full = ["bash", "-c", command]
+        drop = _ro_drop() if guest else None
+        if drop:
+            full, cwd = drop + full, "/"
+            env["HOME"] = "/tmp"
     return subprocess.run(full, capture_output=True, text=True,
-                          timeout=timeout or SHELL_TIMEOUT_S, input=input)
+                          timeout=timeout or SHELL_TIMEOUT_S, input=input, env=env, cwd=cwd)
+
+
+def _dropped(guest: bool) -> bool:
+    return bool(guest and not (_REMOTE_RO or _REMOTE) and _ro_drop())
 
 
 def where() -> str:
@@ -247,11 +304,11 @@ def run_shell(command: str, readonly: bool = False) -> str:
     if not command:
         return "ERROR: empty command."
     ro = readonly or _MODE != "operator"
-    refusal = _shell_gate(command, ro)      # the harness confirms destructive ones first
+    refusal = _shell_gate(command, ro, readonly)   # the harness confirms destructive ones first
     if refusal:
         return refusal
     try:
-        p = _exec(command, ro=ro)
+        p = _exec(command, ro=ro, guest=readonly)
     except subprocess.TimeoutExpired:
         return f"ERROR: command timed out after {SHELL_TIMEOUT_S}s."
     except Exception as e:
@@ -264,18 +321,41 @@ def run_shell(command: str, readonly: bool = False) -> str:
     return _cap(out.rstrip())
 
 
+def shell_start(command: str, readonly: bool = False):
+    """run_shell for a person who is watching (the Hi Hi window): same rules, but it hands
+    back the running process instead of waiting. -> (process, None) or (None, refusal)."""
+    command = (command or "").strip()
+    if not command:
+        return None, "ERROR: empty command."
+    ro = readonly or _MODE != "operator"
+    refusal = _shell_gate(command, ro)
+    if refusal:
+        return None, refusal
+    target = _REMOTE_RO if (ro and _REMOTE_RO) else _REMOTE
+    full = (["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-p", _REMOTE_PORT, target,
+             f"bash -c {shlex.quote(command)}"] if target else ["bash", "-c", command])
+    try:
+        return subprocess.Popen(full, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                start_new_session=True), None      # its own group, so Stop reaches its children
+    except OSError as e:
+        return None, f"ERROR running command: {type(e).__name__}: {e}"
+
+
 def read_file(path: str, max_lines: int = None, readonly: bool = False) -> str:
     ro = readonly or _MODE != "operator"
     target = _REMOTE_RO if (ro and _REMOTE_RO) else _REMOTE
-    if target:
+    if readonly and secretguard.names_a_secret_place(path):
+        return f"REFUSED: {path} is where Loyd keeps secrets; read-only callers can't read it."
+    if target or _dropped(readonly):          # a dropped read-only caller reads as that user, not as Loyd
+        where_ = f" on {target}" if target else ""
         cmd = (f"head -n {int(max_lines)} -- {shlex.quote(path)}"
                if max_lines and max_lines > 0 else f"cat -- {shlex.quote(path)}")
         try:
-            p = _exec(cmd, ro=ro)
+            p = _exec(cmd, ro=ro, guest=readonly)
         except Exception as e:
-            return f"ERROR reading {path} on {target}: {type(e).__name__}: {e}"
+            return f"ERROR reading {path}{where_}: {type(e).__name__}: {e}"
         if p.returncode != 0:
-            return f"ERROR reading {path} on {target}: {p.stderr.strip()}"
+            return f"ERROR reading {path}{where_}: {p.stderr.strip()}"
         return _cap(p.stdout)
     try:
         pth = Path(path)
@@ -339,7 +419,12 @@ _JOB_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _TMUX_TARGET = re.compile(r"^[A-Za-z0-9_-]{1,64}(:[A-Za-z0-9_-]{1,64}(\.[0-9]{1,3})?)?$")
 
 
-def _shell_gate(command: str, ro: bool):
+def _job_dir(guest: bool) -> str:
+    """A dropped read-only caller can't write Loyd's job folder, so its jobs get their own."""
+    return JOB_LOG_DIR + "-ro" if _dropped(guest) else JOB_LOG_DIR
+
+
+def _shell_gate(command: str, ro: bool, guest: bool = False):
     """The run_shell rules, shared: None if allowed, else the refusal text."""
     if not ro:
         if _CATASTROPHIC.search(command):
@@ -347,6 +432,9 @@ def _shell_gate(command: str, ro: bool):
                     "system-root delete, or power-off). Loyd never runs it, even in operator "
                     "mode — do it by hand if you truly mean to.")
         return None
+    if guest and secretguard.names_a_secret_place(command):
+        return ("REFUSED: this names a place where Loyd keeps secrets (process environments, .env, "
+                "ssh keys, his audit log or saved tokens), which read-only callers can't read.")
     if _BLOCKED.search(command):
         return ("REFUSED: this looks like a mutating/destructive command and Loyd is in "
                 "read-only mode. Set LOYD_MODE=operator to allow changes (destructive ones "
@@ -361,15 +449,15 @@ def run_in_tmux(name: str, command: str, readonly: bool = False) -> str:
     if not command:
         return "ERROR: empty command."
     ro = readonly or _MODE != "operator"
-    refusal = _shell_gate(command, ro)
+    refusal = _shell_gate(command, ro, readonly)
     if refusal:
         return refusal
-    log = f"{JOB_LOG_DIR}/{name}.log"
+    log = f"{_job_dir(readonly)}/{name}.log"
     inner = (f"{{ {command}\n}} 2>&1 | tee -a {log}; "
              f"echo \"[loyd-job exit ${{PIPESTATUS[0]}}]\" | tee -a {log}")
     t = f"tmux -L {JOB_SERVER}"
     script = (
-        f"mkdir -p {JOB_LOG_DIR} && "
+        f"mkdir -p {_job_dir(readonly)} && "
         f"{{ {t} has-session -t {JOB_SESSION} 2>/dev/null || "
         f"{t} new-session -d -s {JOB_SESSION} -n idle; }} && "
         f"{t} set-option -g -w remain-on-exit on >/dev/null && "
@@ -378,7 +466,7 @@ def run_in_tmux(name: str, command: str, readonly: bool = False) -> str:
         f": > {log} && {t} new-window -d -t {JOB_SESSION} -n {name} bash -c {shlex.quote(inner)} && "
         f"echo 'started job {name}. Read it with job_output; watch live: tmux -L {JOB_SERVER} attach -t {JOB_SESSION}'")
     try:
-        p = _exec(script, ro=ro)
+        p = _exec(script, ro=ro, guest=readonly)
     except Exception as e:
         return f"ERROR starting job: {type(e).__name__}: {e}"
     out = (p.stdout + p.stderr).strip()
@@ -390,14 +478,14 @@ def job_output(name: str, lines: int = 50, readonly: bool = False) -> str:
     if not _JOB_NAME.match(name):
         return "ERROR: bad job name."
     n = max(1, min(int(lines or 50), 400))
-    log = f"{JOB_LOG_DIR}/{name}.log"
     ro = readonly or _MODE != "operator"
+    log = f"{_job_dir(readonly)}/{name}.log"
     script = (f"[ -f {log} ] || {{ echo 'ERROR: no job named {name}'; exit 1; }}; "
               f"if grep -q '^\\[loyd-job exit ' {log}; then "
               f"echo \"status: finished ($(grep '^\\[loyd-job exit ' {log} | tail -1 | tr -d '[]'))\"; "
               f"else echo 'status: running'; fi; echo; tail -n {n} {log}")
     try:
-        p = _exec(script, ro=ro)
+        p = _exec(script, ro=ro, guest=readonly)
     except Exception as e:
         return f"ERROR reading job: {type(e).__name__}: {e}"
     return _cap((p.stdout + p.stderr).rstrip())
@@ -414,7 +502,7 @@ def tmux_read(target: str = "", lines: int = 60, readonly: bool = False) -> str:
         n = max(1, min(int(lines or 60), 400))
         cmd = f"tmux capture-pane -p -J -t {shlex.quote(target)} -S -{n} 2>&1 | sed -e :a -e '/^\\n*$/{{$d;N;ba' -e '}}'"
     try:
-        p = _exec(cmd, ro=ro)
+        p = _exec(cmd, ro=ro, guest=readonly)
     except Exception as e:
         return f"ERROR: {type(e).__name__}: {e}"
     return _cap((p.stdout or p.stderr or "(empty)").rstrip())
@@ -576,9 +664,13 @@ import gpumode as _gpumode                            # noqa: E402
 _gpumode.install(TOOL_SCHEMAS, _IMPL, OPERATOR_TOOLS, _exec, _cap)   # only with LOYD_GPU_MODE_CONFIG
 
 
+import synth as _synth                                # noqa: E402
+SYNTH = _synth.install(TOOL_SCHEMAS, _IMPL, WRITE_TOOLS, OPERATOR_TOOLS)   # only with LOYD_SYNTH=on
+
+
 import profiles as _profiles                          # noqa: E402
 try:                                                  # LOYD_TOOLS / LOYD_MAX_TOOLS (set by hand or by a profile)
-    _menu, _hidden = _profiles.trim_menu(TOOL_SCHEMAS, set(KITS))
+    _menu, _hidden = _profiles.trim_menu(TOOL_SCHEMAS, set(KITS) | set(SYNTH))
 except _profiles.ProfileError as _e:
     raise SystemExit(f"Loyd tool menu: {_e}")
 # LOYD_HIDE_MISSING=on (the standalone profile): a tool whose program isn't installed where
@@ -643,6 +735,8 @@ def execute_tool(name: str, args: dict, actor: str = "local", readonly: bool = F
             result = fn(args, bool(readonly))
         except Exception as e:
             result = f"ERROR in tool {name}: {type(e).__name__}: {e}"
+    if readonly:                          # whatever got through, this box's own secrets don't
+        result = secretguard.redact(result)
     crumb = None
     if name in _CRUMBS:
         try:

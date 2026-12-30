@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for hihilabs' brain door: newline JSON-RPC on stdio, nine tools (three not allowed)."""
+"""A stand-in for hihilabs' brain door: newline JSON-RPC on stdio, ten tools (three not allowed)."""
 import json
 import os
 import sys
@@ -12,6 +12,7 @@ TOOLS = [{"name": "project_brief", "description": "One project's memory.",
          {"name": "update_task", "description": "Change a task.", "inputSchema": {"type": "object", "properties": {}}},
          {"name": "calendar_agenda", "description": "The calendar.", "inputSchema": {"type": "object", "properties": {"days": {"type": "integer"}}}},
          {"name": "project_admin", "description": "Archive, client or move a project.", "inputSchema": {"type": "object", "properties": {}}},
+         {"name": "give_to_loyd", "description": "Hand a task to Loyd.", "inputSchema": {"type": "object", "properties": {}}},
          {"name": "set_reminder", "description": "Write the calendar.", "inputSchema": {"type": "object", "properties": {}}},
          {"name": "arm_paid_api", "description": "Not for the door.", "inputSchema": {"type": "object", "properties": {}}}]
 if os.environ.get("SSH_ORIGINAL_COMMAND") != "mcp":
