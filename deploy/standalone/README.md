@@ -103,6 +103,29 @@ own, so full-screen programs (vim, top) don't work. Loyd in the window is always
 model, never the cloud. If Hi Hi shows no projects, `LOYD_BRAIN_CMD` isn't set: joining the
 hive as a worker does not share them.
 
+## Let someone audit him
+
+Make a read-only copy of the projects you choose and send them the file. It opens in any
+browser. They never connect to this box, so they use none of its model, shell or disk, and
+they can change nothing. In the Hi Hi app pick `a`. By hand, in this folder:
+
+```bash
+docker compose exec -T loyd python share.py --list
+docker compose exec -T loyd python share.py --projects 2,5 --activity > audit.html
+```
+
+`--activity` adds the last 30 days of tool calls (all projects, since the log isn't split
+by project); add `--details` for the commands and arguments too. Text that looks like a
+secret is removed, but that is a safety net: read the file before you send it. The SHA-256
+printed at the end lets them check it arrived unchanged.
+
+It is a copy from one moment, chosen by you. It shows what your records say, not proof that
+nothing was left out or edited. A box that shares Hi Hi's memory has nothing of its own to
+copy beyond `data/brain.db`.
+
+**Don't hand out a read-only (`r`) token for this.** It is meant for your own devices: it can
+still run read commands and read files inside his container, and those hold your tokens.
+
 ## Connect a client
 
 - **opencode, VS Code, Claude Code, Claude Desktop**: add a remote MCP server at
