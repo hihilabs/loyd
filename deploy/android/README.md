@@ -12,8 +12,11 @@ tap a habit to tick it off, offline too.
 from the talk, or add one under *Hot links*); below them the talk, with **Reply** on every note and
 replies shown under the note they answer. A pasted link opens with a tap. Notes carry a `kind`
 inside the sealed part (`"pin"` for a hot link; none means talk), so the board server still sees
-nothing, and older apps show a hot link as a plain note with its link. First piece of project
-rooms: talk, links, files and buttons for a project, shared with friends.
+nothing, and older apps show a hot link as a plain note with its link.
+**Project rooms:** a project's front page has *Make a room* (in the app): a new locked board on your
+own Hi Hi, tied to that project. After that the page shows how many notes and people it has and
+*Open the room*; the room's board has *Open the project*. Your Hi Hi keeps only which board is
+which project's room. Files, buttons and reading rooms in the desktop window come next.
 
 0.10: **one scan links the app.** The phone code in your Hi Hi window (the Phone button) opens
 My Hi Hi when the camera reads it: after a yes it points the app at that Hi Hi, signs in and
