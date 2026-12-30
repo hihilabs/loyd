@@ -226,6 +226,30 @@ def test_local_projects_and_tasks(owner):
     assert owner.get("/api/project?place=local&id=x")[0] == 400
 
 
+def test_a_task_opens_with_what_it_is_for(owner, viewer):
+    week = owner.get("/api/me")[1]["week"]
+    task = owner.get(f"/api/project?place=local&id={week}")[1]["tasks"][1]
+    st, t = owner.get(f"/api/task?place=local&id={task['id']}")
+    assert st == 200 and t["title"] == task["title"] == "Allow health data in My Hi Hi"
+    assert "Health Connect" in t["about"] and t["status"] == "todo"
+    assert viewer.get(f"/api/task?place=local&id={task['id']}")[1]["about"] == t["about"]   # a task is no secret
+    assert owner.get("/api/task?place=local&id=999")[0] == 502
+    assert owner.get("/api/task?place=local&id=x")[0] == 400
+
+
+def test_my_week_page_is_the_owners_alone(owner, viewer):
+    me = owner.get("/api/me")[1]
+    assert me["week"] and viewer.get("/api/me")[1]["week"] is None
+    st, g = owner.get("/api/week")
+    assert st == 200 and g["project_id"] == me["week"] and len(g["days"]) == 7 and len(g["unlock"]) == 4
+    assert viewer.get("/api/week")[0] == 403
+    assert viewer.post("/api/week/log", what="mood", value=4)[0] == 403
+    assert owner.post("/api/week/log", what="mood", value=9)[0] == 400
+    assert owner.post("/api/week/log", what="mood", value=4)[1]["value"] == 4
+    today = owner.get("/api/week")[1]
+    assert [d.get("mood") for d in today["days"] if d["day"] == today["today"]] == [4]
+
+
 def test_a_viewer_can_leave_a_note_but_not_a_hard_stop(viewer):
     def save(title):
         return viewer.post("/api/tool", place="local", name="create_project_memory",
