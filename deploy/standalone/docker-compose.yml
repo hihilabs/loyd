@@ -30,6 +30,7 @@ services:
     volumes:
       - ./data:/root/.loyd            # memory (brain.db), audit log, traces: everything he knows
       - ./ssh:/root/.ssh:ro           # optional: keys to act on a host or join the hive (README)
+      - ./synth:/run/hihi-synth       # the Lysergic relay's socket, used with LOYD_SYNTH=on (README)
     read_only: true
     tmpfs:
       - /tmp
@@ -51,6 +52,9 @@ services:
       <<: *loyd-env
       LOYD_GUI_HOST: 0.0.0.0           # inside the container; the port below decides who gets in
       LOYD_GUI_PORT: "8849"
+      # Claude Code and OpenCode on the computer, when Loyd fumbles (deploy/desktop/hihi-helpers).
+      # Only this service is given the folder with the socket.
+      LOYD_GUI_HELPERS: /run/hihi-bridge/helpers.sock
     command: ["python", "gui.py"]
     ports:
       - "127.0.0.1:${LOYD_GUI_PORT:-8849}:8849"
@@ -59,6 +63,8 @@ services:
     volumes:
       - ./data:/root/.loyd
       - ./ssh:/root/.ssh:ro
+      - ./bridge:/run/hihi-bridge
+      - ./synth:/run/hihi-synth
     read_only: true
     tmpfs:
       - /tmp

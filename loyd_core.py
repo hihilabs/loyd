@@ -140,7 +140,7 @@ class LoydAgent:
                  tool_schemas=None, execute=None,
                  system=DEFAULT_SYSTEM, max_iters=8, num_ctx=None,
                  on_event=None, timeout=180,
-                 confirm=None, write_tools=None, should_confirm=None, api=None, think=None):
+                 confirm=None, write_tools=None, should_confirm=None, api=None, think=None, stream=False):
         self.model = model
         # Which server speaks to the model (2026-12-22, standalone Loyd): "ollama" (its
         # /api/chat) or "openai" (/v1/chat/completions: llama.cpp's llama-server, Basalt,
@@ -167,6 +167,11 @@ class LoydAgent:
         self.num_ctx = int(num_ctx or os.getenv("LOYD_NUM_CTX", "").strip() or 8192)
         self.timeout = timeout
         self.on_event = on_event or (lambda kind, data: None)  # (kind, data) hook for UI
+        # stream=True asks the server for the answer as it is written: on_event("delta", text)
+        # for each piece, on_event("tick") for anything else that arrives (so a caller that
+        # raises there can stop the model). A piece can turn out to be the lead-in to a tool
+        # call; "tool_call" after a "delta" means: drop what was shown.
+        self.stream = stream
         self.confirm = confirm            # fn(name, args) -> bool, operator's yes/no gate
         self.write_tools = set(write_tools or [])
         # Predicate: does THIS call need confirmation? Defaults to "is a write tool";
@@ -181,7 +186,7 @@ class LoydAgent:
         if self.api == "openai":
             return self._chat_openai(messages, tools)
         payload = {
-            "model": self.model, "stream": False, "tools": tools,
+            "model": self.model, "stream": self.stream, "tools": tools,
             "options": {"num_ctx": self.num_ctx}, "messages": messages,
         }
         if self.think is not None:
@@ -190,6 +195,8 @@ class LoydAgent:
         if ka:
             payload["keep_alive"] = ka
         t0 = time.time()
+        if self.stream:
+            return self._post_stream(payload, self._ollama_piece), time.time() - t0
         data = self._post(payload)
         return data.get("message", {}), time.time() - t0
 
@@ -206,6 +213,77 @@ class LoydAgent:
             except Exception:
                 body = ""
             raise RuntimeError(f"{self.api} server at {self.url} answered {e.code}: {body[:300] or e.reason}") from None
+
+    @staticmethod
+    def _ollama_piece(d):
+        m = d.get("message") or {}
+        return m.get("content") or "", m.get("tool_calls") or [], bool(d.get("done"))
+
+    @staticmethod
+    def _openai_piece(d):
+        c = (d.get("choices") or [{}])[0]
+        m = c.get("delta") or c.get("message") or {}
+        return m.get("content") or "", m.get("tool_calls") or [], False
+
+    def _post_stream(self, payload, piece):
+        """One reply read as it is written, put back together as a whole message. Takes
+        Ollama's lines of JSON, OpenAI's `data:` events, and a server that ignores
+        `stream` and answers in one go."""
+        req = urllib.request.Request(self.url, data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json"})
+        text, calls, shown = "", {}, 0
+        try:
+            r = urllib.request.urlopen(req, timeout=self.timeout)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace").strip()
+            raise RuntimeError(f"{self.api} server at {self.url} answered {e.code}: {body[:300] or e.reason}") from None
+        with r:
+            whole = ""
+            for line in r:
+                line = line.decode("utf-8", "replace").strip()
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                if not line or line == "[DONE]" or line.startswith((":", "event:", "id:")):
+                    continue
+                try:
+                    d = json.loads(whole + line)
+                except ValueError:                      # one reply laid out over several lines
+                    whole += line
+                    continue
+                whole = ""
+                if d.get("error"):
+                    e = d["error"]
+                    raise RuntimeError(str(e.get("message") if isinstance(e, dict) else e)[:300])
+                more, got, done = piece(d)
+                for n, c in enumerate(got):             # OpenAI sends a call in pieces, by index
+                    i = c.get("index", len(calls) if self.api == "ollama" else n)
+                    f, have = c.get("function") or {}, calls.setdefault(i, {"function": {"name": "", "arguments": None}})
+                    if c.get("id"):
+                        have.update(id=c["id"], type="function")
+                    have["function"]["name"] += f.get("name") or ""
+                    a = f.get("arguments")
+                    if isinstance(a, str):
+                        have["function"]["arguments"] = (have["function"]["arguments"] or "") + a
+                    elif a is not None:
+                        have["function"]["arguments"] = a
+                text += more
+                # A tool call written as text starts like JSON: hold that back, show the rest.
+                if more and not calls and text.strip() and not re.match(r"\s*(\{|```|<)", text):
+                    self.on_event("delta", {"text": text[shown:]})
+                    shown = len(text)
+                else:
+                    self.on_event("tick", {})
+                if done:
+                    break
+            if whole:
+                raise RuntimeError(f"{self.api} server at {self.url} sent something unreadable")
+        msg = {"role": "assistant", "content": text}
+        if calls:
+            msg["tool_calls"] = [calls[i] for i in sorted(calls)]
+            for c in msg["tool_calls"]:
+                if c["function"]["arguments"] is None:
+                    c["function"]["arguments"] = {}
+        return msg
 
     def _chat_openai(self, messages, tools):
         """One turn on an OpenAI-style server. The loop keeps Ollama-shaped messages;
@@ -226,13 +304,15 @@ class LoydAgent:
                 m = {"role": "tool", "tool_call_id": m.get("tool_call_id") or last_id or "call_0",
                      "content": m.get("content", "")}
             out.append(m)
-        payload = {"model": self.model, "stream": False, "messages": out}
+        payload = {"model": self.model, "stream": self.stream, "messages": out}
         if tools:
             payload["tools"] = tools
         if self.think is False:
             payload["chat_template_kwargs"] = {"enable_thinking": False}   # llama.cpp / vLLM
             payload["reasoning_effort"] = "none"
         t0 = time.time()
+        if self.stream:
+            return self._post_stream(payload, self._openai_piece), time.time() - t0
         data = self._post(payload)
         msg = ((data.get("choices") or [{}])[0].get("message") or {})
         res = {"role": "assistant", "content": msg.get("content") or ""}

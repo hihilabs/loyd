@@ -93,6 +93,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `evals/`, `scripts/eval_tools.py` | test tasks and the scorer for "did it pick the right tool" |
 | `judge.py`, `judge_questions.py` | typed judgments with probabilities |
 | `gpumode.py`, `scripts/gpu_mode.sh` | GPU sharing between vision and Loyd |
+| `synth.py` | the Lysergic synth on this computer, through `deploy/desktop/hihi-synth` (off unless `LOYD_SYNTH=on`) |
 | `hihibrain.py` | pass-through to hihilabs project memory (the hive) |
 | `localbrain.py` | the same memory tools on this box, in SQLite (standalone) |
 | `hivenode.py` | a standalone Loyd checking in with Hi Hi as a worker and answering its ai_task jobs |

@@ -21,6 +21,7 @@ get hihi-alerts "$BIN/hihi-alerts"; chmod 755 "$BIN/hihi-alerts"
 command -v systemctl >/dev/null && systemctl --user try-restart hihi-alerts.service >/dev/null 2>&1 || true
 get hihi.svg "$ICONS/hihi.svg"
 get hihi-window.svg "$ICONS/hihi-window.svg"
+get hihi-tidy "$BIN/hihi-tidy" && chmod 755 "$BIN/hihi-tidy"
 get hihi.desktop "$APPS/hihi.desktop"
 sed -i "s|^Exec=hihi$|Exec=$BIN/hihi|" "$APPS/hihi.desktop"
 get hihi-window.desktop "$APPS/hihi-window.desktop"

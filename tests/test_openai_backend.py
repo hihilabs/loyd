@@ -70,3 +70,46 @@ def test_ollama_think_flag_is_sent_only_when_set(monkeypatch):
     assert LoydAgent().think is False
     monkeypatch.setenv("LOYD_LLM_THINK", "")
     assert LoydAgent().think is None
+
+
+def test_a_streamed_reply_is_put_back_together(monkeypatch):
+    """`data:` events: a tool call in pieces, then words as they come."""
+    monkeypatch.delenv("LOYD_LLM_THINK", raising=False)
+    call = [{"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "memory", "arguments": ""}}]},
+            {"tool_calls": [{"index": 0, "function": {"arguments": "{\"a\""}}]},
+            {"tool_calls": [{"index": 0, "function": {"arguments": ": 1}"}}]}]
+    turns, sent = [call, [{"content": "8 GB"}, {"content": " free"}]], []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            sent.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.end_headers()
+            for d in turns.pop(0):
+                self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": d}]}).encode() + b"\n\n")
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    ran, said = [], []
+    a = LoydAgent(model="m", ollama_url=f"http://127.0.0.1:{srv.server_port}", api="openai", stream=True, tool_schemas=SCHEMA,
+                  execute=lambda n, args: ran.append((n, args)) or "Mem: 8G free",
+                  on_event=lambda k, d: said.append(d["text"]) if k == "delta" else None)
+    assert a.run("how much ram?") == "8 GB free"
+    srv.shutdown()
+    assert ran == [("memory", {"a": 1})] and said == ["8 GB", " free"]
+    assert sent[0]["stream"] is True and sent[1]["messages"][-1]["tool_call_id"] == "c1"
+
+
+def test_a_tool_call_written_as_text_is_not_shown_as_words():
+    srv = FakeOpenAI([{"role": "assistant", "content": '{"name": "memory", "arguments": {}}'},
+                      {"role": "assistant", "content": "plenty"}])
+    said = []
+    try:
+        a = LoydAgent(model="m", ollama_url=srv.url, api="openai", stream=True, tool_schemas=SCHEMA, execute=lambda n, x: "ok",
+                      on_event=lambda k, d: said.append(d["text"]) if k == "delta" else None)
+        assert a.run("ram?") == "plenty" and said == ["plenty"]
+    finally:
+        srv.close()
