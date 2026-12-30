@@ -8,6 +8,11 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.10: **one scan links the app.** The phone code in your Hi Hi window (the Phone button) opens
+My Hi Hi when the camera reads it: after a yes it points the app at that Hi Hi, signs in and
+pairs locked boards (unless they are already on another server). Without the app the page
+offers the browser instead.
+
 0.8: **Change address** on the Phone screen points the app at another Hi Hi (such as the one on
 your own computer) without clearing the app's storage. The phone then sends the new one
 everything on its next sync.

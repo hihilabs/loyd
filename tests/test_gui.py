@@ -440,6 +440,27 @@ def test_a_phone_gets_an_address_only_over_https(owner, viewer):
     assert Window(owner.port).post("/api/login", code=r["code"])[0] == 200
 
 
+def test_one_scan_carries_the_app_its_own_sign_in_and_a_boards_code(owner):
+    """The phone code's link: #c for a browser, #a for the My Hi Hi app (each works once), #b for boards."""
+    gui.save_url("https://box.ts.net:8849/")
+    seen = {}
+    real = gui.qr_image
+    gui.qr_image = lambda text: seen.setdefault("link", text)
+    try:
+        r = owner.post("/api/phone")[1]
+    finally:
+        gui.qr_image = real
+    from urllib.parse import parse_qs, urlsplit
+    link = urlsplit(seen["link"])
+    assert link.scheme == "https" and link.netloc == "box.ts.net:8849"
+    got = {k: v[0] for k, v in parse_qs(link.fragment).items()}
+    assert got["c"] == r["code"] and got["a"] != got["c"] and r["boards"] is True
+    assert re.fullmatch(r"[A-Z0-9]{4}(-[A-Z0-9]{4}){3}", got["b"])
+    assert Window(owner.port).post("/api/login", code=got["a"])[0] == 200
+    assert Window(owner.port).post("/api/login", code=got["c"])[0] == 200
+    assert Window(owner.port).post("/api/login", code=got["a"])[0] == 401
+
+
 def test_the_phone_can_install_it():
     with open(os.path.join(gui.STATIC, "manifest.webmanifest")) as f:
         m = json.load(f)

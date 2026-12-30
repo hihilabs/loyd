@@ -1060,7 +1060,8 @@ $('add-phone').addEventListener('click', async () => {
     const r = await api('phone', {});
     if (!r.url) return dialog('Hi Hi on your phone', el('p', {}, 'First give this computer a private address your phone can open. On this computer, run:'),
       el('pre', {}, el('code', {}, 'hihi-window phone')), el('p', { class: 'hint' }, 'It uses Tailscale, so only your own devices can reach it.'));
-    dialog('Hi Hi on your phone', el('p', {}, 'With Tailscale on, point the phone\'s camera at this:'),
+    dialog('Hi Hi on your phone', el('p', {}, 'With Tailscale on, point the phone\'s camera at this. ' +
+        `With the My Hi Hi app it links the app, signs you in${r.boards ? ' and pairs your locked boards' : ''}; without it, Hi Hi opens in the browser.`),
       r.qr && el('img', { src: r.qr, alt: 'QR code that opens Hi Hi on your phone' }),
       el('p', { class: 'hint' }, `Or open ${r.url} and type this code. It works once, for 10 minutes.`), el('p', { class: 'bigcode' }, r.code),
       el('p', { class: 'hint' }, 'Then, in Chrome\'s menu, pick Add to Home screen to keep it as an app.'),
@@ -1324,10 +1325,34 @@ async function start() {
   if ([...places.values()].some(p => p.kind === 'hive')) loadWork();
   api('jobs').then(r => { for (const j of r.jobs) { const s = sessions.get(j.tab); if (s && !s.job) { row(s, 'you sh', el('span', { class: 'p' }, '$ '), j.command); follow(s, j.id); } } }).catch(() => {});
 }
+function pickApp(hash) {
+  history.replaceState(null, '', '/');
+  const link = 'myhihi://link?' + new URLSearchParams({ u: location.origin + '/', c: hash.get('a'),
+    ...(/^[A-Za-z0-9-]+$/.test(hash.get('b') || '') ? { b: hash.get('b') } : {}) });
+  return new Promise(done => {
+    $('app').hidden = true; $('signin').hidden = false;
+    $('signin-form').hidden = true;
+    const box = el('div', { class: 'pick' },
+      el('p', {}, 'Open this in the My Hi Hi app? It links the app to this Hi Hi, signs you in' +
+        (hash.get('b') ? ' and pairs your locked boards.' : '.')),
+      el('a', { class: 'go button', href: link }, 'Open in My Hi Hi'),
+      el('p', { class: 'hint' }, 'No app yet? Install My Hi Hi first, then scan the code again.'),
+      el('button', { type: 'button', onclick: async () => {
+        box.remove(); $('signin-form').hidden = false;
+        try { await signIn(hash.get('c')); await start(); } catch (x) { showSignIn(x.message); }
+        done(true);
+      } }, 'Use Hi Hi in this browser instead'));
+    $('signin').append(box);
+  });
+}
+
 (async () => {
   document.querySelectorAll('.logo').forEach(l => { l.textContent = LOGO; });
   if ('serviceWorker' in navigator && !/HiHiWindow/.test(navigator.userAgent)) navigator.serviceWorker.register('sw.js').catch(() => {});
-  const m = /^#c=([A-Za-z0-9-]+)$/.exec(decodeURIComponent(location.hash));
+  const hash = new URLSearchParams(decodeURIComponent(location.hash).replace(/^#/, ''));
+  const m = /^[A-Za-z0-9-]+$/.test(hash.get('c') || '') && [null, hash.get('c')];
+  // The phone code scanned with the camera: offer the My Hi Hi app first. Nothing is used until a tap.
+  if (m && /^[A-Za-z0-9-]+$/.test(hash.get('a') || '') && !inApp && await pickApp(hash)) return;
   if (m) {
     history.replaceState(null, '', '/');               // a used code has no business in the history
     try { await signIn(m[1]); } catch (x) {
