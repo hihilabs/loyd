@@ -214,7 +214,7 @@ def test_forged_and_broken_cookies_are_refused(owner):
 
 def test_local_projects_and_tasks(owner):
     status, p = owner.get("/api/place?place=local")
-    assert status == 200 and [x["name"] for x in p["projects"]] == ["Getting started"] and p["projects"][0]["open"] == 1
+    assert status == 200 and [x["name"] for x in p["projects"]] == ["Getting started", "My week"] and p["projects"][0]["open"] == 1
     pid = p["projects"][0]["id"]
     assert "ERROR" not in owner.post("/api/tool", place="local", name="create_project_memory",
                                      args={"project_id": pid, "title": "STOP: ask first", "content": "always"})[1]["text"]
@@ -782,7 +782,7 @@ def test_a_read_only_key_offers_nothing_to_write(hihi_key, state):
 
 def test_memory_shows_its_version_and_backups_to_an_operator_only(owner, viewer):
     status, b = owner.get("/api/brain")
-    assert status == 200 and b["ok"] and b["version"] == b["latest"] and b["counts"]["projects"] == 1
+    assert status == 200 and b["ok"] and b["version"] == b["latest"] and b["counts"]["projects"] == 2
     assert b["backups"] == []
     assert viewer.get("/api/brain")[0] == 403
     assert viewer.post("/api/brain/export")[0] == 403

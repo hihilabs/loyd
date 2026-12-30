@@ -18,7 +18,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # A step that has shipped never changes: a friend's file already went through it. Add the next
 # step to brainfile.STEPS and its fingerprint here.
-SHIPPED = {1: "852ced4f21baf0e1", 2: "721a37f0af4094aa"}   # first 16 hex of each step's SQL, as shipped
+SHIPPED = {1: "852ced4f21baf0e1", 2: "721a37f0af4094aa",   # first 16 hex of each step's SQL, as shipped
+           3: "e56ab4dfe9dde133"}                     # the weekly report (myweek.py)
 
 
 def fingerprint(n):
@@ -100,7 +101,7 @@ def test_a_new_file_starts_at_the_latest_version_with_the_sample(db):
 def test_a_file_from_before_versions_is_adopted_kept_and_backed_up_first(db, tmp_path):
     make_old(db)
     projects = json.loads(lb.call("list_projects", {}))["projects"]
-    assert [p["name"] for p in projects] == ["Garage"]         # no sample on an old file
+    assert [p["name"] for p in projects] == ["Garage", "My week"]   # no sample on an old file, but My week
     assert ver(db) == bf.LATEST and shape_of(db) == fresh_shape(tmp_path)
     brief = json.loads(lb.call("project_brief", {"project_id": 1}))
     assert brief["memory"][0]["text"] == "at .1"

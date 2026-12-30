@@ -78,4 +78,4 @@ def test_bad_requests_are_answered_plainly(server, owner):
 
 def test_the_tables_come_from_the_memory_file_steps():
     import brainfile
-    assert "board_items" in brainfile.STEPS[-1][0] and boards.MAX_ITEM == 256 * 1024
+    assert "board_items" in brainfile.STEPS[1][0] and boards.MAX_ITEM == 256 * 1024   # step 2

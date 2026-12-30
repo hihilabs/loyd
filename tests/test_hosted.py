@@ -80,7 +80,7 @@ def test_the_person_can_still_work(window):
     me = window("/api/me")[1]
     assert me["hosted"] and me["places"][0]["name"] == "My projects"
     info = window("/api/place?place=local")[1]
-    assert [p["name"] for p in info["projects"]] == ["My first project"] and not info["shell"]
+    assert [p["name"] for p in info["projects"]] == ["My first project", "My week"] and not info["shell"]
     pid = info["projects"][0]["id"]
     assert window("/api/tool", {"place": "local", "name": "create_task",
                                 "args": {"project_id": pid, "title": "buy paper"}})[0] == 200

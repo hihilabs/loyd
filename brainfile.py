@@ -120,12 +120,31 @@ CREATE INDEX IF NOT EXISTS board_items_seq ON board_items (board, seq);
 """
 
 
+# Version 3 (2026-12-30): the numbers behind the weekly report (myweek.py). One row per day and
+# measure (steps, sleep_minutes, screen_minutes, battery_low ...), and each week's report once
+# it is written. A file that already holds projects also gets the My week starter project, so a
+# person who started before it existed has it too; a new file gets it from the first-boot seed.
+V3 = """
+CREATE TABLE IF NOT EXISTS day_numbers (day TEXT NOT NULL, what TEXT NOT NULL, value REAL NOT NULL,
+  PRIMARY KEY (day, what));
+CREATE TABLE IF NOT EXISTS week_reports (week TEXT PRIMARY KEY, text TEXT NOT NULL, numbers TEXT DEFAULT '{}',
+  created REAL);
+"""
+
+
+def _my_week_for_old_files(con, _sql):
+    if con.execute("SELECT COUNT(*) FROM projects").fetchone()[0]:
+        import myweek
+        myweek.add_project(con)
+
+
 # (sql, then python run after it or None, one line on what it does). Index + 1 = the version
 # the step makes. Append only.
 STEPS = [
     (V1, _fill_columns, "the shape of 2026-12-30: projects, memory, notes, tasks, handoffs, gaps, "
                         "chats, ideas, calendar, settings, reminders, phone calendar"),
     (V2, None, "locked boards this Loyd serves: people, phones, public keys, boards, sealed notes"),
+    (V3, _my_week_for_old_files, "the weekly report: numbers by day, written reports, the My week project"),
 ]
 LATEST = len(STEPS)
 

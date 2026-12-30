@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 import assistant
 import localbrain
+import myweek
 
 # Its tables are in brainfile.py, with every change to them.
 WHEN = assistant.WHEN
@@ -245,7 +246,13 @@ def sync(body):
         _setting("phone_calendar", "")
     _setting("next_alarm", str(body.get("next_alarm") or "")[:16])
     _setting("phone_synced", time.time())
-    return {"rings": rings(), "events": own_events(), "today": today()}
+    myweek.take(body)                                     # battery, storage, screen time, health totals
+    myweek.tick()
+    out = rings()
+    report = myweek.ring()
+    if report:
+        out.insert(0, report)
+    return {"rings": out, "events": own_events(), "today": today()}
 
 
 def today():
