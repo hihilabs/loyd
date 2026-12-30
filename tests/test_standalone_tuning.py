@@ -129,6 +129,8 @@ def test_update_refreshes_the_app_itself_once(tmp_path):
     bin_.mkdir(parents=True)
     real = os.path.join(ROOT, "deploy", "desktop")
     for f in os.listdir(real):
+        if not os.path.isfile(os.path.join(real, f)):  # e.g. __pycache__ left by an earlier test
+            continue
         (desk / f).write_bytes(open(os.path.join(real, f), "rb").read())
     src = (desk / "hihi").read_text().replace('\nmain "$@"', '\npause() { :; }; [ -n "${ONCE:-}" ] && { echo restarted; exit; }\n'
                                               'export ONCE=1; refresh_app; echo same')
