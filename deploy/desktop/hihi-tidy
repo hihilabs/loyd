@@ -4,12 +4,15 @@ hihi-tidy: sort the loose files in Downloads and Desktop, safely.
 
   hihi-tidy                 show what would move (changes nothing) and save that list
   hihi-tidy apply           move the files on the saved list, after you say yes
+  hihi-tidy suggest         the same list, plus Loyd's guess for files the rules don't know
   hihi-tidy undo            put the last applied list back
 
 It only moves loose files into <folder>/Sorted/<kind>/. It never deletes or overwrites,
 never opens a file it sorts, and leaves folders, links, hidden files, launchers, Ableton sets,
 anything that looks like a key, anything an app launcher runs, and anything changed in the last day where it is.
-Rules only, no model. Stdlib only, runs on the desktop itself (not in Loyd's container).
+The list comes from fixed rules. `suggest` adds Loyd's guesses (his local model sees file
+names only) for the files left just because the rules don't know their kind; a guess is
+marked as one and moves only with the rest, after your yes. Stdlib only, runs on the desktop itself (not in Loyd's container).
 """
 import json
 import os
@@ -37,6 +40,10 @@ SECRET = re.compile(r"(?i)(secret|token|passw|credential|service.?account|admins
 # A folder holding any of these is a project or a synced library: nothing in it moves.
 PROJECT_MARKS = (".git", ".stfolder")
 SET_EXTS = ("als", "rpp", "bwproject", "flp")      # music sets point at the audio beside them
+UNKNOWN = "not a kind it sorts"
+GUESS_FOLDERS = ("Installers", "Archives", "Images", "Audio", "Video", "Documents",
+                 "Code", "Fonts", "3D", "Ebooks", "Data")          # the same list as tidyguess.py
+STACK = os.path.expanduser(os.environ.get("HIHI_STACK", "~/.local/share/hihi/loyd/deploy/standalone"))
 
 
 def state_dir():
@@ -84,9 +91,15 @@ def why_not(entry, has_set, now, used=""):
         return "looks like a key or secret"
     if entry.path in used or entry.path.replace(" ", "\\s") in used:
         return "an app launcher uses it"
+    if ext(name) in ("desktop",):
+        return "an app launcher"
+    if ext(name) in SET_EXTS:
+        return "a music set"
     kind = KIND_OF.get(ext(name))
+    if not kind and not ext(name) and entry.stat(follow_symlinks=False).st_mode & 0o111:
+        return "a program"
     if not kind:
-        return "not a kind it sorts"
+        return UNKNOWN
     if kind == "Audio" and has_set:
         return "audio beside a music set"
     if now - entry.stat(follow_symlinks=False).st_mtime < FRESH:
@@ -94,9 +107,11 @@ def why_not(entry, has_set, now, used=""):
     return None
 
 
-def plan(home, now=None):
+def plan(home, now=None, guess=None):
+    """What would move. `guess(names) -> {name: folder}` (Loyd) is asked about the files
+    left only for being an unknown kind; its folders are held to GUESS_FOLDERS."""
     now = time.time() if now is None else now
-    moves, left = [], {}
+    moves, left, unknown = [], {}, []
     used = launchers(home)
     for folder in FOLDERS:
         base = os.path.join(home, folder)
@@ -110,13 +125,42 @@ def plan(home, now=None):
         has_set = any(ext(e.name) in SET_EXTS for e in entries)
         for e in entries:
             reason = why_not(e, has_set, now, used)
+            if reason == UNKNOWN and guess:
+                unknown.append((folder, e, has_set))
+                continue
             if reason:
                 left[reason] = left.get(reason, 0) + 1
                 continue
             st = e.stat(follow_symlinks=False)
             moves.append({"folder": folder, "name": e.name, "kind": KIND_OF[ext(e.name)],
                           "size": st.st_size, "mtime": st.st_mtime_ns})
+    if unknown:
+        try:
+            got = guess(sorted({e.name for _, e, _ in unknown})) or {}
+        except Exception:
+            got = {}
+        for folder, e, has_set in unknown:
+            kind = got.get(e.name)
+            if kind not in GUESS_FOLDERS or (kind == "Audio" and has_set):
+                left[UNKNOWN] = left.get(UNKNOWN, 0) + 1
+                continue
+            st = e.stat(follow_symlinks=False)
+            moves.append({"folder": folder, "name": e.name, "kind": kind, "guess": True,
+                          "size": st.st_size, "mtime": st.st_mtime_ns})
     return {"made": int(now), "moves": moves, "left": left}
+
+
+def ask_loyd(names):
+    """Loyd's local model, inside his container, sees the names only."""
+    import subprocess
+    env = dict(os.environ, DOCKER_CONTEXT="default")
+    env.pop("DOCKER_HOST", None)
+    p = subprocess.run(["docker", "compose", "exec", "-T", "loyd", "python", "tidyguess.py"],
+                       cwd=STACK, env=env, input=json.dumps({"names": names}), text=True,
+                       capture_output=True, timeout=600)
+    if p.returncode != 0:
+        raise RuntimeError((p.stderr or "Loyd did not answer").strip()[-300:])
+    return json.loads(p.stdout or "{}")
 
 
 def free_name(path):
@@ -148,7 +192,8 @@ def apply(home, saved):
     done, skipped = 0, []
     with open(journal, "x") as log:
         for m in saved["moves"]:
-            if m["folder"] not in FOLDERS or os.path.basename(m["name"]) != m["name"] or m["kind"] not in KINDS:
+            if m["folder"] not in FOLDERS or os.path.basename(m["name"]) != m["name"] or \
+                    m["kind"] not in set(KINDS) | set(GUESS_FOLDERS) or m["name"] in (".", "..", ""):
                 skipped.append(m["name"])
                 continue
             base = os.path.join(home, m["folder"])
@@ -197,7 +242,8 @@ def undo():
 
 def show(p):
     for m in p["moves"]:
-        print(f"  {m['folder']}/{shown(m['name'])}  ->  {m['folder']}/{SORTED}/{m['kind']}/")
+        mark = "   (Loyd's guess)" if m.get("guess") else ""
+        print(f"  {m['folder']}/{shown(m['name'])}  ->  {m['folder']}/{SORTED}/{m['kind']}/{mark}")
     print(f"\n{len(p['moves'])} files would move.")
     for reason, n in sorted(p["left"].items()):
         print(f"  left alone, {reason}: {n}")
@@ -207,8 +253,17 @@ def main(argv):
     home = os.path.expanduser("~")
     saved = os.path.join(state_dir(), "list.json")
     cmd = argv[0] if argv else "list"
-    if cmd == "list":
-        p = plan(home)
+    if cmd in ("list", "suggest"):
+        guess = None
+        if cmd == "suggest":
+            def guess(names):
+                print(f"Asking Loyd about {len(names)} files (names only)…", file=sys.stderr)
+                try:
+                    return ask_loyd(names)
+                except Exception as e:
+                    print(f"Loyd couldn't guess this time ({e}). The rules' list is below.", file=sys.stderr)
+                    return {}
+        p = plan(home, guess=guess)
         with open(saved, "w") as f:
             json.dump(p, f)
         show(p)

@@ -99,3 +99,50 @@ def test_a_file_an_app_launcher_runs_stays(home):
     app = put(home / "Downloads" / "Tool Maker.AppImage")
     put(home / ".local/share/applications/tool.desktop", f'[Desktop Entry]\nExec="{app}" %u\n')
     assert tidy.plan(str(home), LATER)["moves"] == []
+
+
+def test_loyds_guesses_only_reach_unknown_files_and_stay_on_the_list(home):
+    d = home / "Downloads"
+    put(d / "bracket.stl")
+    put(d / "font.ttf")
+    put(d / "weird.xyz")
+    put(d / "my-api-key.txt")
+    asked = []
+
+    def guess(names):
+        asked.extend(names)
+        return {"bracket.stl": "3D", "font.ttf": "Fonts", "weird.xyz": "../../etc", "my-api-key.txt": "Documents"}
+    p = tidy.plan(str(home), LATER, guess=guess)
+    assert sorted(asked) == ["bracket.stl", "font.ttf", "weird.xyz"]      # never a key-like name
+    got = {m["name"]: (m["kind"], m.get("guess")) for m in p["moves"]}
+    assert got == {"bracket.stl": ("3D", True), "font.ttf": ("Fonts", True)}
+    assert p["left"][tidy.UNKNOWN] == 1
+    assert (d / "bracket.stl").exists()                                     # listing moves nothing
+    done, skipped, _ = tidy.apply(str(home), p)
+    assert done == 2 and (d / "Sorted" / "3D" / "bracket.stl").exists()
+
+
+def test_a_guess_that_fails_leaves_the_rules_list(home):
+    put(home / "Downloads" / "a.zip")
+    put(home / "Downloads" / "b.stl")
+
+    def broken(names):
+        raise RuntimeError("model down")
+    p = tidy.plan(str(home), LATER, guess=broken)
+    assert names(p) == {"a.zip"} and p["left"][tidy.UNKNOWN] == 1
+
+
+def test_launchers_sets_and_programs_are_never_guessed(home):
+    put(home / "Desktop" / "Game.desktop")
+    put(home / "Desktop" / "song.als")
+    put(home / "Downloads" / "yt-dlp_linux").chmod(0o755)
+    put(home / "Downloads" / "stems")
+    asked = []
+    tidy.plan(str(home), LATER, guess=lambda n: asked.extend(n) or {})
+    assert asked == ["stems"]
+
+
+def test_a_guessed_audio_file_beside_a_music_set_stays(home):
+    put(home / "Desktop" / "song.als")
+    put(home / "Desktop" / "deep fake stems")
+    assert tidy.plan(str(home), LATER, guess=lambda n: {"deep fake stems": "Audio"})["moves"] == []
