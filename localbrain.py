@@ -72,7 +72,8 @@ def _connect(path=None):
     con.row_factory = sqlite3.Row
     import assistant
     import ideas                                     # their tables live in the same file
-    con.executescript(_SCHEMA + ideas.SCHEMA + assistant.SCHEMA)
+    import reminders
+    con.executescript(_SCHEMA + ideas.SCHEMA + assistant.SCHEMA + reminders.SCHEMA)
     _cap_size(con)
     if fresh and os.getenv("LOYD_BRAIN_SEED", "").strip().lower() != "off":
         _seed(con)
@@ -413,6 +414,25 @@ TOOL_SCHEMAS += [
     _fn("what_next", "The next event and ONE task to do now. Use for 'what next' or 'what should I do'.", {}),
 ]
 _FUNCS.update({n: _assistant(n) for n in ("calendar_agenda", "add_event", "move_event", "save_idea", "what_next")})
+
+
+def _reminder(name):
+    def run(**args):
+        import reminders
+        return getattr(reminders, name)(**args)
+    return run
+
+
+TOOL_SCHEMAS += [
+    _fn("set_reminder", "Ring the owner's phone at a time: a reminder, an alarm, or a habit to tick off.",
+        {"text": {"type": "string"}, "when": _AT,
+         "repeat": {"type": "string", "enum": ["", "daily", "weekdays", "weekly"]},
+         "kind": {"type": "string", "enum": ["reminder", "alarm", "habit"]}}, ["text", "when"]),
+    _fn("list_reminders", "Reminders, alarms and habits that are set, with ids and habit streaks.", {}),
+    _fn("done_reminder", "Tick off a habit or reminder they say they did.", {"id": {"type": "integer"}}, ["id"]),
+    _fn("cancel_reminder", "Remove a reminder, alarm or habit.", {"id": {"type": "integer"}}, ["id"]),
+]
+_FUNCS.update({n: _reminder(n) for n in ("set_reminder", "list_reminders", "done_reminder", "cancel_reminder")})
 
 
 def call(name, args, readonly=False):

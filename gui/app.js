@@ -298,6 +298,7 @@ async function askLoyd(s, text) {
       }
     }
     if (answer) s.turns.push({ q: text, a: answer });
+    if (answer && inApp) location.href = 'myhihi://sync';
   } catch (x) { row(s, x.name === 'AbortError' ? 'note' : 'bad', x.name === 'AbortError' ? 'Stopped.' : x.message || 'The connection dropped.'); }
   if (s.dropAsk) s.dropAsk();
   s.chat = null; busy(s, false);
@@ -734,10 +735,35 @@ $('show-today').addEventListener('click', async () => {
   const e = t.next_event, k = t.one_task;
   dialog('What next',
     e ? el('p', {}, `${e.title}, ${e.starts}${e.location ? ', ' + e.location : ''}`) : el('p', { class: 'meta' }, 'Nothing on the calendar in the next day.'),
+    t.next_reminder && el('p', {}, `${t.next_reminder.text}, ${t.next_reminder.next}`),
+    t.next_alarm && el('p', { class: 'meta' }, `Phone alarm ${t.next_alarm}`),
     k ? el('p', {}, el('b', {}, k.title), el('span', { class: 'meta' }, ` ${k.project}`)) : el('p', { class: 'meta' }, 'No open tasks.'),
     ...t.events.filter(x => !e || x.id !== e.id).map(x => el('p', { class: 'meta' }, `${x.starts} ${x.title}`)),
     el('p', { class: 'hint' }, 'Head full? Tell Loyd "dump" and then everything on your mind.'));
 });
+
+// Reminders, alarms and habits. The phone rings them; here they are ticked off or removed.
+const EVERY = { daily: 'every day', weekdays: 'weekdays', weekly: 'every week' };
+async function showReminders() {
+  let t;
+  try { t = await api('reminders'); } catch (x) { return dialog('Reminders and habits', el('p', { class: 'err' }, x.message)); }
+  const act = async (id, what) => {
+    try { await api('reminders/set', { id, what }); } catch (x) { return dialog('Reminders and habits', el('p', { class: 'err' }, x.message)); }
+    if (inApp) location.href = 'myhihi://sync';
+    showReminders();
+  };
+  const row = r => el('div', { class: 'card' },
+    el('p', {}, el('b', {}, r.text), r.kind === 'habit' && r.streak > 0 && el('span', {}, ` 🔥 ${r.streak}`)),
+    el('p', { class: 'meta' }, [r.kind, EVERY[r.repeat], r.done_today ? 'done today' : r.next && `next ${r.next}`].filter(Boolean).join(' · ')),
+    me.operator && el('div', { class: 'quick' },
+      !r.done_today && el('button', { type: 'button', onclick: () => act(r.id, 'done') }, 'Done'),
+      el('button', { type: 'button', onclick: () => act(r.id, 'cancel') }, 'Remove')));
+  dialog('Reminders and habits', ...t.reminders.map(row),
+    !t.reminders.length && el('p', { class: 'meta' }, 'Nothing set. Try "remind me to stretch at 3pm".'),
+    el('p', { class: 'hint' }, t.phone),
+    inApp && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: () => { location.href = 'myhihi://phone'; } }, 'Phone calendar and alarms')));
+}
+$('show-reminders').addEventListener('click', showReminders);
 
 // ── phone screens ────────────────────────────────────────────────────────────
 function show(view) { document.body.dataset.view = view; }
@@ -752,7 +778,7 @@ async function start() {
     $('add-place').hidden = $('mode').hidden = true;
     delete COMMANDS.check;
   }
-  $('show-ideas').hidden = $('show-today').hidden = !me.ideas;
+  $('show-ideas').hidden = $('show-today').hidden = $('show-reminders').hidden = !me.ideas;
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;

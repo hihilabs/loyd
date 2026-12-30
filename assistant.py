@@ -59,7 +59,10 @@ def calendar_agenda(days=7):
     rows = localbrain._q("SELECT id, title, starts, minutes, location, notes FROM events "
                          "WHERE starts>=? AND starts<? ORDER BY starts",
                          (start.strftime(WHEN), (start + timedelta(days=days)).strftime(WHEN)))
-    return {"today": start.strftime("%A %Y-%m-%d"), "events": rows}
+    import reminders                                    # it builds on this module
+    rows += [{**e, "from": "phone"} for e in reminders.phone_events(start, start + timedelta(days=days))]
+    return {"today": start.strftime("%A %Y-%m-%d"), "events": sorted(rows, key=lambda e: e["starts"]),
+            "phone": reminders.phone_state()}
 
 
 def add_event(title, when, minutes=60, location="", notes=""):
@@ -90,11 +93,14 @@ def save_idea(text):
 
 def what_next():
     """One thing, not a list: the next event within a day, and one task to pick up."""
+    import reminders
     at = now()
     event = None
-    for e in localbrain._q("SELECT id, title, starts, minutes, location FROM events WHERE starts>=? AND starts<? "
-                           "ORDER BY starts",
-                           ((at - timedelta(days=1)).strftime(WHEN), (at + timedelta(days=1)).strftime(WHEN))):
+    rows = localbrain._q("SELECT id, title, starts, minutes, location FROM events WHERE starts>=? AND starts<? "
+                         "ORDER BY starts",
+                         ((at - timedelta(days=1)).strftime(WHEN), (at + timedelta(days=1)).strftime(WHEN)))
+    rows += [{**e, "from": "phone"} for e in reminders.phone_events(at, at + timedelta(days=1)) if not e["all_day"]]
+    for e in sorted(rows, key=lambda e: e["starts"]):
         if _when(e["starts"]) + timedelta(minutes=e["minutes"]) > at:      # still on, or still to come
             event = e
             break
@@ -102,7 +108,10 @@ def what_next():
         "SELECT t.id, t.title, t.status, p.name project FROM tasks t JOIN projects p ON p.id=t.project_id "
         "WHERE t.status IN ('doing','todo') AND p.status='active' ORDER BY t.status!='doing', "
         "CASE t.priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, t.created LIMIT 1")
-    return {"now": at.strftime("%A " + WHEN), "next_event": event, "one_task": task[0] if task else None}
+    soon = (at + timedelta(days=1)).strftime(WHEN)
+    due = next((r for r in reminders.list_reminders()["reminders"] if r["next"] and r["next"] < soon), None)
+    return {"now": at.strftime("%A " + WHEN), "next_event": event, "one_task": task[0] if task else None,
+            "next_reminder": due, "next_alarm": reminders.next_alarm()}
 
 
 # ── brain dump ───────────────────────────────────────────────────────────────

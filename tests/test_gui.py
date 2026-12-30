@@ -436,7 +436,8 @@ def test_the_page_calls_only_addresses_the_server_has():
     with open(os.path.join(gui.STATIC, "app.js")) as f:
         js = f.read()
     called = {"/api/" + p for p in re.findall(r"api\('([a-z/]+)'", js)} | set(re.findall(r"fetch\('(/api/[a-z]+)'", js))
-    assert called == (set(gui.GETS) | set(gui.POSTS)) - {"/healthz"}
+    native = {"/healthz", "/api/phone/sync"}                           # the last one is the My Hi Hi app's
+    assert called == (set(gui.GETS) | set(gui.POSTS)) - native
 
 
 def test_the_stack_and_the_image_carry_the_window():

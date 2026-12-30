@@ -60,6 +60,7 @@ os.environ.setdefault("LOYD_MAX_OUTPUT_LINES", "1500")
 import profiles                                    # noqa: E402
 profiles.apply()                                   # before tools reads the environment
 import assistant                                   # noqa: E402
+import reminders                                   # noqa: E402
 import audit                                       # noqa: E402
 import hihibrain                                   # noqa: E402
 import ideas                                       # noqa: E402
@@ -84,7 +85,7 @@ PROJECT_TOOLS = PROJECT_READS | PROJECT_WRITES
 SHELL_TOOLS = {"run_shell", "run_in_tmux"}
 # On a node, only these run without asking. A name this list doesn't know asks first.
 LOOK_TOOLS = re.compile(r"^(ops_(?!restart|prune)\w+|netdiag_\w+|get_container_status|read_file|read_kb|search_kb|"
-                        r"job_output|tmux_read|audit_tail|calendar_agenda)$")
+                        r"job_output|tmux_read|audit_tail|calendar_agenda|list_reminders)$")
 GLANCE = ("ops_disk_usage", "ops_memory", "ops_gpu_status", "ops_containers")
 # Where a Hi Hi project key (hll_...) goes when no address is typed.
 HIHI_MCP = os.getenv("LOYD_HIHI_URL", "").strip() or "https://hihilabs.xyz/mcp/"
@@ -734,7 +735,9 @@ TASK_RULES = ("You can't carry out the work a task describes; you can only recor
               "only when they ask, and report only what a tool result shows.")
 ASSISTANT_RULES = ("When they unload several things at once, file each one with a tool call, without asking: "
                    "something with a time is add_event, something to do is create_task, a loose thought is "
-                   "save_idea. When they ask what next, call what_next and give one task and one small first step.")
+                   "save_idea. When they ask what next, call what_next and give one task and one small first step. "
+                   "A nudge, an alarm or a habit is set_reminder: it rings their phone. Their phone's calendar "
+                   "shows in calendar_agenda once it is connected; repeat what its phone line says.")
 SAID_DONE = re.compile(r"\b(done|finish\w*|complete\w*|close\w*|tick\w*|check\w* off|did)\b", re.I)
 
 
@@ -837,6 +840,10 @@ class Chat:
             system = build_system(tools.where(), tools.mode())
         if place.kind == "local" and localbrain.enabled() and not readonly and assistant.DUMP.match(text):
             return self.dump(assistant.DUMP.sub("", text, count=1))
+        if place.kind == "local" and localbrain.enabled() and not readonly:
+            said = reminders.quick(text)                # a time read by code, not guessed by the model
+            if said:
+                return self.emit({"kind": "answer", "text": said})
         offered = {s["function"]["name"] for s in schemas}
         if tools.HOSTED:
             system = HOSTED_SYSTEM
@@ -1160,6 +1167,20 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:                             # ideas.Refused, a bad id, no such project
             raise Oops(str(e))
 
+    def phone_sync(self, b, ident):
+        self._board(ident)
+        self._send(reminders.sync(b))
+
+    def reminder_list(self, _q, ident):
+        self._board(ident, False)
+        self._send({**reminders.list_reminders(), "phone": reminders.phone_state()})
+
+    def reminder_set(self, b, ident):
+        what = {"done": reminders.done_reminder, "cancel": reminders.cancel_reminder}.get(b.get("what"))
+        if not what:
+            raise Oops("done or cancel?")
+        self._send(self._ideas(ident, lambda: what(b.get("id"))))
+
     def today(self, _q, ident):
         self._board(ident, False)                       # no model: it answers at once
         self._send({**assistant.what_next(), "events": assistant.calendar_agenda(2)["events"]})
@@ -1290,13 +1311,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"url": url, "code": code, "qr": qr_image(link)})
 
 
-GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
+GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminders": Handler.reminder_list, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
         "/api/glance": Handler.glance}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
-         "/api/phone": Handler.phone, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
+         "/api/phone": Handler.phone, "/api/phone/sync": Handler.phone_sync,
+         "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
          "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
          "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove}
 
