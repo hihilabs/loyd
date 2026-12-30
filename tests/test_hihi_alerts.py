@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import stat
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -56,6 +57,7 @@ def hihi(tmp_path, monkeypatch):
         monkeypatch.setenv(k, v)
     loader = importlib.machinery.SourceFileLoader("hihi_alerts", SCRIPT)
     mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("hihi_alerts", loader))
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)            # deploy/desktop holds files only
     loader.exec_module(mod)
     yield mod, state, log, {"server": server, "key": "hihid_abc"}
     srv.shutdown()

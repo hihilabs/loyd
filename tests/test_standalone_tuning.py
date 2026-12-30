@@ -141,3 +141,57 @@ def test_update_refreshes_the_app_itself_once(tmp_path):
     assert '${HIHI_BRANCH:-dev}' in (bin_ / "hihi").read_text()
     again = subprocess.run(["bash", str(bin_ / "hihi")], capture_output=True, text=True, timeout=20, env=env)
     assert again.stdout.strip() == "same"
+
+
+# ── releases: Update follows the newest release tag (2026-12-30) ─────────────
+
+def _git(*a, cwd=None):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", *a],
+                   cwd=cwd, check=True, capture_output=True, text=True)
+
+
+def _repo(tmp_path, tags):
+    """A repo with one commit per tag, tagged in order, so each tag is a newer commit."""
+    src = tmp_path / "src"
+    src.mkdir()
+    _git("init", "-q", cwd=src)
+    for t in tags:
+        (src / "v.txt").write_text(t)
+        _git("add", "v.txt", cwd=src)
+        _git("commit", "-qm", t, cwd=src)
+        _git("tag", "-a", t, "-m", t, cwd=src)
+    return src
+
+
+def test_newest_release_is_the_highest_plain_version(tmp_path):
+    src = _repo(tmp_path, ["v0.9.0", "v0.10.0", "v1.0.0-rc1", "nightly", "v0.2"])
+    got = app(tmp_path, f'newest_release "{src}"').strip()
+    assert got == "v0.10.0"                                   # not v0.9.0 (text order), not the rc
+    assert app(tmp_path, f'HIHI_REPO="{src}"; loyd_ref', HIHI_BRANCH="main").strip() == "main"
+    assert app(tmp_path, f'HIHI_REPO="{src}"; loyd_ref').strip() == "v0.10.0"   # release is the default
+    assert app(tmp_path, f'HIHI_REPO="{tmp_path}/none"; loyd_ref').strip() == "main"
+
+
+def test_update_moves_a_release_install_to_the_newest_tag(tmp_path):
+    src = _repo(tmp_path, ["v0.1.0"])
+    loyd = tmp_path / ".local/share/hihi/loyd"
+    _git("clone", "-q", "--depth", "1", "--branch", "v0.1.0", f"file://{src}", str(loyd))
+    out = app(tmp_path, 'get_update && echo ok')
+    assert "newest release (v0.1.0)" in out and "ok" in out
+    (src / "v.txt").write_text("v0.2.0")
+    _git("commit", "-qam", "two", cwd=src)
+    _git("tag", "-a", "v0.2.0", "-m", "v0.2.0", cwd=src)
+    out = app(tmp_path, 'get_update && echo ok')
+    assert "Moving Loyd to v0.2.0 (from v0.1.0)" in out and "ok" in out
+    assert (loyd / "v.txt").read_text() == "v0.2.0"
+    assert "newest release (v0.2.0)" in app(tmp_path, 'get_update')
+
+
+def test_update_on_a_branch_still_pulls(tmp_path):
+    src = _repo(tmp_path, ["v0.1.0"])
+    loyd = tmp_path / ".local/share/hihi/loyd"
+    _git("clone", "-q", "--branch", "main", f"file://{src}", str(loyd))
+    (src / "v.txt").write_text("later")
+    _git("commit", "-qam", "later", cwd=src)
+    assert "ok" in app(tmp_path, 'get_update && echo ok', HIHI_BRANCH="main")
+    assert (loyd / "v.txt").read_text() == "later"
