@@ -1,0 +1,144 @@
+package xyz.hihilabs.own;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Where a shared thing goes: your own ideas, a locked board, or one person. It comes from another
+ * app's Share menu (text or a link) or from the Share buttons in your Hi Hi. Nothing is sent until
+ * a destination is tapped.
+ */
+public class ShareActivity extends Screen {
+    static final String IDEA = "idea", ALL = "all";      // JSON from the Hi Hi window
+    private static final Pattern LINK = Pattern.compile("https?://\\S+");
+
+    private final JSONArray ideas = new JSONArray();      // {title, thought, link}
+    private boolean fromWindow, whole;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        try {
+            read(getIntent());
+        } catch (JSONException e) {
+            finish();
+            return;
+        }
+        if (ideas.length() == 0) {
+            Toast.makeText(this, "Only text and links can be shared here for now.", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        choose();
+    }
+
+    private void read(Intent in) throws JSONException {
+        String one = in.getStringExtra(IDEA), all = in.getStringExtra(ALL);
+        if (one != null) {
+            fromWindow = true;
+            ideas.put(new JSONObject(one));
+        } else if (all != null) {
+            fromWindow = whole = true;
+            JSONArray rows = new JSONArray(all);
+            for (int i = 0; i < rows.length(); i++) ideas.put(rows.getJSONObject(i));
+        } else if (Intent.ACTION_SEND.equals(in.getAction())) {
+            CharSequence shared = in.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (shared == null || shared.toString().trim().isEmpty()) return;
+            String words = shared.toString().trim(), link = "", title = in.getStringExtra(Intent.EXTRA_SUBJECT);
+            Matcher m = LINK.matcher(words);
+            if (m.find()) {
+                link = m.group();
+                words = (words.substring(0, m.start()) + words.substring(m.end())).trim();
+            }
+            ideas.put(new JSONObject().put("title", title == null ? "" : title).put("thought", words).put("link", link));
+        }
+    }
+
+    private static String words(JSONObject idea) {
+        String title = idea.optString("title"), thought = idea.optString("thought");
+        if (title.isEmpty() || thought.startsWith(title)) return thought;
+        return thought.isEmpty() ? title : title + "\n" + thought;
+    }
+
+    private void choose() {
+        page(whole ? "Share " + ideas.length() + " ideas" : "Share");
+        JSONObject first = ideas.optJSONObject(0);
+        if (!whole) say(words(first) + (first.optString("link").isEmpty() ? "" : "\n" + first.optString("link")), 15)
+                .setMaxLines(8);
+        if (whole) say("They get a copy of your ideas as they are now. Later changes don't follow.", 14);
+        if (!fromWindow && Own.address(this) != null) button("Keep in my ideas", () -> App.run(this,
+                () -> Own.add(this, first.optString("title"), first.optString("thought"), first.optString("link")),
+                this::done));
+        App.run(this, () -> {
+            Locked l = App.locked(this);
+            if (!l.ready()) return null;
+            try {
+                l.sync();
+            } catch (java.io.IOException offline) {
+                // the boards and people already on the phone will do; the note waits in the outbox
+            }
+            return new Object[]{l.boards(), l.people()};
+        }, got -> {
+            if (got == null) {
+                say("To send it encrypted to someone, set up locked boards first.", 15);
+                button("Set up locked boards", () -> {
+                    startActivity(new Intent(this, BoardsActivity.class));
+                    finish();
+                });
+                return;
+            }
+            @SuppressWarnings("unchecked") List<Locked.Board> boards = (List<Locked.Board>) got[0];
+            @SuppressWarnings("unchecked") List<Locked.Person> people = (List<Locked.Person>) got[1];
+            say("Send to a person, encrypted", 18);
+            int shown = 0;
+            for (Locked.Person p : people) {
+                if (!p.verified) continue;
+                shown++;
+                button(p.name, () -> send(l -> l.boardFor(p.id), p.name));
+            }
+            if (shown == 0) button("Check someone's code first", () -> {
+                startActivity(new Intent(this, BoardsActivity.class));
+                finish();
+            });
+            say(whole ? "Or put them on a board" : "Or put it on a locked board", 18);
+            for (Locked.Board b : boards)
+                if (!b.needsKey) button(b.name, () -> send(l -> b.id, b.name));
+            if (whole) button("A new board for these", () -> send(
+                    l -> l.createBoard("Ideas " + LocalDate.now()), "a new board. Add people to it in Locked boards"));
+        });
+    }
+
+    private interface Target { String board(Locked l) throws Exception; }
+
+    private void send(Target target, String name) {
+        App.run(this, () -> {
+            Locked l = App.locked(this);
+            String board = target.board(l);
+            for (int i = 0; i < ideas.length(); i++) {
+                JSONObject idea = ideas.getJSONObject(i);
+                l.write(board, words(idea), idea.optString("link"), null, Instant.now().toString());
+            }
+            try {
+                return l.flush() == 0 ? "Sent to " + name : "Kept on this phone for " + name + ". It goes later.";
+            } catch (java.io.IOException offline) {
+                return "Kept on this phone for " + name + ". It goes when you're back online.";
+            }
+        }, this::done);
+    }
+
+    private void done(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        finish();
+    }
+}
