@@ -899,7 +899,7 @@ class Chat:
 
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml",
-         ".webmanifest": "application/manifest+json"}
+         ".webmanifest": "application/manifest+json", ".apk": "application/vnd.android.package-archive"}
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
                                "connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; "
@@ -1039,8 +1039,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send({"error": "Nothing here."}, 404)
         with open(file, "rb") as f:
             raw = f.read()
-        self._head(200, TYPES.get(os.path.splitext(name)[1], "application/octet-stream"), len(raw),
-                   {"Cache-Control": "no-cache"})
+        extra = {"Cache-Control": "no-cache"}
+        if name.endswith(".apk"):                       # a file to keep, not a page
+            extra["Content-Disposition"] = f'attachment; filename="{name}"'
+        self._head(200, TYPES.get(os.path.splitext(name)[1], "application/octet-stream"), len(raw), extra)
         if self.command != "HEAD":
             self.wfile.write(raw)
 

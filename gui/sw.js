@@ -8,6 +8,7 @@ const AWAY = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 <p>Check that it is on, that Hi Hi is running there, and, on a phone, that Tailscale is connected. This page keeps trying.</p>
 <p><a href="/" style="color:#5fd4ff">Try now</a></p>`;
 self.addEventListener('fetch', e => {
-  if (e.request.mode !== 'navigate') return;
+  // Only the page itself: a download (the My Hi Hi app) passed through here stalls at 99% in Chrome.
+  if (e.request.mode !== 'navigate' || new URL(e.request.url).pathname !== '/') return;
   e.respondWith(fetch(e.request).catch(() => new Response(AWAY, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })));
 });
