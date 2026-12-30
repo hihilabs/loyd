@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Puts Hi Hi in your app grid (no sudo). Then click Hi Hi to set up Loyd.
 #   curl -fsSL https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/desktop/install.sh | bash
-#   HIHI_BRANCH=<branch> to run a Loyd branch other than main.
+#   Runs the newest Loyd release. HIHI_BRANCH=main (or another branch) to follow a branch instead.
 set -euo pipefail
-BRANCH="${HIHI_BRANCH:-main}"
-RAW="https://raw.githubusercontent.com/hihilabs/loyd/$BRANCH/deploy/desktop"
+BRANCH="${HIHI_BRANCH:-release}"
+RAW="https://raw.githubusercontent.com/hihilabs/loyd/$([ "$BRANCH" = release ] && echo main || echo "$BRANCH")/deploy/desktop"
 BIN="$HOME/.local/bin"; APPS="$HOME/.local/share/applications"; ICONS="$HOME/.local/share/icons/hicolor/scalable/apps"
 mkdir -p "$BIN" "$APPS" "$ICONS"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
@@ -12,7 +12,7 @@ get() {   # from this checkout when run from one, else from GitHub
   if [ -n "$SRC" ] && [ -f "$SRC/$1" ]; then cp "$SRC/$1" "$2"; else curl -fsSL "$RAW/$1" -o "$2"; fi
 }
 get hihi "$BIN/hihi"
-sed -i "s|^HIHI_BRANCH=\"\${HIHI_BRANCH:-main}\"|HIHI_BRANCH=\"\${HIHI_BRANCH:-$BRANCH}\"|" "$BIN/hihi"
+sed -i "s|^HIHI_BRANCH=\"\${HIHI_BRANCH:-release}\"|HIHI_BRANCH=\"\${HIHI_BRANCH:-$BRANCH}\"|" "$BIN/hihi"
 chmod 755 "$BIN/hihi"
 get hihi-window "$BIN/hihi-window"; chmod 755 "$BIN/hihi-window"
 get hihi-app "$BIN/hihi-app"; chmod 755 "$BIN/hihi-app"

@@ -8,14 +8,15 @@
 # After that: a small menu to talk to Loyd, check on him, update, connect, stop or start.
 #
 #   HIHI_HOME    where Hi Hi keeps Loyd (default ~/.local/share/hihi)
-#   HIHI_BRANCH  which Loyd branch to run (default main)
+#   HIHI_BRANCH  which Loyd to run: release (default: the newest release tag, vX.Y.Z), main,
+#                or any other branch
 #   HIHI_REPO    default https://github.com/hihilabs/loyd.git
 [ -n "${HIHI_DEBUG:-}" ] && { exec 2>>"${TMPDIR:-/tmp}/hihi-debug.log"; set -x; }   # HIHI_DEBUG=1 hihi: trace to /tmp/hihi-debug.log
 set -u   # no pipefail: many checks are `cmd | grep -q`, which pipefail can turn false at random
 
 HIHI_HOME="${HIHI_HOME:-$HOME/.local/share/hihi}"
 HIHI_REPO="${HIHI_REPO:-https://github.com/hihilabs/loyd.git}"
-HIHI_BRANCH="${HIHI_BRANCH:-main}"
+HIHI_BRANCH="${HIHI_BRANCH:-release}"
 LOYD_DIR="$HIHI_HOME/loyd"
 STACK="$LOYD_DIR/deploy/standalone"
 
@@ -198,12 +199,42 @@ free_port() {
   echo "$p"
 }
 
+# The newest release tag (v1.2 or v1.2.3) at a repo, or nothing when it has none or can't be
+# reached. Release candidates and other tags are left out.
+newest_release() {
+  git ls-remote --tags --refs --sort=-v:refname "${1:-$HIHI_REPO}" 'v*' 2>/dev/null \
+    | sed -n 's#.*refs/tags/##p' | grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' | head -1
+}
+
+# What to download: "release" is the newest release tag (main if there is none yet).
+loyd_ref() {
+  [ "$HIHI_BRANCH" = release ] || { echo "$HIHI_BRANCH"; return; }
+  local t; t="$(newest_release)"; echo "${t:-main}"
+}
+
+# Update's download. A branch moves forward; a release moves to the newest tag, if newer.
+get_update() {
+  if [ "$HIHI_BRANCH" != release ] || ! git -C "$LOYD_DIR" remote get-url origin >/dev/null 2>&1; then
+    git -C "$LOYD_DIR" pull -q --ff-only || { bad "Couldn't get the update."; return 1; }
+    return 0
+  fi
+  local t now
+  t="$(newest_release "$(git -C "$LOYD_DIR" remote get-url origin)")"
+  [ -n "$t" ] || { bad "Couldn't find Loyd's newest release."; return 1; }
+  now="$(git -C "$LOYD_DIR" describe --tags --exact-match 2>/dev/null)"
+  if [ "$now" = "$t" ]; then ok "Loyd is on the newest release ($t)."; return 0; fi
+  say "Moving Loyd to $t${now:+ (from $now)}…"
+  git -C "$LOYD_DIR" fetch -q --depth 1 origin "refs/tags/$t:refs/tags/$t" \
+    && git -C "$LOYD_DIR" checkout -q --detach "$t" || { bad "Couldn't get $t."; return 1; }
+}
+
 install_loyd() {
   command -v git >/dev/null 2>&1 || { ask "git is missing. Install it (sudo apt install git)?" && sudo apt-get install -y git; }
   mkdir -p "$HIHI_HOME"
   if [ ! -d "$LOYD_DIR/.git" ]; then
-    say "Getting Loyd ($HIHI_BRANCH)…"
-    git clone -q --depth 1 --branch "$HIHI_BRANCH" "$HIHI_REPO" "$LOYD_DIR" || { bad "Couldn't download Loyd."; return 1; }
+    local ref; ref="$(loyd_ref)"
+    say "Getting Loyd ($ref)…"
+    git clone -q --depth 1 --branch "$ref" "$HIHI_REPO" "$LOYD_DIR" || { bad "Couldn't download Loyd."; return 1; }
   fi
   if [ ! -f "$STACK/.env" ]; then
     local port; port="$(free_port)"
@@ -257,7 +288,7 @@ refresh_app() {
 }
 
 update_loyd() {
-  git -C "$LOYD_DIR" pull -q --ff-only || { bad "Couldn't get the update."; return 1; }
+  get_update || return 1
   gpu_refresh
   dc up -d --build || { bad "The update didn't start. Pick 5 to see the logs."; return 1; }
   warm_up
