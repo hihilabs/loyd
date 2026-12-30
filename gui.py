@@ -1056,6 +1056,7 @@ def main(argv=None):
     if not users():
         raise SystemExit("No LOYD_MCP_TOKENS, so nobody could sign in. Set it first.")
     print(f"Hi Hi window on http://{host}:{port}/ · acts={tools.where()} · mode={tools.mode()}", file=sys.stderr, flush=True)
+    print(f"Hi Hi window · {tools.readonly_isolation()}", file=sys.stderr, flush=True)
     Server((host, port)).serve_forever()
 
 

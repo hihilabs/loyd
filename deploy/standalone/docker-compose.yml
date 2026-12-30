@@ -39,6 +39,8 @@ services:
       - ALL
     cap_add:
       - DAC_OVERRIDE                  # ./data and ./ssh belong to whoever ran up.sh, not to root
+      - SETUID                        # read-only callers' commands run as nobody, away from his tokens
+      - SETGID
 
   # The Hi Hi window (gui.py): projects, a terminal and Loyd, in a desktop window or on a
   # phone. Only this machine can reach it; `hihi-window phone` puts Tailscale's https in
@@ -68,6 +70,8 @@ services:
       - ALL
     cap_add:
       - DAC_OVERRIDE                  # ./data and ./ssh belong to whoever ran up.sh, not to root
+      - SETUID                        # read-only callers' commands run as nobody, away from his tokens
+      - SETGID
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8849/healthz',timeout=4)"]
       interval: 60s
@@ -96,6 +100,8 @@ services:
       - ALL
     cap_add:
       - DAC_OVERRIDE                  # ./data and ./ssh belong to whoever ran up.sh, not to root
+      - SETUID                        # read-only callers' commands run as nobody, away from his tokens
+      - SETGID
     healthcheck:
       disable: true
     depends_on:
