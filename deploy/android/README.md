@@ -1,0 +1,35 @@
+# My Hi Hi for Android
+
+A window onto **your own** Hi Hi (`deploy/standalone`). It asks for your address once and has
+nothing of hihilabs built in: no account, no tracking. It asks for internet, and, only if you
+allow them, your calendar and notifications (the **Phone** button). Reminders, alarms and habits
+ring on the phone itself, set up to a week ahead, so they go off with your server unreachable.
+Android shows an app only your next clock alarm, not the list. Loyd's events go into a calendar
+of their own called My Hi Hi; your other calendars are only read.
+
+Also: share text or a link into it from any app, and **locked boards** (`LOCKED_BOARDS.md` in hihi.labs
+`apps/ideas/` is the contract): notes sealed on the phone that the board server cannot read.
+`check/Check.java` runs that code off the phone against a throwaway board server.
+
+## On your server
+
+```bash
+git clone https://github.com/hihilabs/loyd.git && cd loyd/deploy/standalone && ./up.sh
+tailscale serve --bg --https=8443 http://127.0.0.1:8849     # pick a free port
+docker compose exec gui python gui.py code                  # one-time sign-in code
+```
+
+## On your phone
+
+Install the APK, turn Tailscale on, enter `your-server.your-tailnet.ts.net:8443`, type the code.
+To change the address later: clear the app's storage in Android settings, or it offers it
+when the old one can't be reached.
+
+## Build
+
+```bash
+docker run --rm -v $PWD:/src -v hihi-gradle:/root/.gradle -v <keys>:/keys:ro \
+  hihi-android-build:sdk36 ./gradlew --no-daemon assembleRelease
+```
+
+The image and the signing recipe are in hihi.labs `android/README.md`.
