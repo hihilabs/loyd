@@ -241,6 +241,22 @@ class Session:
         self.gpu_hint(True)
 
 
+def backup_brain():
+    """Before any update: a checked copy of Loyd's own memory (brainfile.py). False = don't update."""
+    import brainfile
+    import localbrain
+    path = localbrain.db_path()
+    if not path or not os.path.isfile(path):
+        return True
+    try:
+        made = brainfile.backup(path, "before-update")
+    except Exception as e:                       # no good copy, no update
+        print(f"{RED}couldn't back up his memory ({e}), so nothing was updated.{RST}")
+        return False
+    print(f"{DIM}memory backed up: {made}{RST}")
+    return True
+
+
 def self_update():
     """git pull the install dir (where this cli.py lives) and re-exec to load it.
     No-op with a hint if the dir isn't a git checkout (e.g. installed via file copy)."""
@@ -254,6 +270,8 @@ def self_update():
     if head.returncode != 0:
         print(f"{YEL}{home} is on a pinned commit (detached HEAD), not a branch — "
               f"run `git -C {home} checkout main` first, then /update.{RST}")
+        return
+    if not backup_brain():
         return
     p = subprocess.run(["git", "-C", home, "pull", "--ff-only"], capture_output=True, text=True)
     out = (p.stdout + p.stderr).strip()

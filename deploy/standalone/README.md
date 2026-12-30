@@ -273,9 +273,36 @@ Hi Hi's project memory instead of `data/brain.db`, even when Hi Hi is unreachabl
 never keeps two memories. `docker compose exec loyd python localbrain.py export >
 data/export.json` writes what he learned on his own as JSON.
 
+## Your memory is safe across updates
+
+Everything he knows is `data/brain.db`. The file carries a version number, and a newer Loyd
+moves it on one step at a time, each step all or nothing. Before any step, and before every
+update from the Hi Hi menu, a checked copy goes to `data/backups/` (the newest 10 of each kind
+are kept). If an update ever fails half way, the file is as it was and the copy is there too.
+A file made by a newer Loyd is never touched by an older one: he says so instead.
+
+In the Hi Hi window, **Memory** (operators only) shows what is in it and the backups, and has
+two buttons. **Export** downloads a checked copy: keep one on another device, because
+`data/backups` is on the same disk. **Restore** puts back a backup from the list or a file
+you choose (from an export, or another computer). The file is checked first, and what is
+there now is backed up, so a restore can be undone the same way.
+
+By hand:
+
+```
+docker compose exec loyd python localbrain.py backup          # a copy in data/backups now
+docker compose exec loyd python localbrain.py backups         # the copies, newest first
+docker compose exec loyd python localbrain.py restore <name>  # a name from that list, or /root/.loyd/<file> for a file in data/
+docker compose exec loyd python localbrain.py version         # the file's version, and this Loyd's
+```
+
+With Loyd stopped, `docker compose run --rm --no-deps loyd python localbrain.py backup` does
+the same.
+
 ## Day to day
 
-- Stop: `docker compose down`. Update: `git pull && docker compose up -d --build`.
+- Stop: `docker compose down`. Update: `git pull && docker compose up -d --build` (the Hi Hi
+  menu's Update backs up his memory first; by hand, run the backup line below before `git pull`).
 - Back up: copy `data/`. That is everything he knows.
 - Start his memory over: stop, move `data/brain.db` away, start. `LOYD_BRAIN_SEED=off`
   in `.env` skips the sample project.

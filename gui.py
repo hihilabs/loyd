@@ -53,9 +53,11 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import signal
 import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -72,6 +74,7 @@ os.environ.setdefault("LOYD_MAX_OUTPUT_LINES", "1500")
 import profiles                                    # noqa: E402
 profiles.apply()                                   # before tools reads the environment
 import assistant                                   # noqa: E402
+import brainfile                                   # noqa: E402
 import reminders                                   # noqa: E402
 import audit                                       # noqa: E402
 import hihibrain                                   # noqa: E402
@@ -1302,10 +1305,16 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path)
         try:
             q = {k: v[0] for k, v in parse_qs(path.query).items()}
-            body = self._body() if self.command == "POST" else q
             fn = table.get(path.path)
             if fn is None:
                 raise Oops("Nothing here.", 404)
+            if fn in OWN_BODY:                          # reads its own (big) body, only once signed in
+                ident = self._ident()
+                if ident is None:
+                    self.close_connection = True
+                    raise Oops("Sign in first.", 401)
+                return fn(self, q, ident)
+            body = self._body() if self.command == "POST" else q
             if fn in (Handler.login, Handler.healthz):
                 return fn(self, body)
             ident = self._ident()
@@ -1682,11 +1691,100 @@ class Handler(BaseHTTPRequestHandler):
         link = f"{url}/#c={quote(code)}"
         self._send({"url": url, "code": code, "qr": qr_image(link)})
 
+    # Loyd's memory file (brainfile.py): its version and backups, Export and Restore.
+    def _brain_file(self, ident):
+        self._operator(ident)
+        if not localbrain.enabled():
+            raise Oops("This Loyd keeps no memory of his own here.", 404)
+        localbrain._connect().close()                   # there, and at this Loyd's version
+        return localbrain.db_path()
+
+    def brain(self, _q, ident):
+        path = self._brain_file(ident)
+        found = brainfile.check(path)
+        self._send({"ok": found["ok"], "problem": found.get("problem", ""), "version": found.get("version"),
+                    "latest": brainfile.LATEST, "bytes": os.path.getsize(path), "counts": found.get("counts", {}),
+                    "backups": brainfile.list_backups(path)})
+
+    def brain_export(self, _b, ident):
+        path = self._brain_file(ident)
+        with localbrain._LOCK:
+            copy = brainfile.export_copy(path)
+        try:
+            size = os.path.getsize(copy)
+            name = time.strftime("loyd-memory-%Y-%m-%d.db", time.gmtime())
+            audit.record(f"gui:{ident['user']}", "memory_export", {}, "ok", size, 0, False)
+            self._head(200, "application/vnd.sqlite3", size,
+                       {"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="{name}"'})
+            with open(copy, "rb") as f:
+                shutil.copyfileobj(f, self.wfile)
+        finally:
+            shutil.rmtree(os.path.dirname(copy), ignore_errors=True)
+
+    def brain_restore(self, _q, ident):
+        """A backup kept on this box ({"backup": name}, JSON), or a file sent from the page
+        (application/octet-stream). Either way checked first, and what is there now kept."""
+        if self.headers.get("X-Hihi") != "1":
+            self.close_connection = True
+            raise Oops("Not from the Hi Hi window.", 403)
+        path = self._brain_file(ident)
+        kind = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if kind != "application/octet-stream":
+            name = self._body().get("backup")
+            try:
+                src = brainfile.backup_path(path, name)
+            except ValueError as e:
+                raise Oops(str(e), 404)
+            return self._restored(path, src, ident, name)
+        try:
+            n = int(self.headers.get("Content-Length") or -1)
+        except ValueError:
+            n = -1
+        if not 0 < n <= upload_cap():
+            self.close_connection = True
+            raise Oops(f"Send a memory file of up to {upload_cap() // (1024 * 1024)} MB.", 413)
+        fd, tmp = tempfile.mkstemp(prefix=".upload-", suffix=".db", dir=os.path.dirname(os.path.abspath(path)))
+        try:
+            with os.fdopen(fd, "wb") as f:
+                left = n
+                while left:
+                    chunk = self.rfile.read(min(left, 1 << 20))
+                    if not chunk:
+                        self.close_connection = True
+                        raise Oops("The file stopped half way. Try again.")
+                    f.write(chunk)
+                    left -= len(chunk)
+            return self._restored(path, tmp, ident, "a file from the window")
+        finally:
+            os.unlink(tmp)
+
+    def _restored(self, path, src, ident, what):
+        try:
+            with localbrain._LOCK:
+                done = brainfile.restore(src, path)
+        except ValueError as e:
+            audit.record(f"gui:{ident['user']}", "memory_restore", {"from": what}, "refused", 0, 0, False)
+            raise Oops(str(e))
+        audit.record(f"gui:{ident['user']}", "memory_restore", {"from": what}, "ok", 0, 0, False)
+        self._send({"ok": True, **done})
+
+
+def upload_cap():
+    """Biggest memory file Restore takes: LOYD_BRAIN_UPLOAD_MB (512), and never past a hosted
+    copy's own cap (LOYD_BRAIN_MAX_MB)."""
+    def mb(name):
+        try:
+            return float(os.getenv(name, "") or 0)
+        except ValueError:
+            return 0
+    most, cap = mb("LOYD_BRAIN_UPLOAD_MB") or 512, mb("LOYD_BRAIN_MAX_MB")
+    return int((min(most, cap) if cap > 0 else most) * 1024 * 1024)
+
 
 GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminders": Handler.reminder_list, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
         "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
-        "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd}
+        "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
@@ -1694,7 +1792,9 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs,
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
          "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
-         "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove}
+         "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove,
+         "/api/brain/export": Handler.brain_export, "/api/brain/restore": Handler.brain_restore}
+OWN_BODY = {Handler.brain_restore}
 
 
 class Server(ThreadingHTTPServer):

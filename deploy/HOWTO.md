@@ -113,7 +113,9 @@ To leave, pick 8 again, and press Stop lending in Hi Hi so the key stops working
 | His memory | `deploy/standalone/data/brain.db` | same, under the folder above |
 | Settings and token | `deploy/standalone/.env` | same |
 
-Back up `data` to keep everything he knows. More detail: `deploy/standalone/README.md`.
+His memory is backed up to `data/backups` before every update and every change to its shape;
+**Memory** in the window exports a copy or restores one. Back up `data` to another device to keep
+everything he knows. More detail: `deploy/standalone/README.md`.
 
 ## If something goes wrong
 
