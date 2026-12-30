@@ -53,6 +53,23 @@ abstract class Screen extends Activity {
         return b;
     }
 
+    /** Small buttons side by side, for what can be done with one note. Pairs of label and action. */
+    LinearLayout actions(Object... pairs) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            if (pairs[i] == null) continue;
+            final Runnable then = (Runnable) pairs[i + 1];
+            Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
+            b.setText((String) pairs[i]);
+            b.setAllCaps(false);
+            b.setOnClickListener((View v) -> then.run());
+            row.addView(b);
+        }
+        column.addView(row);
+        return row;
+    }
+
     void confirm(String question, String yes, Runnable then) {
         new AlertDialog.Builder(this).setMessage(question)
                 .setPositiveButton(yes, (d, w) -> then.run()).setNegativeButton("Cancel", null).show();

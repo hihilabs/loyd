@@ -12,7 +12,8 @@ import android.widget.EditText;
 import java.time.Instant;
 import java.util.List;
 
-/** The locked boards: notes only this app can read. Pair, keys, boards, people. */
+/** The locked boards: notes only this app can read. Pair, keys, boards, people; a board reads as a
+ * room, with hot links at the top and talk with replies. */
 public class BoardsActivity extends Screen {
     private static final String LIST = "list", BOARD = "board";
     private String at = LIST, board;
@@ -151,27 +152,44 @@ public class BoardsActivity extends Screen {
 
     private static String line(Locked.Item it) {
         if (it.unreadable) return "(can't be opened on this phone)";
-        return it.url.isEmpty() ? it.text : it.text.isEmpty() ? it.url : it.text + "\n" + it.url;
+        if (it.pin()) return (it.title.isEmpty() ? it.text : it.title) + "\n" + it.url;
+        if (it.url.isEmpty() || it.text.contains(it.url)) return it.text.isEmpty() ? it.url : it.text;
+        return it.text.isEmpty() ? it.url : it.text + "\n" + it.url;
     }
 
-    // ---- one board
+    private static String clip(String words, int most) {
+        String one = words.replace('\n', ' ').trim();
+        return one.length() > most ? one.substring(0, most - 1).trim() + "…" : one;
+    }
+
+    /** What a hot link's button says: its name, or the site it goes to. */
+    private static String label(Locked.Item pin) {
+        if (!pin.title.isEmpty()) return pin.title;
+        String host = Uri.parse(pin.url).getHost();
+        return host == null ? pin.url : host.replaceFirst("^www\\.", "");
+    }
+
+    // ---- one board, read as a room: hot links at the top, then the talk, replies under what they answer
+    private String replyTo;
+
     private void open(String id) {
+        if (!id.equals(board)) replyTo = null;
         board = id;
         at = BOARD;
         App.run(this, () -> {
             Locked l = locked();
-            List<Locked.Item> items = l.items(id);
-            String[] who = new String[items.size()];
-            for (int i = 0; i < who.length; i++) who[i] = l.person(items.get(i).author).name;
+            Locked.Room room = Locked.room(l.items(id));
+            java.util.Map<Integer, String> names = new java.util.HashMap<>();
+            for (Locked.Item it : room.byId.values()) if (!names.containsKey(it.author)) names.put(it.author, l.person(it.author).name);
             Locked.Board found = null;
             for (Locked.Board b : l.boards()) if (b.id.equals(id)) found = b;
             if (found == null) throw new Locked.Refused("That board isn't there any more.", 404);
             int on = l.waitingOn(id);
-            return new Object[]{found, items, who, on == 0 ? null : l.person(on)};
+            return new Object[]{found, room, names, on == 0 ? null : l.person(on)};
         }, got -> {
             Locked.Board b = (Locked.Board) got[0];
-            @SuppressWarnings("unchecked") List<Locked.Item> items = (List<Locked.Item>) got[1];
-            String[] who = (String[]) got[2];
+            Locked.Room room = (Locked.Room) got[1];
+            @SuppressWarnings("unchecked") java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[2];
             Locked.Person check = (Locked.Person) got[3];
             page(b.name);
             if (b.needsKey && check != null) {
@@ -180,31 +198,105 @@ public class BoardsActivity extends Screen {
             } else if (b.needsKey) {
                 say("Waiting for someone on this board to send you its key.", 15);
             }
-            for (int i = 0; i < items.size(); i++) {
-                Locked.Item it = items.get(i);
-                String when = it.waiting ? "waiting to be sent" : it.at.length() < 10 ? "" : it.at.substring(0, 10);
-                say(who[i] + " · " + when, 12);
-                say(line(it), 16).setTextIsSelectable(true);
-                if (!it.url.isEmpty()) button("Open link", () -> link(it.url));
-                if (it.author == 0 || who[i].equals("You") || b.mine)
-                    button("Delete", () -> confirm("Delete this note for everyone?", "Delete", () -> App.run(this, () -> {
-                        locked().delete(id, it.id);
-                        return true;
-                    }, ok -> open(id))));
+            if (!room.pins.isEmpty()) {
+                say("Hot links", 14);
+                for (Locked.Item p : room.pins) button(label(p), () -> link(p.url));
             }
-            EditText note = field("Write a note or paste a link", InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            button("Add", () -> {
+            if (!room.talk.isEmpty()) say("Talk", 14);
+            for (Locked.Item it : room.talk) {
+                boolean under = room.depth.get(it.id) == 1;
+                String who = names.get(it.author);
+                String when = it.waiting ? "waiting to be sent" : it.at.length() < 10 ? "" : it.at.substring(0, 10);
+                String pad = under ? "      " : "";
+                say(pad + (under ? "↳ " : "") + who + " · " + when, 12);
+                say(pad + line(it), 16).setTextIsSelectable(true);
+                boolean mine = it.author == 0 || "You".equals(who) || b.mine;
+                actions(it.url.isEmpty() ? null : "Open link", (Runnable) () -> link(it.url),
+                        it.waiting || it.unreadable ? null : "Reply", (Runnable) () -> {
+                            replyTo = it.id;
+                            open(id);
+                        },
+                        it.url.isEmpty() || room.pinned(it.url) ? null : "Pin link", (Runnable) () -> pin(id, it),
+                        mine ? "Delete" : null, (Runnable) () -> forget(id, it, "Delete this note for everyone?"));
+            }
+            Locked.Item answering = replyTo == null ? null : room.byId.get(replyTo);
+            if (answering != null) {
+                say("Replying to " + names.get(answering.author) + ": " + clip(line(answering), 60), 13);
+                actions("Don't reply", (Runnable) () -> {
+                    replyTo = null;
+                    open(id);
+                });
+            }
+            EditText note = field(answering != null ? "Write your reply" : "Write a message or paste a link",
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            if (answering != null) note.requestFocus();
+            button("Send", () -> {
                 String words = note.getText().toString().trim();
                 if (words.isEmpty()) return;
+                String answers = answering == null ? null : answering.id;
                 App.run(this, () -> {
-                    locked().write(id, words, "", null, Instant.now().toString());
+                    locked().write(id, words, Locked.firstLink(words), answers, Instant.now().toString());
                     return true;
-                }, ok -> sync(() -> open(id)));
+                }, ok -> {
+                    replyTo = null;
+                    sync(() -> open(id));
+                });
             });
+            button("Hot links", () -> hotLinks(b));
             button("People on this board", () -> members(b));
             button("Refresh", () -> sync(() -> open(id)));
             button("Back", this::list);
+        });
+    }
+
+    private void forget(String board, Locked.Item it, String question) {
+        confirm(question, "Delete", () -> App.run(this, () -> {
+            locked().delete(board, it.id);
+            return true;
+        }, ok -> open(board)));
+    }
+
+    /** A link from the talk becomes a hot link, named by the words around it. */
+    private void pin(String board, Locked.Item it) {
+        String name = clip(it.text.replace(it.url, " ").replaceAll("\\s+", " "), 40);
+        pinAs(board, name, it.url, () -> open(board));
+    }
+
+    private void pinAs(String board, String name, String url, Runnable then) {
+        App.run(this, () -> {
+            locked().write(board, Locked.PIN, name, url, name, null, Instant.now().toString());
+            return true;
+        }, ok -> sync(then));
+    }
+
+    /** Every hot link on the board: add one, or take one down. */
+    private void hotLinks(Locked.Board b) {
+        App.run(this, () -> new Object[]{Locked.room(locked().items(b.id)).pins, locked().me()}, got -> {
+            @SuppressWarnings("unchecked") List<Locked.Item> pins = (List<Locked.Item>) got[0];
+            int me = (int) got[1];
+            page("Hot links on " + b.name);
+            say("Big buttons at the top of the board, for everyone on it.", 14);
+            if (pins.isEmpty()) say("None yet. Pin a link from the talk, or add one here.", 15);
+            for (Locked.Item p : pins) {
+                say(line(p), 15).setTextIsSelectable(true);
+                actions("Open", (Runnable) () -> link(p.url),
+                        p.waiting || !(b.mine || p.author == me) ? null : "Take down", (Runnable) () -> confirm("Take this hot link down for everyone?",
+                                "Take down", () -> App.run(this, () -> {
+                                    locked().delete(b.id, p.id);
+                                    return true;
+                                }, ok -> hotLinks(b))));
+            }
+            EditText name = field("Name, like Community Playlist", InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+            EditText url = field("Link", InputType.TYPE_TEXT_VARIATION_URI);
+            button("Add hot link", () -> {
+                String link = Locked.firstLink(url.getText().toString().trim());
+                if (link.isEmpty()) {
+                    url.setError("That needs to be a web link, starting https://");
+                    return;
+                }
+                pinAs(b.id, name.getText().toString().trim(), link, () -> hotLinks(b));
+            });
+            button("Back", () -> open(b.id));
         });
     }
 

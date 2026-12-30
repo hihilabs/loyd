@@ -61,10 +61,78 @@ final class Locked {
         boolean mine, needsKey, needsRotation;
     }
 
+    /** What a note is for. Old notes, and notes from older apps, carry no kind and are talk. */
+    static final String TALK = "talk", PIN = "pin";
+
     static final class Item {
-        String id, board, text = "", url = "", replyTo, at = "";
+        String id, board, kind = TALK, text = "", url = "", title = "", replyTo, at = "";
         int author;
         boolean waiting, unreadable;    // waiting: still in the outbox
+
+        boolean pin() { return PIN.equals(kind); }
+    }
+
+    /** A board read as a room: its hot links, and its talk with each reply under the note it answers. */
+    static final class Room {
+        final List<Item> pins = new ArrayList<>(), talk = new ArrayList<>();
+        final java.util.Map<String, Integer> depth = new java.util.HashMap<>();
+        final java.util.Map<String, Item> byId = new java.util.HashMap<>();
+
+        boolean pinned(String url) {
+            for (Item p : pins) if (p.url.equals(url)) return true;
+            return false;
+        }
+    }
+
+    /** Pins first, then talk in order, replies right after what they answer (one level of indent is
+     * enough on a phone: a reply to a reply sits under the same note). Pure, so the check can run it. */
+    static Room room(List<Item> items) {
+        Room r = new Room();
+        java.util.Map<String, List<Item>> replies = new java.util.LinkedHashMap<>();
+        List<Item> top = new ArrayList<>();
+        for (Item it : items) {
+            r.byId.put(it.id, it);
+            if (it.pin() && !it.unreadable) r.pins.add(it);
+        }
+        for (Item it : items) {
+            if (it.pin() && !it.unreadable) continue;
+            String root = it.replyTo;
+            for (int hops = 0; root != null && hops < 20; hops++) {            // climb to the note that started it
+                Item up = r.byId.get(root);
+                if (up == null || up.pin()) { root = null; break; }
+                if (up.replyTo == null || !r.byId.containsKey(up.replyTo)) break;
+                root = up.replyTo;
+            }
+            if (root == null || root.equals(it.id)) top.add(it);
+            else {
+                if (!replies.containsKey(root)) replies.put(root, new ArrayList<>());
+                replies.get(root).add(it);
+            }
+        }
+        for (Item it : top) {
+            r.talk.add(it);
+            r.depth.put(it.id, 0);
+            List<Item> under = replies.get(it.id);
+            if (under != null) for (Item u : under) {
+                r.talk.add(u);
+                r.depth.put(u.id, 1);
+            }
+        }
+        for (Item it : items)                                   // never lose one, even in a loop of replies
+            if (!r.depth.containsKey(it.id) && !(it.pin() && !it.unreadable)) {
+                r.talk.add(it);
+                r.depth.put(it.id, 0);
+            }
+        return r;
+    }
+
+    private static final java.util.regex.Pattern LINK = java.util.regex.Pattern.compile("https?://[^\\s<>\"]+");
+
+    /** The first web link in what was typed, so a pasted link opens with a tap. "" when there is none. */
+    static String firstLink(String text) {
+        java.util.regex.Matcher m = LINK.matcher(text == null ? "" : text);
+        if (!m.find()) return "";
+        return m.group().replaceAll("[.,;:!?)\\]]+$", "");
     }
 
     private final Http http;
@@ -534,9 +602,17 @@ final class Locked {
     // ---- writing: everything goes through the outbox, so it survives no signal
     /** Keeps a note on the phone until it can be sealed and sent. Works offline. */
     void write(String board, String text, String url, String replyTo, String at) throws Exception {
+        write(board, TALK, text, url, "", replyTo, at);
+    }
+
+    /** Any kind of note. Older apps ignore "kind" and show the text and link, so a hot link reads
+     * fine there too. */
+    void write(String board, String kind, String text, String url, String title, String replyTo, String at)
+            throws Exception {
         board(board);
-        JSONObject plain = new JSONObject().put("v", 1).put("text", text).put("url", url).put("title", "")
+        JSONObject plain = new JSONObject().put("v", 1).put("text", text).put("url", url).put("title", title)
                 .put("reply_to", replyTo == null ? JSONObject.NULL : replyTo).put("at", at);
+        if (!TALK.equals(kind)) plain.put("kind", kind);
         if (Crypto.utf8(plain.toString()).length > 150000) throw new Refused("That is too long for one note.", 413);
         s.getJSONArray("outbox").put(new JSONObject().put("board", board)
                 .put("id", UUID.randomUUID().toString()).put("plain", plain));
@@ -605,8 +681,11 @@ final class Locked {
     }
 
     private static void fill(Item it, JSONObject plain) {
+        it.kind = plain.optString("kind", TALK);
+        if (!PIN.equals(it.kind)) it.kind = TALK;               // kinds this app doesn't know yet read as talk
         it.text = plain.optString("text");
         it.url = plain.optString("url");
+        it.title = plain.optString("title");
         it.at = plain.optString("at");
         it.replyTo = plain.isNull("reply_to") ? null : plain.optString("reply_to", null);
     }
@@ -658,7 +737,7 @@ final class Locked {
         if (q.isEmpty()) return out;
         for (String id : keys(s.getJSONObject("boards")))
             for (Item it : items(id))
-                if ((it.text + "\n" + it.url).toLowerCase(java.util.Locale.ROOT).contains(q)) out.add(it);
+                if ((it.text + "\n" + it.url + "\n" + it.title).toLowerCase(java.util.Locale.ROOT).contains(q)) out.add(it);
         return out;
     }
 }

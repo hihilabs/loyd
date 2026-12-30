@@ -9,6 +9,7 @@ import java.util.List;
 /**
  * Runs the app's locked-board code, off the phone, against a real board server (two people, two phones).
  * Never point it at a live server: it replaces both accounts' keys.
+ *   Check room
  *   Check vectors <locked-vectors.json>
  *   Check server <http://host:port/> <codeA> <codeB> <codeA2> <codeB2>
  */
@@ -39,7 +40,8 @@ final class Check {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args[0].equals("vectors")) vectors(args[1]);
+        if (args[0].equals("room")) room();
+        else if (args[0].equals("vectors")) vectors(args[1]);
         else server(args[1], args[2], args[3], args[4], args[5]);
         System.out.println(passed + " passed");
     }
@@ -60,6 +62,28 @@ final class Check {
                 .equals(v.getString("item_json")), "their item opens");
         byte[] code = Crypto.random(20);
         ok(java.util.Arrays.equals(Crypto.unbase32(Crypto.base32(code)), code), "recovery code round trip");
+    }
+
+    /** The room view needs no server: hot links apart, replies under the note they answer. */
+    static void room() {
+        java.util.List<Locked.Item> items = new java.util.ArrayList<>();
+        String[][] rows = {{"a", null, "talk"}, {"b", null, "talk"}, {"p", null, "pin"}, {"c", "a", "talk"},
+                {"d", "c", "talk"}, {"e", "gone", "talk"}, {"x", "y", "talk"}, {"y", "x", "talk"}};
+        for (String[] r : rows) {
+            Locked.Item it = new Locked.Item();
+            it.id = r[0];
+            it.replyTo = r[1];
+            it.kind = r[2];
+            items.add(it);
+        }
+        Locked.Room room = Locked.room(items);
+        StringBuilder order = new StringBuilder();
+        for (Locked.Item it : room.talk) order.append(it.id).append(room.depth.get(it.id));
+        ok(room.pins.size() == 1 && room.pins.get(0).id.equals("p"), "hot links kept apart from the talk");
+        ok(order.toString().startsWith("a0c1d1b0e0"), "replies (and replies to replies) under their note: " + order);
+        ok(room.talk.size() == 7, "a loop of replies loses nothing");
+        ok(Locked.firstLink("look https://x.com/a?b=1, nice").equals("https://x.com/a?b=1"), "a pasted link is found");
+        ok(Locked.firstLink("no link here").isEmpty(), "no link, no link");
     }
 
     static void server(String url, String codeA, String codeB, String codeA2, String codeB2) throws Exception {
@@ -93,6 +117,17 @@ final class Check {
         a.sync();
         ok(a.items(board).size() == 2 && a.items(board).get(1).text.equals("got it"), "A reads the reply");
         ok(a.search("WATCH").size() == 1 && a.search("nothing").isEmpty(), "search on the phone");
+        a.write(board, Locked.PIN, "Community Playlist", "https://communityplaylist.com", "Community Playlist", null,
+                "2026-12-29T00:01:30Z");
+        a.flush();
+        b.sync();
+        Locked.Room seen = Locked.room(b.items(board));
+        ok(seen.pins.size() == 1 && seen.pins.get(0).title.equals("Community Playlist")
+                && seen.pinned("https://communityplaylist.com"), "B sees the hot link");
+        ok(seen.talk.size() == 2 && seen.depth.get(seen.talk.get(1).id) == 1, "the reply sits under its note");
+        ok(b.search("playlist").size() == 1, "hot links are found by name");
+        a.delete(board, seen.pins.get(0).id);
+        b.sync();
         String onDisk = diskA.saved;
         ok(!onDisk.isEmpty() && new Locked(new Wire(), diskA).items(board).size() == 2, "survives a restart");
 
