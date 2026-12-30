@@ -32,7 +32,11 @@
     <string name="health_off">Health: not allowed yet. Sleep and heart rate also need a watch or app that writes to Health Connect.</string>
     <string name="health_old">Health: needs Android 14 or later.</string>
     <string name="screen_on">Screen time: on.</string>
-    <string name="screen_off">Screen time: off. Tap Screen time and switch on My Hi Hi.</string>
+    <string name="screen_off">Screen time: off. Tap Screen time for the steps.</string>
+    <string name="screen_steps_title">Screen time takes two steps</string>
+    <string name="screen_steps">Android greys out the switch for apps installed from a file, not a store (it says \"Controlled by Restricted Setting\").\n\n1. Tap Usage access and try the switch once, then come back.\n2. Tap App info, then the three dots at the top right, then Allow restricted settings, and confirm.\n3. Tap Usage access again and switch on My Hi Hi.\n\nIf the switch already works, skip straight to it.</string>
+    <string name="screen_steps_usage">Usage access</string>
+    <string name="screen_steps_info">App info</string>
     <string name="health_why_title">What My Hi Hi reads from Health Connect</string>
     <string name="health_why">Daily totals for the last eight days: steps, minutes asleep, resting heart rate, and minutes of workouts. Never the readings themselves, and nothing is written to Health Connect.\n\nThey go only to your own Hi Hi, the server you set this app up with, for your weekly report. Not to hihilabs, not to anyone else, and not to friends you share with. Read-only and shared copies of your Hi Hi cannot see them.\n\nTo stop: switch My Hi Hi off in Health Connect. To wipe what your Hi Hi already has, ask Loyd to forget my numbers.\n\nThe report is a summary of your own numbers, not medical advice.</string>
     <string name="w_head">Hi Hi · next</string>

@@ -18,7 +18,8 @@ your own computer) without clearing the app's storage. The phone then sends the 
 everything on its next sync.
 
 The weekly report (0.7, the My week project): each sync also sends the phone's battery, storage,
-Android version, security update date and time since restart. With **Screen time** (Usage access)
+Android version, security update date and time since restart. With **Screen time** (Usage access; on Android 13+ a sideloaded app first needs App info, three dots,
+**Allow restricted settings**, and the button says so)
 it adds screen-on minutes and the three most used apps; with **Allow health data** (Android 14+,
 Health Connect, read only) daily totals of steps, sleep, resting heart rate and workouts for the
 last eight days, every two hours. On Monday morning the report rings once. Health Connect opens
