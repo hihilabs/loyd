@@ -223,6 +223,8 @@ class Hive:
     def loop(self):
         _log(f"Loyd joining the Hi Hi hive as {self.name} at {self.url} "
              f"(model {self.model}, {'GPU ' + self.gpu if self.gpu else 'CPU'})")
+        import tools                                       # how its read-only jobs are kept from Loyd's tokens
+        _log(tools.readonly_isolation())
         last_beat = 0.0
         while not self.stopping:
             if time.time() - last_beat >= HEARTBEAT_S:

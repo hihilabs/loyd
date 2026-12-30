@@ -138,7 +138,28 @@ export LOYD_REMOTE_READONLY=loyd-ro@tokyo7
 ```
 
 Read-only `run_shell`/`read_file` then go through `loyd-ro`, so the OS refuses any
-write the regex misses. Operators keep using `LOYD_REMOTE`. (`get_container_status`
+write the regex misses.
+
+### Secrets stay out of a viewer's reach
+
+A viewer (an `r` login, a *Read-only* grant, the window's viewers, a hive job) used to be
+able to run `printenv` and see `LOYD_MCP_TOKENS`, operator entries included. Since
+2026-12-30 (`secretguard.py`):
+
+1. A viewer's commands on this machine run as an unprivileged user, `LOYD_READONLY_USER`
+   (default `65534`, nobody), through `setpriv`. That user can't open Loyd's
+   `/proc/<pid>/environ` or his private files (`.env`, saved machine logins, the audit log).
+   Loyd needs root with `CAP_SETUID` and `CAP_SETGID` for this; the standalone compose adds
+   them. The start-up log says which way it went: a line starting `WARNING` means it couldn't.
+2. Their commands get no secret-named variables (`*TOKEN*`, `*KEY*`, `*SECRET*`, `*PASSW*`, …).
+3. Commands and paths naming secret places (`/proc/*/environ`, `.env`, `.ssh`,
+   `gui-places.json`, `audit.jsonl`, `/etc/loyd`) are refused, and anything they get back
+   has this box's own secret values replaced.
+
+Only 1 is a real boundary: 3 is a pattern a glob can get round, and an encoded copy isn't
+recognised. On another machine (`LOYD_REMOTE`), 1 doesn't apply: use `LOYD_REMOTE_READONLY`.
+Operators and the owner's own terminal are unchanged. A viewer's jobs (`run_in_tmux`) use
+`/tmp/loyd-jobs-ro` and their own tmux server, so `tmux_read` sees only their panes. Operators keep using `LOYD_REMOTE`. (`get_container_status`
 stays on the main login: it's a fixed `docker inspect`, and docker access is root.)
 
 ## Audit log
