@@ -70,7 +70,9 @@ def add_project(con):
              "steps by itself. Sleep and heart rate need a watch or app (Fitbit, Pixel Watch, Samsung Health) "
              "connected to Health Connect."),
             ("Turn on screen time",
-             "In My Hi Hi: Phone and health, then Screen time. Android opens Usage access: switch on My Hi Hi.")):
+             "In My Hi Hi: Phone and health, then Screen time, and follow its steps. On Android 13 and later an "
+             "app installed from a file needs Allow restricted settings (App info, three dots) before the "
+             "Usage access switch works.")):
         con.execute("INSERT INTO tasks (project_id, title, description, created, updated) VALUES (?,?,?,?,?)",
                     (pid, title, text, now, now))
     con.execute("INSERT INTO settings (key, value) VALUES ('myweek_project', ?) "

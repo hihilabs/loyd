@@ -2,6 +2,7 @@ package xyz.hihilabs.own;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -62,7 +63,29 @@ public class PhoneActivity extends Activity {
     }
 
     /** Screen time is a switch in Android's settings, not a question an app can ask. */
+    /**
+     * Screen time. From Android 13 an app installed from a file (not a store) finds the Usage access
+     * switch greyed out, "Controlled by Restricted Setting", until the person allows restricted
+     * settings for it in App info. Every friend who sideloads My Hi Hi meets this, so say how first.
+     */
     private void screen() {
+        if (Build.VERSION.SDK_INT < 33 || Device.usageAllowed(this)) {
+            usageAccess();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.screen_steps_title)
+                .setMessage(R.string.screen_steps)
+                .setPositiveButton(R.string.screen_steps_usage, (d, w) -> usageAccess())
+                .setNeutralButton(R.string.screen_steps_info, (d, w) -> appInfo())
+                .show();
+    }
+
+    private void appInfo() {
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+    }
+
+    private void usageAccess() {
         Intent in = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
         if (Build.VERSION.SDK_INT >= 29) in.setData(Uri.parse("package:" + getPackageName()));
         try {
