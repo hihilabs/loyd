@@ -23,6 +23,10 @@ from collections import Counter
 _HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_DOCS = ["README.md", "MAP.md", "MCP.md", "FINDINGS.md", "BACKLOG.md", "audits/README.md"]
 _WORD = re.compile(r"[a-z0-9][a-z0-9_.-]*[a-z0-9]|[a-z0-9]")
+# Pointer pages: one line about everything, so they match every query a little. Their score is
+# halved so the page that holds the answer comes first (kb/search_eval.jsonl, 2026-12-29:
+# MAP.md had grown into the top hit for questions MCP.md answers).
+HUB_DOCS = {"MAP.md": 0.5}
 _STOP = set("the a an and or of to in on for is are be it this that with as at by from "
             "how what when where why do does i you we our your".split())
 
@@ -158,10 +162,11 @@ def search(query, limit=5, shelf=None):
     docs = []
     for name, path in _files().items():
         for trail, heading, body in _sections(path):
-            # Headings count double. The headings above (the trail) are shown, not scored:
+            # Headings count three times (2026-12-29 on kb/search_eval.jsonl: top3 33 -> 34 with
+            # the pointer-page weight; twice was the 2026-12-18 setting). The headings above (the trail) are shown, not scored:
             # scoring them was measured on kb/search_eval.jsonl (2026-12-18) and did not help
             # (top1 29/36 against 30/36 without), since every section of a note gains the same words.
-            toks = _tokens(heading + " " + heading + " " + body)
+            toks = _tokens(" ".join([heading] * 3) + " " + body)
             docs.append((name, heading, body, Counter(toks), len(toks), trail))
     if not docs:
         return []
@@ -176,6 +181,7 @@ def search(query, limit=5, shelf=None):
             if tf[t]:
                 idf = math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5))
                 s += idf * tf[t] * (k1 + 1) / (tf[t] + k1 * (1 - b + b * ln / avg))
+        s *= HUB_DOCS.get(name, 1.0)
         if s > 0 and not (shelf and not _on_shelf(name, shelf)):
             scored.append((round(s, 2), name, heading, body, trail))
     scored.sort(key=lambda x: -x[0])
