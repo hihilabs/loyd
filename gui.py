@@ -1418,6 +1418,7 @@ class Handler(BaseHTTPRequestHandler):
             "changes": tools.mode() == "operator", "hosted": tools.HOSTED, "ideas": localbrain.enabled(),
             "helpers": helpers() if ident["operator"] else [], "prefs": prefs(ident["user"]),
             "keeps": localbrain.enabled(),
+            "week": myweek.project_id() if localbrain.enabled() and ident["operator"] else None,
             "places": [self._place(p) for p in self.server.places.all()]}, extra=extra)
 
     @staticmethod
@@ -1458,6 +1459,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def project(self, q, ident):
         self._send(get_project(self.server.places.get(q.get("place")), self._pid(q.get("id")), ident))
+
+    def task(self, q, ident):
+        """One task, opened: what it is for, in its own words. Fetched when it is tapped."""
+        p = self.server.places.get(q.get("place"))
+        try:
+            tid = int(q.get("id"))
+        except (TypeError, ValueError):
+            raise Oops("Which task?")
+        if "task_brief" not in p.names():
+            raise Oops(f"{p.name} doesn't share its tasks.", 404)
+        data = _json(p.call("task_brief", {"task_id": tid}, f"gui:{ident['user']}", True))
+        t = data.get("task") if isinstance(data.get("task"), dict) else data
+        self._send({"id": t.get("id", tid), "title": _first(t, "title", default=""), "status": _first(t, "status", default=""),
+                    "priority": _first(t, "priority", default=""),
+                    "about": str(_first(t, "description", "body", default=""))[:4000]})
 
     def memory(self, q, ident):
         p = self.server.places.get(q.get("place"))
@@ -1578,6 +1594,13 @@ class Handler(BaseHTTPRequestHandler):
     def today(self, _q, ident):
         self._board(ident, False)                       # no model: it answers at once
         self._send({**assistant.what_next(), "events": assistant.calendar_agenda(2)["events"]})
+
+    # My week, on its own page: the owner's numbers, so never for a read-only person
+    def week(self, _q, ident):
+        self._send(self._ideas(ident, myweek.glance))
+
+    def week_log(self, b, ident):
+        self._send(self._ideas(ident, lambda: myweek.log_day(b.get("what"), b.get("value"), unit=b.get("unit") or "")))
 
     def ideas(self, _q, ident):
         self._send({"ideas": self._ideas(ident, ideas.board, False)})
@@ -1828,12 +1851,13 @@ def upload_cap():
 GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminders": Handler.reminder_list, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
         "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
-        "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain}
+        "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain,
+        "/api/task": Handler.task, "/api/week": Handler.week}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
          "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
-         "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs,
+         "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
          "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
          "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove,

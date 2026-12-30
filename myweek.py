@@ -474,3 +474,68 @@ def my_week(week=""):
     monday = week_of(date.fromisoformat(day))
     rows = localbrain._q("SELECT * FROM week_reports WHERE week=?", (monday.isoformat(),))
     return {"week": monday.isoformat(), "report": rows[0]["text"] if rows else build(monday)["text"]}
+
+
+# ── the My week page in the window ───────────────────────────────────────────
+
+SHOWN = ("steps", "sleep_minutes", "screen_minutes", "exercise_minutes", "resting_hr", "battery_low",
+         "mood", "water", "weight")
+ALLOWED_NAMES = {"steps": "steps", "sleep_minutes": "sleep", "resting_hr": "resting heart rate",
+                 "exercise_minutes": "workouts"}
+
+
+def _unlock(facts, state, last, nxt):
+    """What still stands between this Loyd and a full report, in the order a person does it."""
+    out = []
+    model = facts.get("model") or "your phone"
+    out.append({"key": "phone", "done": bool(facts), "seen": facts.get("seen"),
+                "text": f"Phone connected: {model}" if facts else
+                "Install My Hi Hi on your phone and open it once. It sends the phone's numbers with each sync."})
+    status, allowed = state.get("status"), [a for a in state.get("allowed") or [] if a in ALLOWED_NAMES]
+    if status == "ok" and allowed:
+        text = "Health data allowed: " + ", ".join(ALLOWED_NAMES[a] for a in allowed) + "."
+        if not {"sleep_minutes", "resting_hr"} & set(allowed):
+            text += " Sleep and heart rate need a watch or app connected to Health Connect."
+        out.append({"key": "health", "done": True, "text": text})
+    elif status == "old_android":
+        out.append({"key": "health", "done": False, "never": True, "text": "Health numbers need Android 14 or later."})
+    elif status == "no_health_connect":
+        out.append({"key": "health", "done": False, "never": True, "text": "This phone has no Health Connect."})
+    else:
+        out.append({"key": "health", "done": False, "text": "In My Hi Hi: Phone and health, then Allow health data."
+                    if facts else "Health data: after the phone is connected, allow it in My Hi Hi."})
+    if facts.get("usage"):
+        out.append({"key": "screen", "done": True, "text": "Screen time is on."})
+    else:
+        out.append({"key": "screen", "done": False, "text":
+                    "In My Hi Hi: Phone and health, then Screen time. If the switch is greyed out: App info, the "
+                    "three dots, Allow restricted settings, then try the switch again." if facts else
+                    "Screen time: after the phone is connected, switch it on in My Hi Hi."})
+    out.append({"key": "report", "done": bool(last),
+                "text": f"Report for the week of {_date(date.fromisoformat(last['week']))} is written." if last else
+                f"First report on {nxt}."})
+    return out
+
+
+def glance(now=None):
+    """What the My week page shows, with no model: this week day by day, what is still locked,
+    the newest report and when the next one comes. Owner only (the window checks)."""
+    tick(now)
+    now = now or assistant.now()
+    monday = week_of(now.date())
+    upcoming = monday + timedelta(days=7)
+    if now.weekday() == 0 and (now.hour, now.minute) < REPORT_AT:
+        upcoming = monday                               # last week's is written at 08:00 today
+    nxt = f"{_date(upcoming)} at {REPORT_AT[0]}:{REPORT_AT[1]:02d}"
+    nums = _numbers(monday)
+    days = [{"day": d, **{w: nums[w][d] for w in SHOWN if d in nums.get(w, {})}}
+            for d in ((monday + timedelta(days=i)).isoformat() for i in range(7))]
+    rows = localbrain._q("SELECT week, text, created FROM week_reports ORDER BY week DESC LIMIT 1")
+    last = dict(rows[0]) if rows else None
+    facts, state = _facts(), _health_state()
+    rep = build(monday)
+    return {"project_id": project_id(), "week": monday.isoformat(), "today": now.date().isoformat(),
+            "from": _date(monday), "to": _date(monday + timedelta(days=6)), "next_report": nxt,
+            "days": days, "numbers": rep["numbers"], "so_far": rep["text"], "last": last,
+            "unit": _setting("weight_unit") or "", "unlock": _unlock(facts, state, last, nxt),
+            "apps": [a["name"] for a in facts.get("apps") or [] if a.get("name")][:3]}

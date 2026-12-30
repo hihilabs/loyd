@@ -242,6 +242,10 @@ function open(placeId, project = null, later = false) {
 }
 
 function welcome(s, p) {
+  if (s.project) {                      // a project opens on its front page, filled in once it loads
+    s.front = row(s, 'front', el('p', { class: 'meta' }, `Opening ${s.title}…`));
+    return;
+  }
   const about = s.project ? `Loyd has read what is written down about ${s.title}.` :
     p.shared ? 'A project shared with you in Hi Hi. What you add here, the people on it can see.' :
     p.kind === 'node' ? `Loyd can look around ${p.name}. Commands that change it are yours to run.` :
@@ -628,7 +632,7 @@ async function wipe(forget) {
     if ('thread' in r) { s.thread = r.thread; }
   } catch (x) { if (s.shared) busy(s, false); return row(s, 'bad', `Still kept: ${x.message}`); }
   if (s.shared) busy(s, false);
-  s.screen.replaceChildren(); s.turns = []; s.lastQ = null;
+  s.screen.replaceChildren(...(s.front ? [s.front] : [])); s.turns = []; s.lastQ = null;    // the front page stays
   if (forget) { s.past = []; s.at = 0; }
   if (s.shared) row(s, 'note', forget ? 'Forgotten on this computer, and a fresh start on your phone too. Hi Hi still has the old thread: delete it there if you want it gone.' :
     'A fresh start, here and on your phone. The old thread is still in Hi Hi.');
@@ -774,7 +778,166 @@ async function refreshProject(s, quiet = false) {
   if (no !== s.infoNo) return;
   if (info) s.info = info;
   s.infoErr = bad;
-  if (s === cur && (!quiet || JSON.stringify([s.info, s.infoErr]) !== was)) drawDetail();
+  if (!quiet || JSON.stringify([s.info, s.infoErr]) !== was) { drawFront(s); if (s === cur) drawDetail(); }
+}
+
+// ── a project's front page, at the top of its terminal ───────────────────────
+// What you see on opening it: where it stands, what is next, and a tap to ask Loyd about it.
+const STATUS = { todo: 'To do', doing: 'Doing', blocked: 'Blocked', done: 'Done' };
+const clip = (t, n) => { t = String(t || '').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
+const isWeek = s => !!(me.week && s.place === 'local' && s.project === me.week);
+function say(s, text) {                 // a tap that asks Loyd, as if it had been typed
+  if (s.busy) return;
+  if (s !== cur) open(s.place, { id: s.project, name: s.title });
+  show('term');
+  if (s.past[s.past.length - 1] !== text) s.past.push(text);
+  s.at = s.past.length;
+  row(s, 'you', el('span', { class: 'p' }, '> '), text);
+  askLoyd(s, text);
+}
+function drawFront(s) {
+  const f = s.front, i = s.info;
+  if (!f || !f.isConnected) return;
+  if (!i) return f.replaceChildren(el('p', { class: s.infoErr ? 'err' : 'meta' }, s.infoErr || `Opening ${s.title}…`));
+  const sc = s.screen, low = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
+  const can = new Set(i.can), left = i.tasks.filter(t => t.status !== 'done'), done = i.tasks.length - left.length;
+  const n = st => left.filter(t => t.status === st).length;
+  const tally = [left.length && `${left.length} open`, n('doing') && `${n('doing')} doing`, n('blocked') && `${n('blocked')} blocked`,
+    done && `${done} done`].filter(Boolean).join(' · ') || 'no tasks yet';
+  const h = i.handoffs[0], note = i.notes[0], next = left[0], week = isWeek(s);
+  const chip = (label, text) => el('button', { type: 'button', onclick: () => say(s, text) }, label);
+  f.replaceChildren(...[
+    el('p', { class: 'front-head' }, el('b', {}, i.name), el('span', { class: 'meta' }, `  ${tally}`)),
+    i.description && el('p', { class: 'desc' }, clip(i.description, 320)),
+    ...i.stops.map(x => el('p', { class: 'stop' }, el('b', {}, x.title), x.text && ' ' + clip(x.text, 200))),
+    week && weekBlock(s, true),
+    left.length > 0 && el('p', { class: 'meta front-label' }, 'Next up'),
+    ...left.slice(0, 3).map(t => taskRow(s, t, can, true)),
+    left.length > 3 && el('button', { type: 'button', class: 'linkish', onclick: () => { drawDetail(); show('detail'); } }, `and ${left.length - 3} more`),
+    !left.length && el('p', { class: 'meta' }, done ? `All ${done} done. Nice.` : 'Nothing to do here yet.'),
+    h ? el('p', { class: 'stands' }, el('span', { class: 'meta' }, `Where it stands, ${h.agent} ${h.date}: `), h.next ? clip(h.next, 220) : h.title)
+      : note && el('p', { class: 'stands' }, el('span', { class: 'meta' }, `Latest note${note.date ? ', ' + note.date : ''}: `), clip(note.text.split('\n')[0], 180)),
+    i.gaps.length > 0 && el('p', { class: 'meta' }, `${i.gaps.length} thing${i.gaps.length > 1 ? 's' : ''} waiting on a person.`),
+    el('div', { class: 'quick' },
+      week && chip('How was my week?', 'How was my week?'),
+      left.length > 1 && chip('What first?', `Of the open tasks in ${i.name}, which should I do first, and why? Keep it short.`),
+      next && chip('Plan the next one', `Break task #${next.id} "${next.title}" into three to five small steps I can do today.`),
+      chip('Sum it up', `Sum up where ${i.name} stands in a few lines: what is done, what is open, what is in the way.`),
+      !i.tasks.length && chip('Ideas for tasks', `Suggest three first tasks for ${i.name}, from what is written down about it. Don't add them yet, I'll pick.`),
+      can.has('create_task') && el('button', { type: 'button', onclick: () => form('New task', [['title', 'What needs doing']], 'Save', v => write('create_task', v, v.title)) }, 'Add a task'),
+      phone.matches && el('button', { type: 'button', onclick: () => { drawDetail(); show('detail'); } }, 'Everything')),
+    el('p', { class: 'meta' }, 'Or type to ask Loyd anything about it. Type / for commands.'),
+  ].filter(Boolean));
+  if (sc.lastElementChild === f) sc.scrollTop = 0;          // nothing said yet: read it from the top
+  else if (low) sc.scrollTop = sc.scrollHeight;
+}
+
+// One task: its box opens the task, so it shows what it is for and what can be done with it.
+function taskRow(s, t, can, short = false) {
+  const opener = () => openTask(s, t);
+  return el('div', { class: 'task' + (short ? ' short' : '') },
+    el('button', { type: 'button', class: 'st ' + t.status, title: `${STATUS[t.status] || t.status}. Tap to open.`, 'aria-label': `${t.title}: ${t.status}. Open`, onclick: opener }, MARK[t.status] || '[ ]'),
+    el('button', { type: 'button', class: 'tt', onclick: opener }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`), t.loyd && short && el('span', { class: 'meta' }, '  Loyd has it')),
+    !short && can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && el('button', { type: 'button', class: 'give' + (t.loyd ? ' his' : ''), disabled: !!(s.giving && s.giving.has(t.id)),
+      title: t.loyd ? 'Loyd has this task. Tap to take it back.' : 'Hand this task to Loyd', 'aria-label': `${t.title}: ${t.loyd ? 'Loyd has it. Take it back' : 'Give to Loyd'}`,
+      onclick: () => giveTask(s, t) }, s.giving && s.giving.has(t.id) ? '…' : t.loyd ? 'Loyd has it' : 'Give to Loyd'));
+}
+async function openTask(s, t) {
+  const can = new Set((s.info && s.info.can) || []), about = el('p', { class: 'about meta' }, 'Loading…');
+  const ask = text => { $('dialog').close(); say(s, text); };
+  const meta = [STATUS[t.status] || t.status, t.priority && t.priority !== 'medium' && `${t.priority} priority`, t.due && `due ${t.due}`, t.loyd && 'Loyd has it'];
+  dialog(t.title, el('p', { class: 'meta' }, meta.filter(Boolean).join(' · ')), about,
+    can.has('update_task') && el('h3', {}, 'Move it to'),
+    can.has('update_task') && el('div', { class: 'quick' }, ...Object.keys(STATUS).map(st =>
+      el('button', { type: 'button', class: st === t.status ? 'go' : '', 'aria-pressed': String(st === t.status), onclick: async () => {
+        $('dialog').close();
+        if (st === t.status) return;
+        const r = await runTool(s, 'update_task', { task_id: t.id, status: st });
+        if (r !== null && refused(r)) row(s, 'bad', r);
+        refreshProject(s); loadPlace(places.get(s.place));
+      } }, STATUS[st]))),
+    el('h3', {}, 'Ask Loyd'),
+    el('div', { class: 'quick' },
+      t.status !== 'done' && el('button', { type: 'button', onclick: () => ask(`Help me start task #${t.id} "${t.title}": what are the first three small steps?`) }, 'First steps'),
+      t.status === 'blocked' && el('button', { type: 'button', onclick: () => ask(`Task #${t.id} "${t.title}" is blocked. What might be in the way, and what can I try?`) }, 'Get it unstuck'),
+      el('button', { type: 'button', onclick: () => ask(`Tell me about task #${t.id} "${t.title}" in ${s.title}: what it is for and how I'll know it's done.`) }, 'Explain it')),
+    can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && t.status !== 'done' && el('div', { class: 'quick' },
+      el('button', { type: 'button', onclick: () => { $('dialog').close(); giveTask(s, t); } }, t.loyd ? 'Take it back from Loyd' : 'Give it to Loyd')),
+    t.url && /^https:\/\//.test(t.url) && el('p', {}, el('a', { href: t.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Hi Hi')));
+  try {
+    const r = await api('task' + q({ place: s.place, id: t.id }));
+    about.className = r.about ? 'about' : 'about meta';
+    about.textContent = r.about || 'Nothing more is written about it yet.';
+  } catch (x) { about.className = 'about err'; about.textContent = x.message; }
+}
+
+// ── My week, drawn from the numbers alone ────────────────────────────────────
+let week = null;                        // {data, at, loading, err}: one My week per Loyd
+const hm = m => { m = Math.round(m); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`; };
+const TILES = [         // what, name, how a value reads, how the week is summed up
+  ['steps', 'Steps', v => Math.round(v).toLocaleString(), 'a day'],
+  ['sleep_minutes', 'Sleep', hm, 'a night'],
+  ['screen_minutes', 'Screen time', hm, 'a day'],
+  ['exercise_minutes', 'Workouts', hm, 'in all'],
+  ['resting_hr', 'Resting heart rate', v => `${Math.round(v)}`, 'average'],
+  ['battery_low', 'Battery', v => `${Math.round(v)}%`, 'lowest'],
+  ['mood', 'Mood', v => `${v.toFixed(1)} of 5`, 'average'],
+  ['water', 'Water', v => `${+v.toFixed(1)} glass${+v.toFixed(1) === 1 ? '' : 'es'}`, 'a day'],
+  ['weight', 'Weight', v => `${+v.toFixed(1)}`, 'last'],
+];
+const dayName = (iso, f = { weekday: 'short', day: 'numeric', month: 'short' }) => new Date(iso + 'T12:00').toLocaleDateString(undefined, f);
+async function loadWeek(force = false) {
+  if (!me.week || (week && week.loading) || (!force && week && Date.now() - week.at < 60e3)) return;
+  week = { ...(week || {}), loading: true };
+  try { week = { data: await api('week'), at: Date.now() }; } catch (x) { week = { ...(week || {}), loading: false, at: Date.now(), err: x.message }; }
+  for (const s of sessions.values()) if (isWeek(s)) drawFront(s);
+  if (cur && isWeek(cur)) drawDetail();
+}
+function tile(w, [what, name, fmt, how]) {
+  const vals = w.days.filter(d => d[what] !== undefined).map(d => d[what]);
+  if (!vals.length) return null;
+  const sum = how === 'in all' ? vals.reduce((a, b) => a + b, 0) : how === 'lowest' ? Math.min(...vals) : how === 'last'
+    ? vals[vals.length - 1] : vals.reduce((a, b) => a + b, 0) / vals.length;
+  const top = Math.max(...vals, 1), unit = what === 'weight' && w.unit ? ' ' + w.unit : '';
+  return el('div', { class: 'tile' },
+    el('span', { class: 'meta' }, `${name}, ${how}`), el('b', {}, fmt(sum) + unit),
+    el('div', { class: 'bars', role: 'img', 'aria-label': `${name}, day by day: ` + w.days.map(d => `${dayName(d.day, { weekday: 'long' })} ${d[what] === undefined ? 'none' : fmt(d[what])}`).join(', ') },
+      ...w.days.map(d => el('span', { class: 'bar' + (d[what] === undefined ? ' none' : '') + (d.day === w.today ? ' today' : ''),
+        title: `${dayName(d.day)}: ${d[what] === undefined ? 'nothing yet' : fmt(d[what]) + unit}`,
+        style: d[what] === undefined ? '' : `height:${Math.max(8, Math.round(100 * d[what] / top))}%` }))),
+    el('div', { class: 'days meta', 'aria-hidden': 'true' }, ...w.days.map(d => el('span', {}, dayName(d.day, { weekday: 'narrow' })))));
+}
+async function logDay(what, value, unit) {
+  try { await api('week/log', { what, value, unit }); } catch (x) { return dialog('My week', el('p', { class: 'err' }, x.message)); }
+  loadWeek(true);
+}
+function weekBlock(s, short) {
+  loadWeek();
+  if (!week || !week.data) return el('div', { class: 'week' }, el('p', { class: week && week.err ? 'err' : 'meta' }, week && week.err || 'Reading this week…'));
+  const w = week.data, today = w.days.find(d => d.day === w.today) || {};
+  const tiles = TILES.map(t => tile(w, t)).filter(Boolean);
+  const todo = w.unlock.filter(u => !u.done && !u.never), shown = short ? todo.filter(u => u.key !== 'report') : w.unlock;
+  const fresh = w.last && Date.now() / 1000 - w.last.created < 8 * 86400;
+  const readLast = () => dialog(`Your week of ${dayName(w.last.week)}`, el('pre', { class: 'report' }, w.last.text));
+  return el('div', { class: 'week' }, ...[
+    el('p', { class: 'meta' }, `This week so far, ${w.from} to ${w.to}`),
+    tiles.length ? el('div', { class: 'tiles' }, ...tiles) : el('p', { class: 'meta' }, 'No numbers yet this week.'),
+    w.apps.length > 0 && el('p', { class: 'meta' }, 'Most used: ' + w.apps.join(', ')),
+    shown.length > 0 && el('div', { class: 'unlock' }, short && el('p', { class: 'meta' }, `${shown.length} step${shown.length > 1 ? 's' : ''} to a full report`),
+      ...shown.map(u => el('p', { class: u.done ? 'ok' : u.never ? 'never' : '' }, el('span', { class: 'mk' }, u.done ? '✓ ' : u.never ? '– ' : '○ '), u.text,
+        u.done && u.seen && el('span', { class: 'meta' }, ` · synced ${ago(u.seen * 1000)}`),
+        inApp && !u.done && !u.never && ['health', 'screen'].includes(u.key) &&
+          el('button', { type: 'button', class: 'linkish', onclick: () => { location.href = 'myhihi://phone'; } }, ' Open it')))),
+    me.operator && el('div', { class: 'quick log' }, el('span', { class: 'meta' }, today.mood ? `Mood today ${today.mood}. Change:` : 'How are you today?'),
+      ...[1, 2, 3, 4, 5].map(m => el('button', { type: 'button', class: today.mood === m ? 'go' : '', title: ['', 'Low', 'Meh', 'Okay', 'Good', 'Great'][m], onclick: () => logDay('mood', m) }, String(m))),
+      el('button', { type: 'button', onclick: () => logDay('water', (today.water || 0) + 1) }, today.water ? `Water ${today.water} +1` : '+1 water'),
+      !short && el('button', { type: 'button', onclick: () => form('Weight today', [['value', `Weight${w.unit ? ' in ' + w.unit : ''}`, false, 'text'], ...(w.unit ? [] : [['unit', 'kg or lb']])], 'Save', v => logDay('weight', v.value, v.unit || w.unit)) }, 'Weight')),
+    w.last ? (short ? fresh && el('div', { class: 'quick' }, el('button', { type: 'button', class: 'go', onclick: readLast }, `Read the report for ${dayName(w.last.week)}`))
+      : el('details', { class: 'card report', open: !!fresh }, el('summary', {}, `Report for the week of ${dayName(w.last.week)}`), el('pre', {}, w.last.text)))
+      : el('p', { class: 'meta' }, `First report ${w.next_report}.`),
+    w.last && el('p', { class: 'meta' }, `Next report ${w.next_report}.`),
+    !short && el('details', { class: 'card' }, el('summary', {}, 'This week so far, in words'), el('pre', { class: 'report' }, w.so_far)),
+  ].filter(Boolean));
 }
 
 const MARK = { todo: '[ ]', doing: '[>]', blocked: '[!]', done: '[x]' };
@@ -806,17 +969,12 @@ function drawDetail(wait) {
   box.replaceChildren(...[
     el('h2', {}, i.name), el('p', { class: 'meta' }, `${p.name} · ${i.status}`),
     i.description && el('p', { class: 'desc' }, i.description),
+    isWeek(s) && el('h3', {}, 'This week'), isWeek(s) && weekBlock(s, false),
     i.url && /^https:\/\//.test(i.url) && el('p', {}, el('a', { href: i.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Hi Hi')),
     s.infoErr && el('p', { class: 'err' }, s.infoErr),
     ...i.stops.map(x => el('div', { class: 'stop' }, el('b', {}, x.title), el('p', {}, x.text))),
     head('Tasks', 'create_task', [['title', 'What needs doing']], v => write('create_task', v, v.title)),
-    ...left.map(t => el('div', { class: 'task' },
-      can.has('update_task') ? el('button', { type: 'button', class: 'st ' + t.status, title: `${t.status}. Tap to change.`, 'aria-label': `${t.title}: ${t.status}. Change`, onclick: () => moveTask(s, t) }, MARK[t.status] || '[ ]')
-        : el('span', { class: 'st ' + t.status, title: t.status }, MARK[t.status] || '[ ]'),
-      el('span', { class: 'tt' }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`)),
-      can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && el('button', { type: 'button', class: 'give' + (t.loyd ? ' his' : ''), disabled: !!(s.giving && s.giving.has(t.id)),
-        title: t.loyd ? 'Loyd has this task. Tap to take it back.' : 'Hand this task to Loyd', 'aria-label': `${t.title}: ${t.loyd ? 'Loyd has it. Take it back' : 'Give to Loyd'}`,
-        onclick: () => giveTask(s, t) }, s.giving && s.giving.has(t.id) ? '…' : t.loyd ? 'Loyd has it' : 'Give to Loyd'))),
+    ...left.map(t => taskRow(s, t, can)),
     !left.length && el('p', { class: 'meta' }, 'Nothing open.'), done > 0 && el('p', { class: 'meta' }, `${done} done`),
     head('Memory', 'create_project_memory', [['title', 'Short title'], ['content', 'The fact', true]], v => write('create_project_memory', v, v.content)),
     ...i.memory.map(m => card(m.title, m.updated, m.text, String(m.id))),
@@ -853,16 +1011,6 @@ async function giveTask(s, t, doneWhen) {
     form('How will Loyd know it\'s done?', [['done', 'Done when…', true]], 'Save', v => giveTask(s, t, v.done),
       'Loyd has the task. One line helps him finish it, like "the page loads on a phone". Cancel to skip.');
 }
-function moveTask(s, t) {
-  dialog(`Task: ${t.title}`, el('div', { class: 'quick' }, ...['todo', 'doing', 'blocked', 'done'].map(st =>
-    el('button', { type: 'button', class: st === t.status ? 'go' : '', onclick: async () => {
-      $('dialog').close();
-      const r = await runTool(s, 'update_task', { task_id: t.id, status: st });
-      if (r !== null && refused(r)) row(s, 'bad', r);
-      refreshProject(s); loadPlace(places.get(s.place));
-    } }, { todo: 'To do', doing: 'Doing', blocked: 'Blocked', done: 'Done' }[st]))));
-}
-
 // ── dialogs ──────────────────────────────────────────────────────────────────
 function dialog(title, ...kids) {
   $('dialog').replaceChildren(el('form', { method: 'dialog' }, el('h2', {}, title), ...kids, el('div', { class: 'btns' }, el('button', {}, 'Close'))));
