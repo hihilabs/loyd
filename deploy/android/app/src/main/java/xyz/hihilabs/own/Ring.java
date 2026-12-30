@@ -105,7 +105,10 @@ public class Ring extends BroadcastReceiver {
         }
     }
 
-    private static String once(JSONObject r) { return r.optString("key") + "@" + r.optString("at"); }
+    private static String once(JSONObject r) {
+        if ("report".equals(r.optString("kind"))) return r.optString("key");   // a week's report rings once, whenever
+        return r.optString("key") + "@" + r.optString("at");
+    }
 
     private static Set<String> rang(Context c) { return Phone.prefs(c).getStringSet("rang", new HashSet<>()); }
 
@@ -119,6 +122,10 @@ public class Ring extends BroadcastReceiver {
 
     private void show(Context c, JSONObject r) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if ("report".equals(r.optString("kind"))) {
+            report(c, nm, r);
+            return;
+        }
         boolean alarm = "alarm".equals(r.optString("kind"));
         NotificationChannel channel = new NotificationChannel(alarm ? "alarms" : "reminders",
                 alarm ? "Alarms" : "Reminders and habits", NotificationManager.IMPORTANCE_HIGH);
@@ -147,6 +154,27 @@ public class Ring extends BroadcastReceiver {
         Notification n = b.build();
         if (alarm) n.flags |= Notification.FLAG_INSISTENT;    // rings until it is answered
         nm.notify(r.optInt("id") == 0 ? r.optString("key") : "r" + r.optInt("id"), 1, n);
+    }
+
+    /** The weekly report: a quiet notification you can expand to read. */
+    private static void report(Context c, NotificationManager nm, JSONObject r) {
+        nm.createNotificationChannel(new NotificationChannel("reports", "Weekly report",
+                NotificationManager.IMPORTANCE_DEFAULT));
+        String body = r.optString("body"), line = "Ask Loyd: how was my week?";
+        for (String l : body.split("\n"))
+            if (l.startsWith("- ")) {                       // the first thing it says, not a heading
+                line = l.substring(2);
+                break;
+            }
+        nm.notify(r.optString("key"), 1, new Notification.Builder(c, "reports")
+                .setSmallIcon(R.drawable.stat)
+                .setContentTitle(r.optString("text"))
+                .setContentText(line)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setContentIntent(PendingIntent.getActivity(c, 3, new Intent(c, MainActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true)
+                .build());
     }
 
     @Override

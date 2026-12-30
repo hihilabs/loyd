@@ -8,6 +8,12 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+The weekly report (0.6, the My week project): each sync also sends the phone's battery, storage,
+Android version, security update date and time since restart. With **Screen time** (Usage access)
+it adds screen-on minutes and the three most used apps; with **Allow health data** (Android 14+,
+Health Connect, read only) daily totals of steps, sleep, resting heart rate and workouts for the
+last eight days, every two hours. On Monday morning the report rings once. Health Connect opens
+`HealthWhyActivity` as the app's privacy page; it has to exist before Health Connect lets the app ask.
 
 Also: share text or a link into it from any app, and **locked boards** (`LOCKED_BOARDS.md` in hihi.labs
 `apps/ideas/` is the contract): notes sealed on the phone that the board server cannot read.

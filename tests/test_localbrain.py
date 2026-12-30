@@ -23,7 +23,7 @@ def test_off_unless_a_db_is_set(monkeypatch):
 
 def test_first_boot_has_a_sample_project(brain):
     projects = brain("list_projects")["projects"]
-    assert [p["name"] for p in projects] == ["Getting started"]
+    assert [p["name"] for p in projects] == ["Getting started", "My week"]
     b = brain("project_brief", {"project_id": projects[0]["id"]})
     assert b["memory"][0]["title"] == "How Loyd's memory works" and b["hard_stops"] == []
 

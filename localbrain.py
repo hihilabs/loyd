@@ -101,6 +101,8 @@ def _seed(con):
     con.execute("INSERT INTO tasks (project_id, title, description, created, updated) VALUES (?,?,?,?,?)",
                 (pid, "Tell Loyd about this box",
                  "Ask Loyd to check disk, memory and containers, then save what matters as a memory.", now, now))
+    import myweek
+    myweek.add_project(con)                               # the weekly phone and health report
     con.commit()
 
 
@@ -110,6 +112,8 @@ def _seed_hosted(con, now):
                       ("My first project", "Rename it, or make your own with New project.", now, now)).lastrowid
     con.execute("INSERT INTO tasks (project_id, title, description, created, updated) VALUES (?,?,?,?,?)",
                 (pid, "Add the first thing you want to get done", "", now, now))
+    import myweek
+    myweek.add_project(con)
     con.commit()
 
 
@@ -475,11 +479,36 @@ TOOL_SCHEMAS += [
 _FUNCS.update({n: _reminder(n) for n in ("set_reminder", "list_reminders", "done_reminder", "cancel_reminder")})
 
 
+def _myweek(name):
+    def run(**args):
+        import myweek
+        return getattr(myweek, name)(**args)
+    return run
+
+
+TOOL_SCHEMAS += [
+    _fn("my_week", "The owner's weekly report on their phone and their own health (steps, sleep, heart rate, "
+        "screen time, battery, storage). Use for 'how was my week', 'how is my phone doing', 'how did I sleep'.",
+        {"week": {"type": "string", "description": "last (default), this (so far), or a day in that week"}}),
+    _fn("log_day", "Note the owner's weight, mood (1-5) or glasses of water for a day, when they say it.",
+        {"what": {"type": "string", "enum": ["weight", "mood", "water"]}, "value": {"type": "number"},
+         "day": {"type": "string", "description": "YYYY-MM-DD, default today"},
+         "unit": {"type": "string", "enum": ["", "kg", "lb"]}}, ["what", "value"]),
+    _fn("forget_my_numbers", "Wipe every phone and health number and weekly report Loyd holds. Only when the "
+        "owner asks for exactly that.", {}),
+]
+_FUNCS.update({n: _myweek(n) for n in ("my_week", "log_day", "forget_my_numbers")})
+PRIVATE = {"my_week", "log_day", "forget_my_numbers"}    # the owner's own health: never to a read-only caller
+CONFIRM = {"forget_my_numbers"}                         # asks the operator first (tools.WRITE_TOOLS)
+
+
 def call(name, args, readonly=False):
     fn = _FUNCS.get(name)
     if not fn:
         return f"ERROR: '{name}' is not one of Loyd's brain tools."
     args = dict(args or {})
+    if readonly and name in PRIVATE:
+        return "DENIED: the owner's phone and health numbers are theirs alone, not for a read-only caller."
     if readonly and name == "create_project_memory" and str(args.get("title") or "").strip().upper().startswith("STOP"):
         return "DENIED: a hard stop ('STOP: …' memory) needs an operator token. Save it as an ordinary memory."
     try:

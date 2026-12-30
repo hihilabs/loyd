@@ -31,6 +31,7 @@ ships, add a row here in the same change.
 | have Hi Hi send work to a Loyd on another box | `hivenode.py` (the `hive` service, or **Join the Hi Hi hive** in the app) | `deploy/standalone/README.md` |
 | keep project memory on this box instead | `LOYD_BRAIN_DB=<file>`: the same tools in SQLite | `localbrain.py` |
 | back up, export or restore that memory | **Memory** in the Hi Hi window, or `python localbrain.py backup` / `restore` | `brainfile.py`, `deploy/standalone/README.md` (Your memory is safe across updates) |
+| a weekly report on my phone and my health | **My week** (every Loyd has it); ask "how was my week"; allow health data in My Hi Hi's Phone screen | `myweek.py`, `deploy/android/README.md` |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
 | audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
 | add vetted commands for a project | write a kit | `kits.py`, any `kits/*.json` |

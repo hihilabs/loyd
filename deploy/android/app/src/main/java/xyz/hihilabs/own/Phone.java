@@ -36,7 +36,15 @@ final class Phone {
     static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final String MINE = "My Hi Hi";          // the calendar this app writes, local to the phone
 
+    private static final long SLOW_EVERY = 2 * 3_600_000L;
+
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("phone", Context.MODE_PRIVATE); }
+
+    /** A sync that also reads health and screen time now (after Allow, or Update now). */
+    static void fullSoon(Context c, Runnable then) {
+        prefs(c).edit().putLong("slow_at", 0).commit();
+        syncSoon(c, then);
+    }
 
     static boolean calendarAllowed(Context c) {
         return c.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
@@ -77,6 +85,16 @@ final class Phone {
                     .put("actions", actions);
             if (calendarAllowed(c)) body.put("events", read(c));
             else body.put("calendar", false);
+            // For the weekly report (My week): the phone's numbers each time, health and screen time
+            // every couple of hours or when asked for, so a quarter-hourly sync stays light.
+            boolean slow = System.currentTimeMillis() - prefs(c).getLong("slow_at", 0) > SLOW_EVERY;
+            body.put("knows", new JSONArray().put("report"));
+            try {
+                body.put("device", Device.read(c, slow));
+                if (slow) body.put("health", Health.read(c));
+            } catch (Exception | LinkageError e) {
+                // a phone that won't say: the rest of the sync still goes
+            }
             Map<String, String> headers = new HashMap<>();
             headers.put("X-Hihi", "1");
             String cookie = CookieManager.getInstance().getCookie(home);
@@ -86,6 +104,7 @@ final class Phone {
             if (reply.status == 404) return say(c, "Your Hi Hi is older than this app. Update it.");
             if (reply.status != 200) return say(c, "Your Hi Hi said no (" + reply.status + ").");
             drop(c, actions.length());
+            if (slow) prefs(c).edit().putLong("slow_at", System.currentTimeMillis()).apply();
             JSONObject got = new JSONObject(reply.body);
             Ring.set(c, got.getJSONArray("rings"));
             if (calendarAllowed(c)) write(c, got.getJSONArray("events"));

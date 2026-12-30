@@ -640,6 +640,7 @@ import localbrain as _localbrain                      # noqa: E402
 HIVE = bool(_hihibrain.command())
 if not HIVE:
     BRAIN_TOOLS = _localbrain.install(TOOL_SCHEMAS, _IMPL)
+    WRITE_TOOLS |= _localbrain.CONFIRM & set(BRAIN_TOOLS)   # wiping their numbers asks first
 import kits as _kits                                  # noqa: E402
 import auditkit as _auditkit                          # noqa: E402
 _SELECTED_KITS = _kits.selected()

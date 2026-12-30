@@ -80,6 +80,7 @@ import audit                                       # noqa: E402
 import hihibrain                                   # noqa: E402
 import ideas                                       # noqa: E402
 import localbrain                                  # noqa: E402
+import myweek                                      # noqa: E402
 import tools                                       # noqa: E402
 from loyd_core import LoydAgent, build_system      # noqa: E402
 
@@ -1811,6 +1812,16 @@ class Server(ThreadingHTTPServer):
         self.asks = Throttle(most, 3600) if most > 0 else None
 
 
+def week_clock(every=15 * 60):
+    """Writes Monday's report on time with no phone syncing too. myweek.tick is safe to repeat."""
+    while True:
+        try:
+            myweek.tick()
+        except Exception as e:                          # noqa: BLE001 - a bad tick must not stop the next
+            print(f"My week: {e}", file=sys.stderr, flush=True)
+        time.sleep(every)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
@@ -1830,6 +1841,8 @@ def main(argv=None):
         raise SystemExit("No LOYD_MCP_TOKENS, so nobody could sign in. Set it first.")
     print(f"Hi Hi window on http://{host}:{port}/ · acts={tools.where()} · mode={tools.mode()}", file=sys.stderr, flush=True)
     print(f"Hi Hi window · {tools.readonly_isolation()}", file=sys.stderr, flush=True)
+    if localbrain.enabled() and not tools.HIVE:
+        threading.Thread(target=week_clock, daemon=True).start()
     Server((host, port)).serve_forever()
 
 

@@ -17,6 +17,16 @@
     <string name="phone_working">Updating…</string>
     <string name="phone_cal_on">Calendar: connected.</string>
     <string name="phone_cal_off">Calendar: not allowed yet. If Android stops asking, allow it in the app\'s settings.</string>
+    <string name="week_help">Every Monday morning Loyd writes up your week: how this phone is doing (battery, storage, updates, screen time) and how you are doing (steps, sleep, heart rate, workouts). Daily totals only, sent to your own Hi Hi and nowhere else.</string>
+    <string name="health_allow">Allow health data</string>
+    <string name="screen_allow">Screen time</string>
+    <string name="health_on">Health: connected.</string>
+    <string name="health_off">Health: not allowed yet. Sleep and heart rate also need a watch or app that writes to Health Connect.</string>
+    <string name="health_old">Health: needs Android 14 or later.</string>
+    <string name="screen_on">Screen time: on.</string>
+    <string name="screen_off">Screen time: off. Tap Screen time and switch on My Hi Hi.</string>
+    <string name="health_why_title">What My Hi Hi reads from Health Connect</string>
+    <string name="health_why">Daily totals for the last eight days: steps, minutes asleep, resting heart rate, and minutes of workouts. Never the readings themselves, and nothing is written to Health Connect.\n\nThey go only to your own Hi Hi, the server you set this app up with, for your weekly report. Not to hihilabs, not to anyone else, and not to friends you share with. Read-only and shared copies of your Hi Hi cannot see them.\n\nTo stop: switch My Hi Hi off in Health Connect. To wipe what your Hi Hi already has, ask Loyd to forget my numbers.\n\nThe report is a summary of your own numbers, not medical advice.</string>
     <string name="w_head">Hi Hi · next</string>
     <string name="w_free">Nothing on the calendar today</string>
     <string name="w_no_task">No open tasks</string>

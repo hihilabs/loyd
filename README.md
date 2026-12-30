@@ -19,6 +19,7 @@ A self-hosted dev/ops assistant for the hihilabs stack (Tokyo7 + the VPS). Loyd 
 | `gui.py`, `gui/` | The Hi Hi window: projects on this box, in Hi Hi and on other Loyds, each with a terminal and Loyd, on a desktop or installed on a phone. Local model only; changes ask first. |
 | `localbrain.py` | Loyd's own memory for a box outside Hi Hi: projects, memories, notes, tasks, handoffs and gaps in one SQLite file (`LOYD_BRAIN_DB`), with the same tool names as the Hi Hi brain. Off unless set; `LOYD_BRAIN_CMD` (joining the hive) always wins. |
 | `brainfile.py` | That file's version and its steps from one version to the next, each in one transaction and only after a checked backup; backup, check and restore (Export and Restore in the window). A new table or column is a new step here, never an edit to a shipped one. |
+| `myweek.py` | My week, the starter project every Loyd gets: a Monday morning report on the phone's health (battery, storage, updates, screen time) and the owner's own (steps, sleep, resting heart rate, workouts from Health Connect, via My Hi Hi), built by plain rules with no model. Daily totals only, never shown to a read-only caller. |
 | `share.py` | A read-only copy of named projects, as one file for someone else to audit. See `deploy/standalone/README.md`. |
 | `kits.py` + `kits/*.json` | Declarative tool kits: vetted commands with validated params, per project (`LOYD_KITS=ops,hihilabs`). Write commands are confirm-gated; unverified commands stay hidden. |
 
