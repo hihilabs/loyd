@@ -223,3 +223,6 @@ pre.report, .week .report pre { white-space: pre-wrap; overflow-wrap: anywhere; 
   .row.front { padding: 10px 12px; } .row.front .task { padding: 6px 0; } .task button.tt { min-height: 28px; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .quick.log button { min-height: 40px; }
 }
+.pick { max-width: 34ch; margin: 18px auto 0; display: grid; gap: 12px; text-align: center; }
+a.button { display: block; padding: 10px 14px; border-radius: 4px; text-decoration: none; }
+.pick a.go { background: var(--pink); color: #22061a; font-weight: 700; }

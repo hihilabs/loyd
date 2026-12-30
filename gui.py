@@ -1755,8 +1755,12 @@ class Handler(BaseHTTPRequestHandler):
         if not url:
             return self._send({"url": None})
         code = make_code(ident["token"])
-        link = f"{url}/#c={quote(code)}"
-        self._send({"url": url, "code": code, "qr": qr_image(link)})
+        # One scan does it all: with the My Hi Hi app, the page hands the app this address, a
+        # second sign-in code (each works once) and a locked-boards code; in a browser it signs in.
+        app_code = make_code(ident["token"])
+        board = boards.code_for(ident["user"]) if localbrain.enabled() else ""
+        link = f"{url}/#c={quote(code)}&a={quote(app_code)}" + (f"&b={quote(board)}" if board else "")
+        self._send({"url": url, "code": code, "qr": qr_image(link), "boards": bool(board)})
 
     # Loyd's memory file (brainfile.py): its version and backups, Export and Restore.
     def _brain_file(self, ident):

@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -19,6 +20,9 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.regex.Pattern;
 
 /** A window onto the person's own Hi Hi: ask for its address once, then show it. Nothing of ours is built in. */
 public class MainActivity extends Activity {
@@ -31,12 +35,52 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         String address = getPreferences(MODE_PRIVATE).getString(KEY, null);
         if (address == null) ask(""); else show(address);
+        link(getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent in) {
         super.onNewIntent(in);
         if (in.getBooleanExtra(CHANGE, false)) ask(getPreferences(MODE_PRIVATE).getString(KEY, ""));
+        link(in);
+    }
+
+    private static final Pattern CODE = Pattern.compile("[A-Za-z0-9-]{8,24}");
+
+    /**
+     * myhihi://link?u=https://…/&c=<sign-in code>&b=<boards code>: the desktop window's phone code,
+     * scanned with the camera. Nothing changes before the person says yes: a link can come from anywhere.
+     */
+    private void link(Intent in) {
+        Uri to = in == null ? null : in.getData();
+        if (to == null || !"myhihi".equals(to.getScheme()) || !"link".equals(to.getHost())) return;
+        in.setData(null);                                   // once, not again on the next rotation
+        String u = to.getQueryParameter("u"), c = to.getQueryParameter("c"), b = to.getQueryParameter("b");
+        String address = u == null ? null : clean(u);
+        if (address == null || c == null || !CODE.matcher(c).matches() || (b != null && !CODE.matcher(b).matches())) {
+            Toast.makeText(this, R.string.link_bad, Toast.LENGTH_LONG).show();
+            return;
+        }
+        String host = Uri.parse(address).getEncodedAuthority();
+        new AlertDialog.Builder(this).setTitle(R.string.link_title)
+                .setMessage(getString(b != null ? R.string.link_ask_boards : R.string.link_ask, host))
+                .setNegativeButton(R.string.link_no, null)
+                .setPositiveButton(R.string.link_yes, (d, w) -> linked(address, c, b)).show();
+    }
+
+    private void linked(String address, String code, String boards) {
+        String was = getPreferences(MODE_PRIVATE).getString(KEY, null);
+        getPreferences(MODE_PRIVATE).edit().putString(KEY, address).apply();
+        if (was != null && !was.equals(address)) Phone.forgetServer(this);
+        show(address + "#c=" + Uri.encode(code));           // the page signs in with it, once
+        if (boards == null) return;
+        App.run(this, () -> {
+            Locked l = App.locked(this);
+            // Boards already on another server stay there: moving them is a choice in Locked boards.
+            if (l.paired() && !address.equals(l.server())) return getString(R.string.link_boards_elsewhere);
+            l.pair(address, boards, Build.MODEL);
+            return getString(R.string.link_boards_done);
+        }, said -> Toast.makeText(this, said, Toast.LENGTH_LONG).show());
     }
 
     /** "host:port" or a full address -> "https://host:port/", or null. Plain http is refused. */
