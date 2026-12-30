@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="12dp" android:background="@drawable/widget_bg">
+    <TextView android:id="@+id/w_head" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="@string/w_head" android:textColor="#FF5FA8" android:textSize="13sp" android:textStyle="bold" />
+    <TextView android:id="@+id/w_event" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#ECE6F7" android:textSize="15sp" android:maxLines="2" android:paddingTop="4dp" />
+    <TextView android:id="@+id/w_task" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#ECE6F7" android:textSize="14sp" android:maxLines="2" android:paddingTop="4dp" />
+    <TextView android:id="@+id/w_reminder" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#B9AED6" android:textSize="13sp" android:maxLines="1" android:paddingTop="4dp" />
+    <TextView android:id="@+id/w_h0" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#5FD4FF" android:textSize="14sp" android:maxLines="1" android:paddingTop="8dp" android:visibility="gone" />
+    <TextView android:id="@+id/w_h1" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#5FD4FF" android:textSize="14sp" android:maxLines="1" android:paddingTop="6dp" android:visibility="gone" />
+    <TextView android:id="@+id/w_h2" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#5FD4FF" android:textSize="14sp" android:maxLines="1" android:paddingTop="6dp" android:visibility="gone" />
+    <TextView android:id="@+id/w_h3" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#5FD4FF" android:textSize="14sp" android:maxLines="1" android:paddingTop="6dp" android:visibility="gone" />
+</LinearLayout>
