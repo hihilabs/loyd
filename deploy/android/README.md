@@ -8,6 +8,10 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.8: **Change address** on the Phone screen points the app at another Hi Hi (such as the one on
+your own computer) without clearing the app's storage. The phone then sends the new one
+everything on its next sync.
+
 The weekly report (0.7, the My week project): each sync also sends the phone's battery, storage,
 Android version, security update date and time since restart. With **Screen time** (Usage access; on Android 13+ a sideloaded app first needs App info, three dots,
 **Allow restricted settings**, and the button says so)

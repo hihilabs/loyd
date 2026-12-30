@@ -240,7 +240,8 @@ He stays read-only unless you set `LOYD_MODE=operator`, and every write asks fir
 you say yes; `hihi-tidy undo` puts them back. It never deletes, overwrites a file,
 and leaves folders, links, hidden files, launchers, Ableton sets and the audio beside them,
 project and Syncthing folders, files an app launcher runs, anything that looks like a key, and anything changed in the
-last day. It sorts by fixed rules, not by the model, and runs on your desktop, not in
+last day. It sorts by fixed rules; `hihi-tidy suggest` also asks Loyd's local model, by
+name only, about the few files the rules don't know, and marks those as his guesses. It runs on your desktop, not in
 Loyd's container.
 
 ## Join the Hi Hi hive (optional)

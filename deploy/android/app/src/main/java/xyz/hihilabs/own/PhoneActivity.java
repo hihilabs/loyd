@@ -32,6 +32,7 @@ public class PhoneActivity extends Activity {
         if (Health.possible()) box.addView(button(R.string.health_allow, this::health));
         box.addView(button(R.string.screen_allow, this::screen));
         box.addView(button(R.string.phone_now, this::now));
+        box.addView(button(R.string.change, this::change));
         state = new TextView(this);
         box.addView(state);
         setContentView(box);
@@ -96,6 +97,13 @@ public class PhoneActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] asked, int[] got) { now(); }
+
+    /** Point the app at another Hi Hi, such as the one on your own computer. */
+    private void change() {
+        startActivity(new Intent(this, MainActivity.class).putExtra(MainActivity.CHANGE, true)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
 
     private void now() {
         state.setText(R.string.phone_working);
