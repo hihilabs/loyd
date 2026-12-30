@@ -188,8 +188,9 @@ It is a copy from one moment, chosen by you. It shows what your records say, not
 nothing was left out or edited. A box that shares Hi Hi's memory has nothing of its own to
 copy beyond `data/brain.db`.
 
-**Don't hand out a read-only (`r`) token for this.** It is meant for your own devices: it can
-still run read commands and read files inside his container, and those hold your tokens.
+A read-only (`r`) token is a live login instead: it uses this box and can read what his
+container can. It can't read his secrets (see "Secrets stay out of a viewer's reach" in
+`MCP.md`), but for someone else the file above is still the better way.
 
 ## Connect a client
 

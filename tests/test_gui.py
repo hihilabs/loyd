@@ -871,3 +871,10 @@ def test_hosted_restore_never_takes_more_than_the_copy_may_hold(monkeypatch):
     monkeypatch.delenv("LOYD_BRAIN_MAX_MB")
     monkeypatch.delenv("LOYD_BRAIN_UPLOAD_MB", raising=False)
     assert gui.upload_cap() == 512 * 1024 * 1024
+
+
+def test_the_app_download_skips_the_service_worker():
+    with open(os.path.join(gui.STATIC, "sw.js")) as f:
+        sw = f.read()
+    assert "pathname !== '/'" in sw                                   # a proxied download stalls at 99%
+    assert gui.TYPES[".apk"] == "application/vnd.android.package-archive"
