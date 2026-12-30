@@ -537,7 +537,14 @@ function offerHelp(s, text, asked, failed) {
 
 function standIn(id, question) {
   const s = cur, h = (me.helpers || []).find(x => x.id === id);
-  if (!h) return row(s, 'bad', `${id === 'claude' ? 'Claude' : 'OpenCode'} isn't available here. Open the window from Hi Hi on your computer.`);
+  if (!h) {
+    const name = id === 'claude' ? 'Claude' : 'OpenCode';
+    // They run on the computer Loyd lives on, so the phone gets them only from a Loyd on your own computer.
+    return row(s, 'bad', me.hosted
+      ? `${name} isn't part of this hosted copy: it runs only on a Loyd on your own computer. Point this app at that Loyd to use it from here.`
+      : !me.operator ? `${name} is for whoever owns this Loyd. You are signed in read-only.`
+      : `${name} isn't set up on the computer this Loyd runs on. Open Hi Hi Window there once to start it, then try again.`);
+  }
   if (!question && !s.lastQ) return row(s, 'bad', `Ask it something: /${id} <question>`);
   return askLoyd(s, question || s.lastQ, h);
 }
@@ -705,7 +712,8 @@ let picks = [], pick = 0;
 function suggest() {
   const v = input.value;
   picks = [];
-  if (/^\/[a-z]*$/.test(v)) picks = Object.entries(COMMANDS).filter(([k]) => ('/' + k).startsWith(v)).map(([k, [a, d]]) => ({ v: `/${k}` + (a ? ' ' : ''), b: `/${k}`, d, go: !a }));
+  const away = new Set(['claude', 'opencode'].filter(id => !(me.helpers || []).some(h => h.id === id)));
+  if (/^\/[a-z]*$/.test(v)) picks = Object.entries(COMMANDS).filter(([k]) => ('/' + k).startsWith(v) && !away.has(k)).map(([k, [a, d]]) => ({ v: `/${k}` + (a ? ' ' : ''), b: `/${k}`, d, go: !a }));
   else if (/^\/open \S/.test(v)) {
     const w = v.slice(6).toLowerCase();
     for (const p of places.values()) for (const x of p.projects || []) if (x.name.toLowerCase().includes(w)) picks.push({ b: x.name, d: p.name, open: [p.id, x] });
