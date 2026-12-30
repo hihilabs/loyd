@@ -192,3 +192,4 @@ dialog img { display: block; width: min(260px, 70vw); margin: 4px auto; border-r
 .row.old { opacity: .72; } .recall { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
 @media (prefers-reduced-motion: reduce) { .proj.moved .ct { animation: none; } }
 @media (max-width: 760px) { .branch .fold { width: 40px; min-height: 44px; } }
+#dialog .code { font-size: 22px; letter-spacing: 2px; user-select: all; }

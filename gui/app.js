@@ -964,6 +964,7 @@ async function showIdeas() {
       el('span', { class: 'nm' }, i.title),
       el('span', { class: 'meta' }, [i.checking ? 'Checking' : VERDICT[i.verdict], STATE[i.status], i.due && 'Due'].filter(Boolean).join(' · ')))),
     !list.length && el('p', { class: 'meta' }, 'Nothing here yet. Drop the first one.'),
+    me.operator && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: pairPhone }, 'Pair a phone for locked boards')),
     list.length > 0 && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: async e => {
       const button = e.currentTarget;
       try {
@@ -972,6 +973,16 @@ async function showIdeas() {
         await shareIdeas(rows, true, button);
       } catch (x) { err.textContent = x.message; }
     } }, 'Share the board')));
+}
+
+// My Hi Hi's locked boards can live on this Hi Hi: a code here, typed in the app.
+async function pairPhone() {
+  let c;
+  try { c = await api('boards/code', {}); } catch (x) { return dialog('Pair a phone', el('p', { class: 'err' }, x.message)); }
+  dialog('Pair a phone', el('p', {}, 'In My Hi Hi, open Locked boards, choose Use my own Hi Hi, and type:'),
+    el('p', { class: 'code' }, c.code),
+    el('p', { class: 'meta' }, `Works once, for ${c.minutes} minutes.` +
+      (c.tailscale ? ' Through Tailscale the app needs no code at all.' : '')));
 }
 
 async function showIdea(id) {
