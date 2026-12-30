@@ -32,6 +32,7 @@ ships, add a row here in the same change.
 | keep project memory on this box instead | `LOYD_BRAIN_DB=<file>`: the same tools in SQLite | `localbrain.py` |
 | back up, export or restore that memory | **Memory** in the Hi Hi window, or `python localbrain.py backup` / `restore` | `brainfile.py`, `deploy/standalone/README.md` (Your memory is safe across updates) |
 | a weekly report on my phone and my health | **My week** (every Loyd has it); ask "how was my week"; allow health data in My Hi Hi's Phone screen | `myweek.py`, `deploy/android/README.md` |
+| weather at home and snow on my mountains | My week page, **Outside**: Set up weather (home, then ski areas within a distance or picked); or ask "how is the skiing"; the Monday report gets the week ahead; `LOYD_WEATHER=off` stops every call | `weather.py` |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
 | audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
 | add vetted commands for a project | write a kit | `kits.py`, any `kits/*.json` |

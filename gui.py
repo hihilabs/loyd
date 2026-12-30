@@ -83,6 +83,7 @@ import ideas                                       # noqa: E402
 import localbrain                                  # noqa: E402
 import myweek                                      # noqa: E402
 import rooms                                       # noqa: E402
+import weather                                     # noqa: E402
 import tools                                       # noqa: E402
 from loyd_core import LoydAgent, build_system      # noqa: E402
 
@@ -1603,6 +1604,34 @@ class Handler(BaseHTTPRequestHandler):
     def week_log(self, b, ident):
         self._send(self._ideas(ident, lambda: myweek.log_day(b.get("what"), b.get("value"), unit=b.get("unit") or "")))
 
+    # Weather and snow: where the owner lives and skis, so the owner's alone too
+    def weather_brief(self, _q, ident):
+        self._send(self._ideas(ident, lambda: {**weather.setup(), **weather.weather()}))
+
+    def weather_set(self, b, ident):
+        what = b.get("what")
+        try:
+            if what == "find":
+                out = self._ideas(ident, lambda: weather.search(b.get("name")))
+            elif what == "home":
+                out = self._ideas(ident, lambda: weather.save_place(
+                    b.get("name"), "home", latitude=b.get("latitude"), longitude=b.get("longitude"),
+                    country=b.get("country") or "", elevation=b.get("elevation"), units=b.get("units") or ""))
+            elif what == "near":
+                out = self._ideas(ident, lambda: weather.ski_areas(b.get("within") or 50))
+            elif what == "watch":
+                areas = b.get("areas")
+                if not isinstance(areas, list) or not all(isinstance(a, dict) for a in areas):
+                    raise Oops("areas: a list of ski areas")
+                out = self._ideas(ident, lambda: weather.watch(areas=areas))
+            elif what == "forget":
+                out = self._ideas(ident, lambda: weather.forget_place(b.get("name")))
+            else:
+                raise Oops("find, home, near, watch or forget?")
+        except RuntimeError as e:                           # switched off, or the network is down
+            raise Oops(str(e), 503)
+        self._send(out)
+
     def ideas(self, _q, ident):
         self._send({"ideas": self._ideas(ident, ideas.board, False)})
 
@@ -1874,12 +1903,14 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
         "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
         "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain,
-        "/api/task": Handler.task, "/api/week": Handler.week, "/api/room": Handler.room}
+        "/api/task": Handler.task, "/api/week": Handler.week, "/api/weather": Handler.weather_brief,
+        "/api/room": Handler.room}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
          "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
-         "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log, "/api/room": Handler.room_set,
+         "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
+         "/api/weather/set": Handler.weather_set, "/api/room": Handler.room_set,
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
          "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
          "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove,

@@ -979,6 +979,85 @@ function weekBlock(s, short) {
   ].filter(Boolean));
 }
 
+// ── Outside: the weather and snow brief, and the small wizard that sets it up ─
+let sky = null;                         // {data, at, loading, err}
+async function loadSky(force = false) {
+  if (!me.week || (sky && sky.loading) || (!force && sky && Date.now() - sky.at < 10 * 60e3)) return;
+  sky = { ...(sky || {}), loading: true };
+  try { sky = { data: await api('weather'), at: Date.now() }; } catch (x) { sky = { ...(sky || {}), loading: false, at: Date.now(), err: x.message }; }
+  if (cur && isWeek(cur)) drawDetail();
+}
+function skyBlock() {
+  loadSky();
+  if (!sky || !sky.data) return el('div', { class: 'week' }, el('p', { class: sky && sky.err ? 'err' : 'meta' }, sky && sky.err || 'Reading the sky…'));
+  const w = sky.data, set = w.home || w.snow.length;
+  if (!w.on) return el('p', { class: 'meta' }, w.brief);
+  return el('div', { class: 'week' }, ...[
+    set ? el('pre', { class: 'report' }, w.brief) : el('p', { class: 'meta' }, 'Weather at home and snow on the mountains you ski, every morning you ask and in the Monday report.'),
+    me.operator && el('div', { class: 'quick' },
+      el('button', { type: 'button', class: set ? '' : 'go', onclick: () => skyHome(w) }, set ? 'Change home' : 'Set up weather'),
+      w.home && el('button', { type: 'button', onclick: () => skyNear(w) }, w.snow.length ? `Mountains (${w.snow.length})` : 'Add mountains')),
+    set && w.credit && el('p', { class: 'meta' }, w.credit),
+  ].filter(Boolean));
+}
+// Step 1: home. Type a town, pick the right one.
+function skyHome(w) {
+  const err = el('p', { class: 'err', role: 'alert' }), list = el('div', { class: 'picks' });
+  const name = el('input', { name: 'name', required: true, autocomplete: 'off', placeholder: 'Town or city', value: w.home ? w.home.name : '' });
+  const units = el('select', { name: 'units' }, ...[['', 'Units: as usual there'], ['us', '°F, mph, inches'], ['metric', '°C, km/h, cm']]
+    .map(([v, t]) => el('option', { value: v, selected: v === '' }, t)));
+  const go = el('button', { class: 'go' }, 'Find');
+  const f = el('form', {}, el('h2', {}, 'Where is home?'),
+    el('p', { class: 'hint' }, 'Only the spot, rounded to about a kilometre, is sent to Open-Meteo for the forecast. Step 2 finds mountains near it.'),
+    el('label', {}, 'Home', name), el('label', {}, 'Units', units), list, err,
+    el('div', { class: 'btns' }, el('button', { type: 'button', onclick: () => $('dialog').close() }, 'Cancel'), go));
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); go.disabled = true; err.textContent = ''; list.replaceChildren();
+    try {
+      const r = await api('weather/set', { what: 'find', name: name.value.trim() });
+      if (!r.found.length) err.textContent = 'Nothing by that name. Try the nearest town.';
+      list.replaceChildren(...r.found.map(p => el('button', { type: 'button', onclick: async () => {
+        try {
+          await api('weather/set', { what: 'home', name: p.name, latitude: p.latitude, longitude: p.longitude, country: p.country, elevation: p.elevation, units: units.value });
+          await loadSky(true); skyNear(sky.data);
+        } catch (x) { err.textContent = x.message; }
+      } }, p.label)));
+    } catch (x) { err.textContent = x.message; } finally { go.disabled = false; }
+  });
+  $('dialog').replaceChildren(f); $('dialog').showModal(); name.focus();
+}
+// Step 2: mountains. Every ski area within a distance, or tick the ones you want.
+function skyNear(w) {
+  const us = w.units === 'us', err = el('p', { class: 'err', role: 'alert' }), list = el('div', { class: 'picks' });
+  const within = el('input', { type: 'number', min: 1, max: us ? 250 : 400, value: us ? 60 : 100, name: 'within' });
+  const look = el('button', { type: 'button' }, 'Look'), save = el('button', { class: 'go', disabled: true }, 'Watch these');
+  let found = [];
+  const draw = () => list.replaceChildren(...found.map(a => el('label', { class: 'wx-pick' },
+    el('input', { type: 'checkbox', checked: a.watched, onchange: e => { a.watched = e.target.checked; } }),
+    ` ${a.name}`, el('span', { class: 'meta' }, ` ${a.distance}${a.height ? ' · ' + a.height : ''}`))));
+  look.addEventListener('click', async () => {
+    look.disabled = true; err.textContent = ''; list.replaceChildren(el('p', { class: 'meta' }, 'Asking OpenStreetMap…'));
+    try {
+      found = (await api('weather/set', { what: 'near', within: +within.value })).areas;
+      if (!w.snow.length) found.forEach(a => { a.watched = true; });      // first time: all of them, untick to taste
+      draw(); save.disabled = false;
+      if (!found.length) list.replaceChildren(el('p', { class: 'meta' }, 'No ski areas that close. Try further.'));
+    } catch (x) { err.textContent = x.message; list.replaceChildren(); } finally { look.disabled = false; }
+  });
+  const f = el('form', {}, el('h2', {}, 'Mountains to watch'),
+    el('p', { class: 'hint' }, `Ski areas near ${w.home.name}, from OpenStreetMap. Watch all of them, or untick the ones you don't ski.`),
+    el('div', { class: 'quick' }, el('label', {}, `Within (${us ? 'miles' : 'km'}) `, within), look,
+      el('button', { type: 'button', onclick: () => { found.forEach(a => { a.watched = true; }); draw(); } }, 'All'),
+      el('button', { type: 'button', onclick: () => { found.forEach(a => { a.watched = false; }); draw(); } }, 'None')),
+    list, err, el('div', { class: 'btns' }, el('button', { type: 'button', onclick: () => $('dialog').close() }, 'Close'), save));
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); save.disabled = true; err.textContent = '';
+    try { await api('weather/set', { what: 'watch', areas: found.filter(a => a.watched) }); $('dialog').close(); loadSky(true); }
+    catch (x) { err.textContent = x.message; save.disabled = false; }
+  });
+  $('dialog').replaceChildren(f); $('dialog').showModal(); look.click();
+}
+
 const MARK = { todo: '[ ]', doing: '[>]', blocked: '[!]', done: '[x]' };
 function drawDetail(wait) {
   const s = cur, box = $('detail'), p = places.get(s.place), i = s.info;
@@ -1009,6 +1088,7 @@ function drawDetail(wait) {
     el('h2', {}, i.name), el('p', { class: 'meta' }, `${p.name} · ${i.status}`),
     i.description && el('p', { class: 'desc' }, i.description),
     isWeek(s) && el('h3', {}, 'This week'), isWeek(s) && weekBlock(s, false),
+    isWeek(s) && el('h3', {}, 'Outside'), isWeek(s) && skyBlock(),
     i.url && /^https:\/\//.test(i.url) && el('p', {}, el('a', { href: i.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Hi Hi')),
     s.infoErr && el('p', { class: 'err' }, s.infoErr),
     ...i.stops.map(x => el('div', { class: 'stop' }, el('b', {}, x.title), el('p', {}, x.text))),
