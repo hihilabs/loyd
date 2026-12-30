@@ -23,6 +23,7 @@ import android.widget.TextView;
 /** A window onto the person's own Hi Hi: ask for its address once, then show it. Nothing of ours is built in. */
 public class MainActivity extends Activity {
     private static final String KEY = "address";
+    static final String CHANGE = "change";              // PhoneActivity's "Change address"
     private WebView web;
 
     @Override
@@ -30,6 +31,12 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         String address = getPreferences(MODE_PRIVATE).getString(KEY, null);
         if (address == null) ask(""); else show(address);
+    }
+
+    @Override
+    protected void onNewIntent(Intent in) {
+        super.onNewIntent(in);
+        if (in.getBooleanExtra(CHANGE, false)) ask(getPreferences(MODE_PRIVATE).getString(KEY, ""));
     }
 
     /** "host:port" or a full address -> "https://host:port/", or null. Plain http is refused. */
@@ -87,7 +94,9 @@ public class MainActivity extends Activity {
                 field.setError(getString(R.string.bad));
                 return;
             }
+            String was = getPreferences(MODE_PRIVATE).getString(KEY, null);
             getPreferences(MODE_PRIVATE).edit().putString(KEY, address).apply();
+            if (was != null && !was.equals(address)) Phone.forgetServer(this);
             show(address);
         }));
         box.addView(button(R.string.boards, this::boards));
