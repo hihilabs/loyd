@@ -43,10 +43,7 @@ cd loyd/deploy/standalone && ./up.sh
 
 Then `docker compose exec loyd loyd` to talk to him.
 
-> While this is still being tested, the code lives on the `loyd-standalone` branch: put
-> `HIHI_BRANCH=loyd-standalone` before `bash` (Ubuntu), run
-> `$env:HIHI_BRANCH='loyd-standalone'` first (Windows), or `git clone -b loyd-standalone`,
-> and use `loyd-standalone` in place of `main` in the addresses above.
+> Everything is on `main`; the `loyd-standalone` testing branch is no longer needed.
 
 ## The first click
 
