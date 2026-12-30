@@ -9,4 +9,12 @@
     <string name="retry">Try again</string>
     <string name="change">Change address</string>
     <string name="boards">Locked boards</string>
+    <string name="phone">Phone</string>
+    <string name="phone_title">Your phone and your Hi Hi</string>
+    <string name="phone_help">Allow the calendar and notifications, and Loyd can see your next two weeks and ring this phone for reminders, alarms and habits. Events Loyd makes show in a calendar called My Hi Hi; your other calendars are only read. All of it goes to your own Hi Hi and nowhere else.</string>
+    <string name="phone_allow">Allow calendar and notifications</string>
+    <string name="phone_now">Update now</string>
+    <string name="phone_working">Updating…</string>
+    <string name="phone_cal_on">Calendar: connected.</string>
+    <string name="phone_cal_off">Calendar: not allowed yet. If Android stops asking, allow it in the app\'s settings.</string>
 </resources>

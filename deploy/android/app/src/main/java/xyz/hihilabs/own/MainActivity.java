@@ -109,7 +109,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (web != null) App.run(this, () -> Own.flush(this), left -> { });
+        SyncJob.plan(this);
+        if (web != null) {
+            App.run(this, () -> Own.flush(this), left -> { });
+            Phone.syncSoon(this, null);
+        }
     }
 
     private void failed(String address) {
@@ -153,6 +157,14 @@ public class MainActivity extends Activity {
                     share(to);
                     return true;
                 }
+                if ("myhihi".equals(to.getScheme()) && "phone".equals(to.getHost())) {
+                    startActivity(new Intent(MainActivity.this, PhoneActivity.class));
+                    return true;
+                }
+                if ("myhihi".equals(to.getScheme()) && "sync".equals(to.getHost())) {
+                    Phone.syncSoon(MainActivity.this, null);
+                    return true;
+                }
                 String scheme = to.getScheme();             // a link elsewhere opens in the browser
                 if ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme)) {
                     try {
@@ -173,8 +185,12 @@ public class MainActivity extends Activity {
         frame.setOrientation(LinearLayout.VERTICAL);
         frame.setFitsSystemWindows(true);
         frame.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
-        Button bar = button(R.string.boards, this::boards);
-        bar.setAllCaps(false);
+        LinearLayout bar = new LinearLayout(this);
+        for (Button b : new Button[]{button(R.string.boards, this::boards),
+                button(R.string.phone, () -> startActivity(new Intent(this, PhoneActivity.class)))}) {
+            b.setAllCaps(false);
+            bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        }
         frame.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         setContentView(frame);
         web.loadUrl(address);

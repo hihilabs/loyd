@@ -1,7 +1,11 @@
 # My Hi Hi for Android
 
 A window onto **your own** Hi Hi (`deploy/standalone`). It asks for your address once and has
-nothing of hihilabs built in: no account, no tracking, one permission (internet).
+nothing of hihilabs built in: no account, no tracking. It asks for internet, and, only if you
+allow them, your calendar and notifications (the **Phone** button). Reminders, alarms and habits
+ring on the phone itself, set up to a week ahead, so they go off with your server unreachable.
+Android shows an app only your next clock alarm, not the list. Loyd's events go into a calendar
+of their own called My Hi Hi; your other calendars are only read.
 
 Also: share text or a link into it from any app, and **locked boards** (`LOCKED_BOARDS.md` in hihi.labs
 `apps/ideas/` is the contract): notes sealed on the phone that the board server cannot read.
