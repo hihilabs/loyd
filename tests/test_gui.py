@@ -540,3 +540,10 @@ def test_a_read_only_key_offers_nothing_to_write(hihi_key, state):
     hihi_key.can_write = False
     place, _ = gui.Places().add("", hihi_key.url, "hll_key")
     assert gui.get_project(place, 7, OWNER)["can"] == []
+
+
+def test_the_app_download_skips_the_service_worker():
+    with open(os.path.join(gui.STATIC, "sw.js")) as f:
+        sw = f.read()
+    assert "pathname !== '/'" in sw                                   # a proxied download stalls at 99%
+    assert gui.TYPES[".apk"] == "application/vnd.android.package-archive"
