@@ -223,3 +223,6 @@ pre.report, .week .report pre { white-space: pre-wrap; overflow-wrap: anywhere; 
   .row.front { padding: 10px 12px; } .row.front .task { padding: 6px 0; } .task button.tt { min-height: 28px; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .quick.log button { min-height: 40px; }
 }
+.picks { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow: auto; margin: 8px 0; }
+.picks > button { text-align: left; } dialog .pick { display: flex; align-items: baseline; gap: 4px; font-size: 14px; color: var(--text); }
+.pick input { width: auto; margin: 0 4px 0 0; } dialog .quick label { display: flex; align-items: center; gap: 6px; } dialog .quick input { width: 90px; }

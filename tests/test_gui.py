@@ -250,6 +250,40 @@ def test_my_week_page_is_the_owners_alone(owner, viewer):
     assert [d.get("mood") for d in today["days"] if d["day"] == today["today"]] == [4]
 
 
+def test_weather_wizard_is_the_owners_alone(owner, viewer, monkeypatch):
+    import weather
+    import test_weather
+    monkeypatch.delenv("LOYD_WEATHER", raising=False)
+
+    def fake(url, timeout=8):
+        if "overpass" in url:
+            return {"elements": test_weather.AREAS[:2]}
+        if "/elevation?" in url:
+            return {"elevation": [3200.0]}
+        if "geocoding" in url:
+            return {"results": test_weather.PLACES["Denver"]}
+        return test_weather.forecast()
+    monkeypatch.setattr(weather, "_get", fake)
+    st, w = owner.get("/api/weather")
+    assert st == 200 and w["home"] is None and "No places saved yet" in w["brief"]
+    assert viewer.get("/api/weather")[0] == 403
+    assert viewer.post("/api/weather/set", what="find", name="Denver")[0] == 403
+    found = owner.post("/api/weather/set", what="find", name="Denver")[1]["found"]
+    assert found[0]["label"] == "Denver, Colorado, US"
+    home = {k: found[0][k] for k in ("name", "latitude", "longitude", "country", "elevation")}
+    assert owner.post("/api/weather/set", what="home", **home)[1]["units"] == "us"
+    near = owner.post("/api/weather/set", what="near", within=100)[1]["areas"]
+    assert [a["name"] for a in near] == ["Arapahoe Basin", "Copper Mountain"]
+    assert owner.post("/api/weather/set", what="watch", areas="x")[0] == 400
+    assert owner.post("/api/weather/set", what="watch", areas=near[:1])[1]["watching"] == ["Arapahoe Basin"]
+    w = owner.get("/api/weather")[1]
+    assert w["home"]["name"] == "Denver" and [p["name"] for p in w["snow"]] == ["Arapahoe Basin"]
+    assert "Arapahoe Basin (at 10,499 ft)" in w["brief"]
+    assert owner.post("/api/weather/set", what="nope")[0] == 400
+    monkeypatch.setenv("LOYD_WEATHER", "off")
+    assert owner.post("/api/weather/set", what="find", name="Denver")[0] == 503
+
+
 def test_a_viewer_can_leave_a_note_but_not_a_hard_stop(viewer):
     def save(title):
         return viewer.post("/api/tool", place="local", name="create_project_memory",

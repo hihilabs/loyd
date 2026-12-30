@@ -421,6 +421,7 @@ def tick(now=None):
                          ((week - timedelta(days=7)).isoformat(), (week + timedelta(days=7)).isoformat())):
         if localbrain._q("SELECT 1 FROM week_reports LIMIT 1") or not project_id():
             return None                              # nothing at all to say: no report, no ring
+    rep["text"] = _with_week_ahead(rep["text"])
     with localbrain._LOCK:
         con = localbrain._connect()
         try:
@@ -436,6 +437,19 @@ def tick(now=None):
         localbrain.create_project_note(pid, f"Your report for the week of {_date(week)} is ready. Ask Loyd "
                                             "\"how was my week\" to read it.", author="Loyd")
     return rep
+
+
+def _with_week_ahead(text):
+    """The written report gets the coming week's weather before its last line, when places are saved."""
+    try:
+        import weather
+        ahead = weather.week_ahead()
+    except Exception:                                # noqa: BLE001 - the weather never stops a report
+        ahead = ""
+    if not ahead:
+        return text
+    head, _, last = text.rpartition("\n\n")
+    return f"{head}\n\n{ahead}\n\n{last}"
 
 
 def ring():
