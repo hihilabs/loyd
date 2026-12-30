@@ -328,7 +328,7 @@ def hihi_update(tmp_path, exec_says, run_says):
     (stack / "data" / "brain.db").write_bytes(b"x")
     src = open(os.path.join(ROOT, "deploy", "desktop", "hihi")).read()
     funcs = "\n".join(re.search(rf"^{f}\(\) \{{.*?^\}}", src, re.M | re.S).group(0)
-                      for f in ("dc", "dq", "backup_brain", "update_loyd"))
+                      for f in ("dc", "dq", "backup_brain", "get_update", "update_loyd"))
     script = (f'STACK={stack}; LOYD_DIR={tmp_path}; DOCKER=(docker)\n'
               'ok() { echo "OK $*"; }; bad() { echo "BAD $*"; }; warn() { :; }; say() { :; }\n'
               'git() { echo PULLED; }; gpu_refresh() { :; }; warm_up() { :; }; refresh_app() { :; }\n'

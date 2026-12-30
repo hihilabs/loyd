@@ -43,7 +43,10 @@ cd loyd/deploy/standalone && ./up.sh
 
 Then `docker compose exec loyd loyd` to talk to him.
 
-> Everything is on `main`; the `loyd-standalone` testing branch is no longer needed.
+> Hi Hi installs the newest Loyd release (a tag such as `v0.1.0`), and **Update** moves it to
+> the next release once there is one. To follow `main` instead, with every change as it lands,
+> put `HIHI_BRANCH=main` before `bash` (Ubuntu), run `$env:HIHI_BRANCH='main'` first (Windows),
+> or `git clone` without `-b`. A copy installed before releases existed stays on `main`.
 
 ## The first click
 

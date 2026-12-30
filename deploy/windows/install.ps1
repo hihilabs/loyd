@@ -2,15 +2,17 @@
 # Needs Docker Desktop (Hi Hi offers to install it). No admin rights needed for this step.
 #
 #   irm https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/windows/install.ps1 | iex
-#   $env:HIHI_BRANCH='<branch>'; irm .../<branch>/deploy/windows/install.ps1 | iex   (a test branch)
+#   Runs the newest Loyd release. To follow a branch instead (main, or a test branch):
+#   $env:HIHI_BRANCH='<branch>'; irm .../<branch>/deploy/windows/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
-$Branch = if ($env:HIHI_BRANCH) { $env:HIHI_BRANCH } else { 'main' }
+$Branch = if ($env:HIHI_BRANCH) { $env:HIHI_BRANCH } else { 'release' }
+$From = if ($Branch -eq 'release') { 'main' } else { $Branch }    # where the launcher itself comes from
 $HiHome = Join-Path $env:LOCALAPPDATA 'HiHi'
 New-Item -ItemType Directory -Force -Path $HiHome | Out-Null
 Set-Content -Path (Join-Path $HiHome 'branch.txt') -Value $Branch
 
 $script = Join-Path $HiHome 'hihi.ps1'
-Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/hihilabs/loyd/$Branch/deploy/windows/hihi.ps1" -OutFile $script
+Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/hihilabs/loyd/$From/deploy/windows/hihi.ps1" -OutFile $script
 
 $shell = New-Object -ComObject WScript.Shell
 $places = @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))

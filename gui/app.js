@@ -657,7 +657,12 @@ async function check() {
 
 // ── the line you type on ─────────────────────────────────────────────────────
 const input = $('input');
-function grow() { input.style.height = 'auto'; input.style.height = input.scrollHeight + 2 + 'px'; suggest(); }
+function grow() {
+  input.style.height = 'auto';
+  // Hidden (another phone screen is showing) it measures 0: leave it at its natural size.
+  if (input.scrollHeight) input.style.height = input.scrollHeight + 2 + 'px';
+  suggest();
+}
 
 async function submit() {
   const s = cur;
@@ -1122,7 +1127,7 @@ async function showMemory(note = '') {
 $('show-memory').addEventListener('click', () => showMemory());
 
 // ── phone screens ────────────────────────────────────────────────────────────
-function show(view) { document.body.dataset.view = view; }
+function show(view) { document.body.dataset.view = view; if (view === 'term') grow(); }
 for (const b of $('views').children) b.addEventListener('click', () => show(b.dataset.view));
 
 // ── go ───────────────────────────────────────────────────────────────────────

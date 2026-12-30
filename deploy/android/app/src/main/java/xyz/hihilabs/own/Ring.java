@@ -36,6 +36,9 @@ public class Ring extends BroadcastReceiver {
         return PendingIntent.getBroadcast(c, 0, in, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    /** Tick it off, from a notification or the home screen widget. */
+    static PendingIntent done(Context c, JSONObject ring) { return intent(c, DONE, ring); }
+
     private static long millis(JSONObject ring) {
         try {
             return LocalDateTime.parse(ring.optString("at"), Phone.WHEN).atZone(ZoneId.systemDefault())
@@ -82,6 +85,23 @@ public class Ring extends BroadcastReceiver {
             } catch (SecurityException e) {                 // exact alarms switched off: a bit late is better than never
                 alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, fire);
             }
+        }
+    }
+
+    /** Shows the tick on the widget straight away. */
+    private static void ticked(Context c, int id) {
+        try {
+            JSONObject t = new JSONObject(Phone.prefs(c).getString("today", "{}"));
+            JSONArray habits = t.optJSONArray("habits");
+            for (int i = 0; habits != null && i < habits.length(); i++) {
+                JSONObject h = habits.getJSONObject(i);
+                if (h.optInt("id") == id && !h.optBoolean("done"))
+                    h.put("done", true).put("streak", h.optInt("streak") + 1);
+            }
+            Phone.prefs(c).edit().putString("today", t.toString()).commit();
+            TodayWidget.refresh(c);
+        } catch (JSONException ignored) {
+            // our own JSON
         }
     }
 
@@ -152,6 +172,7 @@ public class Ring extends BroadcastReceiver {
                 Phone.queue(c, new JSONObject().put("what", "done").put("id", r.optInt("id")).put("day", r.optString("day")));
                 forget(c, r.optString("key"), null);
                 c.getSystemService(AlarmManager.class).cancel(intent(c, RING, r));
+                ticked(c, r.optInt("id"));
             } else {
                 LocalDateTime at = LocalDateTime.now().plusMinutes("alarm".equals(r.optString("kind")) ? 10 : 60);
                 String until = at.format(Phone.WHEN);

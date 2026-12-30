@@ -10,7 +10,7 @@ $HiHome  = Join-Path $env:LOCALAPPDATA 'HiHi'
 $LoydDir = Join-Path $HiHome 'loyd'
 $Stack   = Join-Path $LoydDir 'deploy\standalone'
 $EnvFile = Join-Path $Stack '.env'
-$Branch  = 'main'
+$Branch  = 'release'     # the newest release tag; 'main' or another branch to follow that instead
 $BranchFile = Join-Path $HiHome 'branch.txt'
 if (Test-Path $BranchFile) { $Branch = (Get-Content $BranchFile -Raw).Trim() }
 if ($env:HIHI_BRANCH) { $Branch = $env:HIHI_BRANCH }
@@ -81,13 +81,29 @@ function Need-Docker {
   return $true
 }
 
+function Get-NewestRelease {
+  # The newest release tag (v1.2 or v1.2.3), or $null. Release candidates and other tags are left out.
+  try { $tags = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/hihilabs/loyd/tags?per_page=100' }
+  catch { return $null }
+  $v = @($tags | Where-Object { $_.name -match '^v\d+\.\d+(\.\d+)?$' } |
+         Sort-Object { [version]($_.name.Substring(1)) } -Descending)
+  if ($v.Count) { return $v[0].name }
+  return $null
+}
+
 function Get-LoydCode {
-  # Downloads the branch as a zip: no git needed. Keeps .env, data, models and ssh.
+  # Downloads a release (or the branch) as a zip: no git needed. Keeps .env, data, models and ssh.
   $zip = Join-Path $env:TEMP 'hihi-loyd.zip'
   $tmp = Join-Path $env:TEMP 'hihi-loyd'
-  Say "Getting Loyd ($Branch)..."
+  $ref = "refs/heads/$Branch"; $name = $Branch
+  if ($Branch -eq 'release') {
+    $name = Get-NewestRelease
+    if (-not $name) { $name = 'main'; $ref = 'refs/heads/main'; Warn "Couldn't find a Loyd release, so this is main." }
+    else { $ref = "refs/tags/$name" }
+  }
+  Say "Getting Loyd ($name)..."
   try {
-    Invoke-WebRequest -UseBasicParsing -Uri "https://codeload.github.com/hihilabs/loyd/zip/refs/heads/$Branch" -OutFile $zip
+    Invoke-WebRequest -UseBasicParsing -Uri "https://codeload.github.com/hihilabs/loyd/zip/$ref" -OutFile $zip
   } catch { Bad "Couldn't download Loyd: $($_.Exception.Message)"; return $false }
   if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
   Expand-Archive -Path $zip -DestinationPath $tmp -Force

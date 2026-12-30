@@ -245,7 +245,17 @@ def sync(body):
         _setting("phone_calendar", "")
     _setting("next_alarm", str(body.get("next_alarm") or "")[:16])
     _setting("phone_synced", time.time())
-    return {"rings": rings(), "events": own_events()}
+    return {"rings": rings(), "events": own_events(), "today": today()}
+
+
+def today():
+    """What the home screen widget shows: the next thing, one task, and today's habits."""
+    nxt = assistant.what_next()
+    habits = [{"id": r["id"], "text": r["text"], "streak": r["streak"], "done": r["done_today"],
+               "day": assistant.now().date().isoformat()}
+              for r in list_reminders()["reminders"] if r["kind"] == "habit"]
+    return {"event": nxt["next_event"], "task": nxt["one_task"], "reminder": nxt["next_reminder"],
+            "habits": habits[:4]}
 
 
 # ── plain sentences, without the model ───────────────────────────────────────
