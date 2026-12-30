@@ -109,3 +109,14 @@ def test_no_executor(ollama):
     o = ollama([_call("ops_memory")])
     a = LoydAgent(ollama_url=o.url)
     assert "no tool executor" in a.run("q") and a.last_outcome == "no_executor"
+
+
+def test_a_huge_answer_is_cut_to_fit_the_window(ollama):
+    o = ollama([{"content": '{"name": "read_file", "arguments": {"path": "/big"}}'}, {"content": "done"}])
+    seen = []
+    a = LoydAgent(ollama_url=o.url, execute=lambda n, args: "x" * 100000, num_ctx=16384,
+                  on_event=lambda kind, data: seen.append((kind, data)))
+    assert a.run("q") == "done"
+    shown = o.requests[-1]["messages"][-1]["content"]
+    assert len(shown) < 17000 and "more characters cut so this fits" in shown
+    assert [len(d["result"]) for k, d in seen if k == "tool_result"] == [100000]   # the person sees it all

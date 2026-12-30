@@ -119,3 +119,22 @@ def test_the_chat_line_is_its_own_verb_and_never_a_tool(tmp_path):
     with pytest.raises(RuntimeError):
         hihibrain.chats("load", {}, ["/nonexistent/door", "mcp"])
     assert not [n for n in hihibrain.ALLOWED if "chat" in n]
+
+
+def test_the_local_model_gets_a_short_project_list():
+    rows = [{"id": i, "name": f"P{i}", "url": f"https://x/{i}", "client": "C" if i % 2 else "", "status": st,
+             "parent_id": 50 if i > 1 else None, "hourly_rate": 150.0, "total_hours": 3.5, "unbilled_hours": 3.5,
+             "tasks_total": 9, "tasks_todo": 4, "tasks_doing": 1, "tasks_blocked": 2, "tasks_archived": 2}
+            for i, st in enumerate(["active"] * 30 + ["archived"] * 60 + ["paused"])]
+    full = json.dumps({"projects": rows})
+    short = hihibrain.for_small_model("list_projects", {}, full)
+    assert len(short) < len(full) / 8
+    lines = short.splitlines()
+    assert lines[0].startswith("31 projects (active and paused; 60 done or archived left out")
+    assert lines[1] == "0 | P0 | - | 4, 1, 2 | -" and lines[-1].endswith("| paused")
+    assert "150" not in short and "https" not in short                       # no rates, hours or links
+    asked = hihibrain.for_small_model("list_projects", {"status": "archived"}, json.dumps({"projects": rows[30:90]}))
+    assert asked.startswith("60 projects.")
+    for same in ("ERROR: hihilabs refused the call", "not json", '{"other": 1}'):
+        assert hihibrain.for_small_model("list_projects", {}, same) == same
+    assert hihibrain.for_small_model("project_brief", {}, full) == full
