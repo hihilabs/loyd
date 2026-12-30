@@ -89,6 +89,9 @@ final class Phone {
             JSONObject got = new JSONObject(reply.body);
             Ring.set(c, got.getJSONArray("rings"));
             if (calendarAllowed(c)) write(c, got.getJSONArray("events"));
+            JSONObject today = got.optJSONObject("today");
+            if (today != null) prefs(c).edit().putString("today", today.toString()).commit();
+            TodayWidget.refresh(c);
             return say(c, "Up to date at " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".");
         } catch (Exception e) {
             return say(c, "Couldn't reach your Hi Hi. What is already set still rings.");

@@ -92,3 +92,14 @@ def test_the_window_takes_a_reminder_without_the_model(r, monkeypatch):
     chat.run(gui.Local(), None, "remind me to stretch at 3pm", [])
     chat.close()
     assert said == [{"kind": "answer", "text": "Reminder 1: “Stretch”, Tuesday 15:00."}]
+
+
+def test_the_widget_gets_today(r):
+    import assistant
+    hid = r.set_reminder("Stretch", "2027-01-05 21:00", kind="habit")["set"]
+    r.set_reminder("Call", "2027-01-05 13:00")
+    assistant.add_event("Dentist", "2027-01-05 15:00")
+    r.done_reminder(hid)
+    t = r.sync({})["today"]
+    assert t["event"]["title"] == "Dentist" and t["reminder"]["text"] == "Call"
+    assert t["habits"] == [{"id": hid, "text": "Stretch", "streak": 1, "done": True, "day": "2027-01-05"}]

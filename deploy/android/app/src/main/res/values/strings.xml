@@ -17,4 +17,8 @@
     <string name="phone_working">Updating…</string>
     <string name="phone_cal_on">Calendar: connected.</string>
     <string name="phone_cal_off">Calendar: not allowed yet. If Android stops asking, allow it in the app\'s settings.</string>
+    <string name="w_head">Hi Hi · next</string>
+    <string name="w_free">Nothing on the calendar today</string>
+    <string name="w_no_task">No open tasks</string>
+    <string name="w_about">What\'s next, one task, and your habits to tick off</string>
 </resources>
