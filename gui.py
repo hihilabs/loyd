@@ -82,6 +82,7 @@ import hihibrain                                   # noqa: E402
 import ideas                                       # noqa: E402
 import localbrain                                  # noqa: E402
 import myweek                                      # noqa: E402
+import rooms                                       # noqa: E402
 import tools                                       # noqa: E402
 from loyd_core import LoydAgent, build_system      # noqa: E402
 
@@ -1741,6 +1742,23 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"ok": True})
 
     # phones
+    def room(self, q, ident):
+        """A project's room: the locked board it points at, and what the server knows without a key."""
+        if not localbrain.enabled():
+            return self._send({"room": None, "rooms": False})
+        self._send({"room": self._ideas(ident, lambda: rooms.get(q.get("place"), q.get("id")), False), "rooms": True})
+
+    def room_set(self, b, ident):
+        """Tie a locked board to a project as its room (My Hi Hi makes the board, then says which)."""
+        if b.get("board"):
+            got = self._ideas(ident, lambda: rooms.tie(b.get("place"), b.get("id"), b.get("board"), b.get("name"),
+                                                         f"gui:{ident['user']}"))
+            audit.record(f"gui:{ident['user']}", "room_tie", {"place": b.get("place"), "project": b.get("id")}, "ok", 0, 0, False)
+        else:
+            got = self._ideas(ident, lambda: rooms.untie(b.get("place"), b.get("id")))
+            audit.record(f"gui:{ident['user']}", "room_untie", {"place": b.get("place"), "project": b.get("id")}, "ok", 0, 0, False)
+        self._send({"room": got})
+
     def board_code(self, _b, ident):
         """A one-time code that pairs My Hi Hi's locked boards with this Hi Hi."""
         self._operator(ident)
@@ -1856,12 +1874,12 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
         "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
         "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain,
-        "/api/task": Handler.task, "/api/week": Handler.week}
+        "/api/task": Handler.task, "/api/week": Handler.week, "/api/room": Handler.room}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
          "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
-         "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
+         "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log, "/api/room": Handler.room_set,
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
          "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
          "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove,

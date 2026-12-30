@@ -28,6 +28,8 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
     private static final String KEY = "address";
     static final String CHANGE = "change";              // PhoneActivity's "Change address"
+    // Coming back from Locked boards: a room was made for a project, or a project is to be opened.
+    static final String ROOM_MADE = "room_made", OPEN = "open_project", PLACE = "place", ID = "id", NAME = "name";
     private WebView web;
 
     @Override
@@ -42,6 +44,11 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent in) {
         super.onNewIntent(in);
         if (in.getBooleanExtra(CHANGE, false)) ask(getPreferences(MODE_PRIVATE).getString(KEY, ""));
+        String place = in.getStringExtra(PLACE), id = in.getStringExtra(ID), name = in.getStringExtra(NAME);
+        if (place != null && id != null && web != null) {
+            if (in.getStringExtra(ROOM_MADE) != null) call("roomMade", place, id, in.getStringExtra(ROOM_MADE), name);
+            else if (in.getBooleanExtra(OPEN, false)) call("openProject", place, id, name);
+        }
         link(in);
     }
 
@@ -81,6 +88,24 @@ public class MainActivity extends Activity {
             l.pair(address, boards, Build.MODEL);
             return getString(R.string.link_boards_done);
         }, said -> Toast.makeText(this, said, Toast.LENGTH_LONG).show());
+    }
+
+    /** Calls one of the window's own functions; every value goes in as a quoted string. */
+    private void call(String fn, String... values) {
+        StringBuilder js = new StringBuilder("window.").append(fn).append(" && window.").append(fn).append("(");
+        for (int i = 0; i < values.length; i++)
+            js.append(i == 0 ? "" : ",").append(org.json.JSONObject.quote(values[i] == null ? "" : values[i]));
+        web.evaluateJavascript(js.append(")").toString(), null);
+    }
+
+    /** myhihi://room?b=<board> opens a project's room; ?new=1 makes one. Both name the project. */
+    private void room(Uri to) {
+        Intent go = new Intent(this, BoardsActivity.class)
+                .putExtra(BoardsActivity.ROOM, to.getQueryParameter("b"))
+                .putExtra(BoardsActivity.NEW_ROOM, "1".equals(to.getQueryParameter("new")))
+                .putExtra(PLACE, to.getQueryParameter("place")).putExtra(ID, to.getQueryParameter("id"))
+                .putExtra(NAME, to.getQueryParameter("name"));
+        startActivity(go);
     }
 
     /** "host:port" or a full address -> "https://host:port/", or null. Plain http is refused. */
@@ -208,6 +233,10 @@ public class MainActivity extends Activity {
                 if (same(to, home)) return false;
                 if ("myhihi".equals(to.getScheme()) && "share".equals(to.getHost())) {
                     share(to);
+                    return true;
+                }
+                if ("myhihi".equals(to.getScheme()) && "room".equals(to.getHost())) {
+                    room(to);
                     return true;
                 }
                 if ("myhihi".equals(to.getScheme()) && "phone".equals(to.getHost())) {

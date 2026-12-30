@@ -730,6 +730,25 @@ final class Locked {
         return out;
     }
 
+    /** A project this board is the room of, as {place, project, name}, or null. Asked of the board
+     * server each time, remembered for when there is no signal; a server without rooms has none. */
+    JSONObject roomOf(String board) throws Exception {
+        try {
+            JSONObject all = new JSONObject();
+            JSONArray rows = api("GET", "rooms", null).getJSONArray("rooms");
+            for (int i = 0; i < rows.length(); i++) all.put(rows.getJSONObject(i).getString("board"), rows.getJSONObject(i));
+            s.put("rooms", all);
+            save();
+        } catch (Refused e) {
+            if (e.status == 401) throw e;
+            if (e.status == 404) s.remove("rooms");           // a board server that has no rooms
+        } catch (java.io.IOException e) {
+            // no signal: what was known last time
+        }
+        JSONObject all = s.optJSONObject("rooms");
+        return all == null ? null : all.optJSONObject(board);
+    }
+
     /** Search happens here: the server cannot read any of it. */
     List<Item> search(String words) throws Exception {
         String q = words.trim().toLowerCase(java.util.Locale.ROOT);

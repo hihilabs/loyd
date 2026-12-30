@@ -773,12 +773,16 @@ async function refreshProject(s, quiet = false) {
   s.infoAt = Date.now();
   const no = s.infoNo = (s.infoNo || 0) + 1;                 // a slow answer never covers a newer one
   let info, bad = '';
+  const room = api('room' + q({ place: s.place, id: s.project })).catch(() => null);   // its room, if it has one
   try { info = await api('project' + q({ place: s.place, id: s.project })); }
   catch (x) { bad = x.message; }
+  const r = await room;
   if (no !== s.infoNo) return;
   if (info) s.info = info;
+  if (r) s.room = r;
   s.infoErr = bad;
-  if (!quiet || JSON.stringify([s.info, s.infoErr]) !== was) { drawFront(s); if (s === cur) drawDetail(); }
+  if (!quiet || JSON.stringify([s.info, s.infoErr]) !== was || JSON.stringify(r) !== s.roomWas) { drawFront(s); if (s === cur) drawDetail(); }
+  s.roomWas = JSON.stringify(r);
 }
 
 // ── a project's front page, at the top of its terminal ───────────────────────
@@ -817,6 +821,7 @@ function drawFront(s) {
     !left.length && el('p', { class: 'meta' }, done ? `All ${done} done. Nice.` : 'Nothing to do here yet.'),
     h ? el('p', { class: 'stands' }, el('span', { class: 'meta' }, `Where it stands, ${h.agent} ${h.date}: `), h.next ? clip(h.next, 220) : h.title)
       : note && el('p', { class: 'stands' }, el('span', { class: 'meta' }, `Latest note${note.date ? ', ' + note.date : ''}: `), clip(note.text.split('\n')[0], 180)),
+    roomBlock(s),
     i.gaps.length > 0 && el('p', { class: 'meta' }, `${i.gaps.length} thing${i.gaps.length > 1 ? 's' : ''} waiting on a person.`),
     el('div', { class: 'quick' },
       week && chip('How was my week?', 'How was my week?'),
@@ -831,6 +836,40 @@ function drawFront(s) {
   if (sc.lastElementChild === f) sc.scrollTop = 0;          // nothing said yet: read it from the top
   else if (low) sc.scrollTop = sc.scrollHeight;
 }
+
+// The project's room: a locked board for talk, hot links and (later) files and buttons, shared with
+// friends. Sealed on each phone, so the window shows only what the server knows without a key.
+const roomLink = (s, what) => 'myhihi://room?' + new URLSearchParams({ ...what, place: s.place, id: String(s.project), name: s.title });
+function roomBlock(s) {
+  const got = s.room;
+  if (!got || !got.rooms || isWeek(s)) return null;
+  const r = got.room;
+  if (!r) {
+    if (inApp && me.operator) return el('div', { class: 'quick' },
+      el('button', { type: 'button', title: 'A locked board for this project: talk, hot links, and later files and buttons', onclick: () => { location.href = roomLink(s, { new: '1' }); } }, 'Make a room'));
+    return me.operator ? el('p', { class: 'meta' }, 'No room yet. Make one in My Hi Hi on your phone, to talk it over with friends and keep its links in one place.') : null;
+  }
+  const tally = [`${r.notes} note${r.notes === 1 ? '' : 's'}`, `${r.people} ${r.people === 1 ? 'person' : 'people'}`, r.last && `last ${r.last}`].filter(Boolean).join(' · ');
+  const unlink = me.operator && el('button', { type: 'button', class: 'linkish', onclick: async e => {
+    const b = e.currentTarget;
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: the board stays, it just stops being this project\'s room'; return; }
+    try { await api('room', { place: s.place, id: String(s.project) }); s.room = { ...got, room: null }; drawFront(s); }
+    catch (x) { b.textContent = x.message; }
+  } }, 'Unlink');
+  return el('div', { class: 'room' },
+    el('p', { class: 'stands' }, el('span', { class: 'meta' }, 'Room: '), tally),
+    inApp ? el('div', { class: 'quick' }, el('button', { type: 'button', onclick: () => { location.href = roomLink(s, { b: r.board }); } }, 'Open the room'), unlink)
+      : el('p', { class: 'meta' }, 'Sealed, so it opens in My Hi Hi on your phone for now. ', unlink));
+}
+// My Hi Hi made a room for a project, or wants a project open: the app calls these when it comes back.
+window.roomMade = async (place, id, board, name) => {
+  const s = [...sessions.values()].find(x => x.place === place && String(x.project) === String(id));
+  try {
+    const r = await api('room', { place, id: String(id), board, name });
+    if (s) { s.room = { rooms: true, room: r.room }; drawFront(s); }
+  } catch (x) { if (s) row(s, 'bad', `The room was made, but tying it to ${name} failed: ${x.message}`); }
+};
+window.openProject = (place, id, name) => { if (places.get(place)) { open(place, { id: Number(id) || id, name }); show('term'); } };
 
 // One task: its box opens the task, so it shows what it is for and what can be done with it.
 function taskRow(s, t, can, short = false) {

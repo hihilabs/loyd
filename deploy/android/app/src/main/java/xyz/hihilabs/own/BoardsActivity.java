@@ -16,13 +16,58 @@ import java.util.List;
  * room, with hot links at the top and talk with replies. */
 public class BoardsActivity extends Screen {
     private static final String LIST = "list", BOARD = "board";
+    static final String ROOM = "room", NEW_ROOM = "new_room";
     private String at = LIST, board;
+    // Opened from a project's front page: its room, or a room to make. Used once, on the first screen.
+    private String roomBoard, place, project, projectName;
+    private boolean newRoom;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Intent in = getIntent();
+        roomBoard = in.getStringExtra(ROOM);
+        newRoom = in.getBooleanExtra(NEW_ROOM, false);
+        place = in.getStringExtra(MainActivity.PLACE);
+        project = in.getStringExtra(MainActivity.ID);
+        projectName = in.getStringExtra(MainActivity.NAME);
+        if (place == null || project == null) newRoom = false;
         page("Locked boards");
         start();
+    }
+
+    /** The first screen once the boards are open: a project's room if one was asked for, else the list. */
+    private void first() {
+        String b = roomBoard;
+        boolean make = newRoom;
+        roomBoard = null;
+        newRoom = false;
+        if (make) makeRoom();
+        else if (b != null) open(b);
+        else list();
+    }
+
+    /** A room for a project is a new locked board on your own Hi Hi, tied to the project there. */
+    private void makeRoom() {
+        at = BOARD;
+        App.run(this, () -> locked().server(), server -> {
+            String home = Own.address(this);
+            String name = projectName == null || projectName.trim().isEmpty() ? "Project room" : projectName.trim();
+            page("A room for " + name);
+            if (home == null || !home.equals(server)) {
+                say("Rooms live on your own Hi Hi, and your locked boards are on " + Uri.parse(server).getHost()
+                        + ". Pair Locked boards with your own Hi Hi first (Use my own Hi Hi).", 15);
+                button("Back", this::list);
+                return;
+            }
+            say("A locked board for " + name + ": talk it over, keep its hot links in one place, and add friends. "
+                    + "Sealed on each phone, so not even your Hi Hi can read it. Your tasks stay where they are.", 15);
+            button("Make the room", () -> App.run(this, () -> locked().createBoard(name), id ->
+                    startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            .putExtra(MainActivity.ROOM_MADE, id).putExtra(MainActivity.PLACE, place)
+                            .putExtra(MainActivity.ID, project).putExtra(MainActivity.NAME, name))));
+            button("Not now", this::list);
+        });
     }
 
     private Locked locked() throws Exception { return App.locked(this); }
@@ -38,7 +83,7 @@ public class BoardsActivity extends Screen {
             if (step == 0) pairScreen();
             else if (step == 1) newKeysScreen();
             else if (step == 2) restoreScreen();
-            else sync(this::list);
+            else sync(this::first);
         }, this::pairScreen);
     }
 
@@ -83,7 +128,7 @@ public class BoardsActivity extends Screen {
         say("Write it down and keep it away from this phone.", 15);
         button("I have written it down", () -> {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            sync(this::list);
+            sync(this::first);
         });
     }
 
@@ -96,7 +141,7 @@ public class BoardsActivity extends Screen {
             App.run(this, () -> {
                 locked().restore(typed);
                 return true;
-            }, ok -> sync(this::list));
+            }, ok -> sync(this::first));
         });
         button("I lost the code", () -> confirm("Start over with new keys? What you wrote on locked boards "
                 + "before can no longer be opened by you.", "Start over",
@@ -185,13 +230,19 @@ public class BoardsActivity extends Screen {
             for (Locked.Board b : l.boards()) if (b.id.equals(id)) found = b;
             if (found == null) throw new Locked.Refused("That board isn't there any more.", 404);
             int on = l.waitingOn(id);
-            return new Object[]{found, room, names, on == 0 ? null : l.person(on)};
+            return new Object[]{found, room, names, on == 0 ? null : l.person(on), l.roomOf(id)};
         }, got -> {
             Locked.Board b = (Locked.Board) got[0];
             Locked.Room room = (Locked.Room) got[1];
             @SuppressWarnings("unchecked") java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[2];
             Locked.Person check = (Locked.Person) got[3];
+            org.json.JSONObject of = (org.json.JSONObject) got[4];
             page(b.name);
+            if (of != null) button("Open the project: " + of.optString("name"), () -> {
+                startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        .putExtra(MainActivity.OPEN, true).putExtra(MainActivity.PLACE, of.optString("place"))
+                        .putExtra(MainActivity.ID, of.optString("project")).putExtra(MainActivity.NAME, of.optString("name")));
+            });
             if (b.needsKey && check != null) {
                 say("To open this board, compare codes with " + check.name + " first.", 15);
                 button("Check " + check.name, () -> verify(check));

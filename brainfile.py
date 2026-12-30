@@ -132,6 +132,15 @@ CREATE TABLE IF NOT EXISTS week_reports (week TEXT PRIMARY KEY, text TEXT NOT NU
 """
 
 
+# Version 4 (2026-12-30): project rooms. A project points at one locked board on this Loyd, its
+# room. Only the pointer lives here, with the project's name for the phone's "Open the project";
+# what is said in the room stays sealed in board_items.
+V4 = """
+CREATE TABLE IF NOT EXISTS project_rooms (place TEXT NOT NULL, project TEXT NOT NULL, board TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL DEFAULT '', set_by TEXT NOT NULL DEFAULT '', created REAL, PRIMARY KEY (place, project));
+"""
+
+
 def _my_week_for_old_files(con, _sql):
     if con.execute("SELECT COUNT(*) FROM projects").fetchone()[0]:
         import myweek
@@ -145,6 +154,7 @@ STEPS = [
                         "chats, ideas, calendar, settings, reminders, phone calendar"),
     (V2, None, "locked boards this Loyd serves: people, phones, public keys, boards, sealed notes"),
     (V3, _my_week_for_old_files, "the weekly report: numbers by day, written reports, the My week project"),
+    (V4, None, "project rooms: which locked board is each project's room"),
 ]
 LATEST = len(STEPS)
 
