@@ -226,6 +226,30 @@ def test_local_projects_and_tasks(owner):
     assert owner.get("/api/project?place=local&id=x")[0] == 400
 
 
+def test_a_task_opens_with_what_it_is_for(owner, viewer):
+    week = owner.get("/api/me")[1]["week"]
+    task = owner.get(f"/api/project?place=local&id={week}")[1]["tasks"][1]
+    st, t = owner.get(f"/api/task?place=local&id={task['id']}")
+    assert st == 200 and t["title"] == task["title"] == "Allow health data in My Hi Hi"
+    assert "Health Connect" in t["about"] and t["status"] == "todo"
+    assert viewer.get(f"/api/task?place=local&id={task['id']}")[1]["about"] == t["about"]   # a task is no secret
+    assert owner.get("/api/task?place=local&id=999")[0] == 502
+    assert owner.get("/api/task?place=local&id=x")[0] == 400
+
+
+def test_my_week_page_is_the_owners_alone(owner, viewer):
+    me = owner.get("/api/me")[1]
+    assert me["week"] and viewer.get("/api/me")[1]["week"] is None
+    st, g = owner.get("/api/week")
+    assert st == 200 and g["project_id"] == me["week"] and len(g["days"]) == 7 and len(g["unlock"]) == 4
+    assert viewer.get("/api/week")[0] == 403
+    assert viewer.post("/api/week/log", what="mood", value=4)[0] == 403
+    assert owner.post("/api/week/log", what="mood", value=9)[0] == 400
+    assert owner.post("/api/week/log", what="mood", value=4)[1]["value"] == 4
+    today = owner.get("/api/week")[1]
+    assert [d.get("mood") for d in today["days"] if d["day"] == today["today"]] == [4]
+
+
 def test_a_viewer_can_leave_a_note_but_not_a_hard_stop(viewer):
     def save(title):
         return viewer.post("/api/tool", place="local", name="create_project_memory",
@@ -414,6 +438,27 @@ def test_a_phone_gets_an_address_only_over_https(owner, viewer):
     r = owner.post("/api/phone")[1]
     assert r["url"] == "https://box.ts.net:8849"
     assert Window(owner.port).post("/api/login", code=r["code"])[0] == 200
+
+
+def test_one_scan_carries_the_app_its_own_sign_in_and_a_boards_code(owner):
+    """The phone code's link: #c for a browser, #a for the My Hi Hi app (each works once), #b for boards."""
+    gui.save_url("https://box.ts.net:8849/")
+    seen = {}
+    real = gui.qr_image
+    gui.qr_image = lambda text: seen.setdefault("link", text)
+    try:
+        r = owner.post("/api/phone")[1]
+    finally:
+        gui.qr_image = real
+    from urllib.parse import parse_qs, urlsplit
+    link = urlsplit(seen["link"])
+    assert link.scheme == "https" and link.netloc == "box.ts.net:8849"
+    got = {k: v[0] for k, v in parse_qs(link.fragment).items()}
+    assert got["c"] == r["code"] and got["a"] != got["c"] and r["boards"] is True
+    assert re.fullmatch(r"[A-Z0-9]{4}(-[A-Z0-9]{4}){3}", got["b"])
+    assert Window(owner.port).post("/api/login", code=got["a"])[0] == 200
+    assert Window(owner.port).post("/api/login", code=got["c"])[0] == 200
+    assert Window(owner.port).post("/api/login", code=got["a"])[0] == 401
 
 
 def test_the_phone_can_install_it():

@@ -181,3 +181,41 @@ def test_forget_asks_the_operator_first(tmp_path):
     out = subprocess.run([sys.executable, "-c", "import tools; print(tools.needs_confirm('forget_my_numbers', {}),"
                           " tools.needs_confirm('my_week', {}))"], cwd=root, env=env, capture_output=True, text=True)
     assert out.stdout.split() == ["True", "False"], out.stderr[-500:]
+
+
+def test_the_my_week_page_shows_each_day_and_what_is_still_locked(w):
+    w._setting("myweek_since", "2027-01-04")                 # a Loyd started this week: no empty nudge
+    g = w.glance()                                            # Tuesday 5 Jan, nothing from a phone yet
+    assert g["project_id"] == w.project_id() and g["week"] == "2027-01-04" and g["today"] == "2027-01-05"
+    assert [d["day"] for d in g["days"]] == [f"2027-01-{n:02d}" for n in range(4, 11)]
+    assert g["days"][0] == {"day": "2027-01-04"} and g["last"] is None
+    assert g["next_report"] == "Mon 11 Jan at 8:00"
+    assert [(u["key"], u["done"]) for u in g["unlock"]] == [("phone", False), ("health", False), ("screen", False),
+                                                           ("report", False)]
+    assert "Install My Hi Hi" in g["unlock"][0]["text"] and "Mon 11 Jan" in g["unlock"][3]["text"]
+
+    w.take({"device": device(usage=False, screen=[{"day": "2027-01-04", "minutes": 95}]),
+            "health": {"status": "ok", "allowed": ["steps"], "days": days(date(2027, 1, 4), 2, steps=4200)}})
+    w.log_day("mood", 4)
+    g = w.glance()
+    assert g["days"][0] == {"day": "2027-01-04", "steps": 4200, "screen_minutes": 95}
+    assert g["days"][1] == {"day": "2027-01-05", "steps": 4200, "mood": 4, "battery_low": 54}
+    assert g["numbers"]["steps_a_day"] == 4200 and g["apps"] == ["Chrome", "Maps"]
+    phone, health, screen, _ = g["unlock"]
+    assert phone["done"] and "Pixel 8" in phone["text"] and phone["seen"]
+    assert health["done"] and "steps" in health["text"] and "need a watch" in health["text"]
+    assert not screen["done"] and "Allow restricted settings" in screen["text"]
+    w.take({"health": {"status": "old_android"}})
+    assert w.glance()["unlock"][1]["never"] is True
+
+
+def test_the_my_week_page_carries_the_newest_report(w):
+    w._setting("myweek_since", "2027-01-04")
+    w.take({"health": {"status": "ok", "days": days(date(2027, 1, 4), 3, steps=6000)}})
+    CLOCK["now"] = datetime(2027, 1, 11, 7, 30)               # Monday, before the report is written
+    assert w.glance()["next_report"] == "Mon 11 Jan at 8:00"
+    CLOCK["now"] = datetime(2027, 1, 11, 9, 0)
+    g = w.glance()                                            # opening the page writes a report that is due
+    assert g["last"]["week"] == "2027-01-04" and "6,000 a day" in g["last"]["text"]
+    assert g["unlock"][3]["done"] and g["next_report"] == "Mon 18 Jan at 8:00"
+    assert g["week"] == "2027-01-11" and not any(len(d) > 1 for d in g["days"])

@@ -193,3 +193,36 @@ dialog img { display: block; width: min(260px, 70vw); margin: 4px auto; border-r
 @media (prefers-reduced-motion: reduce) { .proj.moved .ct { animation: none; } }
 @media (max-width: 760px) { .branch .fold { width: 40px; min-height: 44px; } }
 #dialog .code { font-size: 22px; letter-spacing: 2px; user-select: all; }
+
+/* a project's front page, at the top of its terminal */
+.row.front { white-space: normal; max-width: 72ch; border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; background: var(--pane); margin-bottom: 16px; }
+.row.front > * + * { margin-top: 8px; }
+.front-head b { color: var(--text); font-size: 15px; } .row.front .desc { color: var(--soft); }
+.front-label { margin-top: 12px !important; text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
+.row.front .task { padding: 2px 0; margin-top: 2px; } .row.front .stands { color: var(--soft); }
+.row.front .quick { margin-top: 12px; }
+.task button.tt { border: 0; padding: 0; text-align: left; color: var(--text); background: none; border-radius: 0; }
+.task button.tt:hover { color: var(--pink); } .task button.st { cursor: pointer; }
+button.linkish { border: 0; padding: 0 2px; color: var(--blue); background: none; }
+#dialog .about { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
+
+/* My week: day by day, from the numbers alone */
+.week > * + * { margin-top: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+.tile { background: var(--raise); border-radius: 6px; padding: 8px 10px 6px; display: grid; }
+.tile b { font-size: 16px; color: var(--text); font-variant-numeric: tabular-nums; }
+.bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; align-items: end; height: 34px; margin-top: 6px; border-bottom: 1px solid var(--line); }
+.bar { background: var(--pink); border-radius: 3px 3px 0 0; min-height: 2px; opacity: .78; }
+.bar.today { opacity: 1; } .bar.none { background: none; height: 2px; border-top: 1px dotted var(--faint); border-radius: 0; opacity: 1; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; font-size: 10.5px; margin-top: 2px; }
+.unlock p { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; } .unlock p + p { margin-top: 4px; }
+.unlock .mk { color: var(--faint); } .unlock .ok { color: var(--faint); } .unlock .ok .mk { color: var(--mint); }
+.quick.log { align-items: center; } .quick.log button { min-width: 2.6em; }
+pre.report, .week .report pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12.5px; color: var(--soft); margin: 8px 0 0; }
+@media (max-width: 760px) {
+  .row.front { padding: 10px 12px; } .row.front .task { padding: 6px 0; } .task button.tt { min-height: 28px; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .quick.log button { min-height: 40px; }
+}
+.pick { max-width: 34ch; margin: 18px auto 0; display: grid; gap: 12px; text-align: center; }
+a.button { display: block; padding: 10px 14px; border-radius: 4px; text-decoration: none; }
+.pick a.go { background: var(--pink); color: #22061a; font-weight: 700; }
