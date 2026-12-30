@@ -472,6 +472,12 @@ def item_(me, pk, item_id, data, method):
     return _item(_tx(go))
 
 
+def rooms_(me, _body, _q_):
+    """Which of my boards are a project's room, so the phone can offer "Open the project"."""
+    import rooms
+    return {"rooms": rooms.for_person(me)}
+
+
 # ── the door ─────────────────────────────────────────────────────────────────
 
 _ID = r"([0-9a-fA-F-]{36})"
@@ -479,6 +485,7 @@ ROUTES = [
     (r"me", ("GET",), lambda me, m, d, q, how: me_(me, d, q)),
     (r"key", ("PUT",), lambda me, m, d, q, how: key_(me, d, q)),
     (r"people", ("GET",), lambda me, m, d, q, how: people_(me, d, q)),
+    (r"rooms", ("GET",), lambda me, m, d, q, how: rooms_(me, d, q)),
     (r"boards", ("GET", "POST"), lambda me, m, d, q, how: boards_(me, d, q, how)),
     (rf"boards/{_ID}", ("DELETE",), lambda me, m, d, q, how: board_(me, m[0], how)),
     (rf"boards/{_ID}/members", ("GET", "POST"), lambda me, m, d, q, how: members_(me, m[0], d, how)),

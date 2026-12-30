@@ -19,7 +19,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # A step that has shipped never changes: a friend's file already went through it. Add the next
 # step to brainfile.STEPS and its fingerprint here.
 SHIPPED = {1: "852ced4f21baf0e1", 2: "721a37f0af4094aa",   # first 16 hex of each step's SQL, as shipped
-           3: "e56ab4dfe9dde133"}                     # the weekly report (myweek.py)
+           3: "e56ab4dfe9dde133",                     # the weekly report (myweek.py)
+           4: "b053d6c464ed5729"}                     # project rooms (rooms.py)
 
 
 def fingerprint(n):

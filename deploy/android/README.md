@@ -8,6 +8,16 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.12: **a locked board reads as a room.** Hot links sit as big buttons at the top (pin a link
+from the talk, or add one under *Hot links*); below them the talk, with **Reply** on every note and
+replies shown under the note they answer. A pasted link opens with a tap. Notes carry a `kind`
+inside the sealed part (`"pin"` for a hot link; none means talk), so the board server still sees
+nothing, and older apps show a hot link as a plain note with its link.
+**Project rooms:** a project's front page has *Make a room* (in the app): a new locked board on your
+own Hi Hi, tied to that project. After that the page shows how many notes and people it has and
+*Open the room*; the room's board has *Open the project*. Your Hi Hi keeps only which board is
+which project's room. Files, buttons and reading rooms in the desktop window come next.
+
 0.10: **one scan links the app.** The phone code in your Hi Hi window (the Phone button) opens
 My Hi Hi when the camera reads it: after a yes it points the app at that Hi Hi, signs in and
 pairs locked boards (unless they are already on another server). Without the app the page
