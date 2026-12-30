@@ -498,7 +498,40 @@ TOOL_SCHEMAS += [
         "owner asks for exactly that.", {}),
 ]
 _FUNCS.update({n: _myweek(n) for n in ("my_week", "log_day", "forget_my_numbers")})
-PRIVATE = {"my_week", "log_day", "forget_my_numbers"}    # the owner's own health: never to a read-only caller
+
+
+def _weather(name):
+    def run(**args):
+        import weather
+        return getattr(weather, name)(**args)
+    return run
+
+
+TOOL_SCHEMAS += [
+    _fn("weather", "The weather and snow brief for the owner's saved places: today and tomorrow at home with "
+        "heads-ups, and for ski hills new snow, the next days, base, wind and freezing level. Use for 'weather', "
+        "'will it snow', 'how is the skiing', 'powder'.",
+        {"place": {"type": "string", "description": "one saved place's name; empty for all"}}),
+    _fn("save_place", "Save the owner's home (one) or a snow spot (ski hill, cabin, pass) for weather briefs, "
+        "when they name one. Tell them the place found, and the others found if it looks wrong.",
+        {"name": {"type": "string", "description": "like 'Denver' or 'Copper Mountain, Colorado'"},
+         "kind": {"type": "string", "enum": ["home", "snow"]},
+         "top": {"type": "number", "description": "height to forecast at (a summit), in feet for US units else metres"},
+         "latitude": {"type": "number"}, "longitude": {"type": "number"},
+         "units": {"type": "string", "enum": ["", "us", "metric"]}}, ["name"]),
+    _fn("forget_place", "Remove a saved weather place.", {"name": {"type": "string"}}, ["name"]),
+    _fn("ski_areas", "Ski areas near the owner's saved home, nearest first, and which are watched.",
+        {"within": {"type": "number", "description": "miles for US units, else km; default 50"}}),
+    _fn("watch_snow_spots", "Watch every ski area within a distance of home, or the named ones near home, for "
+        "snow briefs. Replaces the snow spots watched before. Home must be saved first.",
+        {"within": {"type": "number", "description": "miles for US units, else km; default 50"},
+         "names": {"type": "array", "items": {"type": "string"}, "description": "only these; empty for all"}}),
+]
+_FUNCS.update({n: _weather(n) for n in ("weather", "save_place", "forget_place", "ski_areas")})
+_FUNCS["watch_snow_spots"] = lambda within=0, names=None: _weather("watch")(within=within, names=names)
+PRIVATE = {"my_week", "log_day", "forget_my_numbers",    # the owner's own health: never to a read-only caller
+           "weather", "save_place", "forget_place",       # nor where they live and ski
+           "ski_areas", "watch_snow_spots"}
 CONFIRM = {"forget_my_numbers"}                         # asks the operator first (tools.WRITE_TOOLS)
 
 
