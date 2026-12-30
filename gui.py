@@ -71,8 +71,11 @@ os.environ.setdefault("LOYD_MAX_OUTPUT_CHARS", "60000")
 os.environ.setdefault("LOYD_MAX_OUTPUT_LINES", "1500")
 import profiles                                    # noqa: E402
 profiles.apply()                                   # before tools reads the environment
+import assistant                                   # noqa: E402
+import reminders                                   # noqa: E402
 import audit                                       # noqa: E402
 import hihibrain                                   # noqa: E402
+import ideas                                       # noqa: E402
 import localbrain                                  # noqa: E402
 import tools                                       # noqa: E402
 from loyd_core import LoydAgent, build_system      # noqa: E402
@@ -97,8 +100,11 @@ PROJECT_TOOLS = PROJECT_READS | PROJECT_WRITES
 SHELL_TOOLS = {"run_shell", "run_in_tmux"}
 # On a node, only these run without asking. A name this list doesn't know asks first.
 LOOK_TOOLS = re.compile(r"^(ops_(?!restart|prune)\w+|netdiag_\w+|get_container_status|read_file|read_kb|search_kb|"
-                        r"job_output|tmux_read|audit_tail|calendar_agenda)$")
+                        r"job_output|tmux_read|audit_tail|calendar_agenda|list_reminders)$")
 GLANCE = ("ops_disk_usage", "ops_memory", "ops_gpu_status", "ops_containers")
+# Where a Hi Hi project key (hll_...) goes when no address is typed.
+HIHI_MCP = os.getenv("LOYD_HIHI_URL", "").strip() or "https://hihilabs.xyz/mcp/"
+HIHI_KEY = "hll_"
 # A node may trust our token more than we trust a read-only person here, and it can't tell
 # them apart. So they get this much of a node and no more.
 VIEWER_ON_NODE = PROJECT_READS | set(GLANCE)
@@ -282,9 +288,18 @@ def _json(text):
     return data
 
 
+# What Loyd is told in a hosted copy: there is no machine for him to look after.
+HOSTED_SYSTEM = (
+    "You are Loyd, a helper for one person's own projects. You keep their tasks, notes and "
+    "lasting facts with the tools on your menu. You have no shell, files or machine to check, "
+    "so never offer to. When they ask what is written down, look it up before answering. Save "
+    "something only when they ask you to. Greetings and small talk need no tool. Answer "
+    "briefly, in plain words.")
+
+
 class Local:
     """This box."""
-    id, kind, name = "local", "local", "This computer"
+    id, kind, name = "local", "local", "My projects" if tools.HOSTED else "This computer"
 
     def names(self):
         out = {s["function"]["name"] for s in tools.TOOL_SCHEMAS} - set(tools.BRAIN_TOOLS)
@@ -382,6 +397,116 @@ class Node:
         return self.name
 
 
+def is_shared(names):
+    """Hi Hi's partner endpoint (a project key), not another Loyd: it lists tasks on their
+    own and has no get_project."""
+    return "list_tasks" in names and "get_project" not in names
+
+
+def _shared_tool(name, about, props, required):
+    return {"type": "function", "function": {"name": name, "description": about, "parameters": {
+        "type": "object", "properties": {"project_id": {"type": "integer"}, **props},
+        "required": ["project_id", *required]}}}
+
+
+_S = {"type": "string"}
+# The window's names for what a project key may write -> Hi Hi's name for it.
+SHARED_WRITES = {"create_task": "add_task", "create_project_note": "add_note", "create_project_memory": "save_memory"}
+SHARED_SCHEMAS = [
+    {"type": "function", "function": {"name": "list_projects", "description": "The shared projects.",
+                                      "parameters": {"type": "object", "properties": {}}}},
+    _shared_tool("project_brief", "What is written down about a shared project. expand: a memory id or "
+                 "title, or note:<id>, for one in full.", {"expand": _S}, []),
+    _shared_tool("get_project", "The open tasks of a shared project.", {}, []),
+    _shared_tool("create_task", "File a task on a shared project.",
+                 {"title": _S, "description": _S, "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]}},
+                 ["title"]),
+    _shared_tool("create_project_note", "Leave a note on a shared project.", {"text": _S}, ["text"]),
+    _shared_tool("create_project_memory", "Save a lasting fact about a shared project.",
+                 {"title": _S, "content": _S}, ["title", "content"]),
+]
+
+
+class Shared(Node):
+    """Projects someone in Hi Hi shared with this person, reached with a project key. It is a
+    node to every rule here (no shell, a read-only sign-in only looks); this class only
+    turns the window's tool names and shapes into Hi Hi's and back."""
+    shared = True
+
+    def names(self):
+        have = super().names()
+        out = {"list_projects", "project_brief", "get_project"}
+        return out | {ours for ours, theirs in SHARED_WRITES.items() if theirs in have}
+
+    def schemas(self):
+        have = self.names()
+        return [s for s in SHARED_SCHEMAS if s["function"]["name"] in have]
+
+    def call(self, name, args, actor, readonly):
+        args = dict(args or {})
+        if name == "list_projects":
+            return super().call(name, {}, actor, readonly)
+        if name == "project_brief":
+            return self._brief(args, actor, readonly)
+        if name == "get_project":
+            data = self._data("list_tasks", {"project_id": args.get("project_id")}, actor, readonly)
+            if isinstance(data, str):
+                return data
+            return json.dumps({"tasks": [{**t, "due_date": t.get("due")} for t in data.get("tasks") or []]})
+        if name not in self.names():
+            return f"ERROR: {self.name} has no tool called {name} for this key."
+        pid = args.get("project_id")
+        if name == "create_task":
+            priority = args.get("priority") or "normal"
+            sent = {"project_id": pid, "title": args.get("title"), "notes": args.get("description") or "",
+                    "priority": "normal" if priority == "medium" else priority}
+        elif name == "create_project_note":
+            sent = {"project_id": pid, "body": args.get("text")}
+        else:
+            sent = {"project_id": pid, "title": args.get("title"), "content": args.get("content")}
+        return super().call(SHARED_WRITES[name], sent, actor, readonly)
+
+    def _data(self, name, args, actor, readonly):
+        """Hi Hi's answer as data, or the words it refused with."""
+        text = super().call(name, args, actor, readonly)
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return text
+        return data if isinstance(data, dict) else text
+
+    def _brief(self, args, actor, readonly):
+        data = self._data("project_brief", args, actor, readonly)
+        if isinstance(data, str):
+            return data
+        if args.get("expand"):
+            hit = data.get("memory") or data.get("note") or {}
+            return json.dumps({"expanded": {"title": hit.get("title") or "",
+                                            "content": hit.get("content") or hit.get("body") or ""}})
+        memory = [{"id": m.get("id"), "title": m.get("title") or "", "updated": (m.get("at") or "")[:10],
+                   "text": m.get("content") or ""} for m in data.get("memories") or []]
+        # Hi Hi sends the newest in full and every other one by title: keep them all findable.
+        seen = {m["id"] for m in memory}
+        memory += [{"id": m.get("id"), "title": m.get("title") or "", "updated": "", "text": ""}
+                   for m in data.get("memory_index") or [] if m.get("id") not in seen]
+        # A hard stop must be seen whole, however old it is.
+        stops = []
+        for m in memory:
+            if m["title"].upper().startswith("STOP:"):
+                if not m["text"]:
+                    full = self._data("project_brief", {**args, "expand": str(m["id"])}, actor, readonly)
+                    if isinstance(full, str):
+                        return full
+                    m["text"] = (full.get("memory") or {}).get("content") or ""
+                stops.append({"id": m["id"], "title": m["title"], "text": m["text"]})
+        core = data.get("project") or {}
+        return json.dumps({
+            "project": core.get("name"), "status": core.get("status"), "description": core.get("description"),
+            "hard_stops": stops, "memory": memory,
+            "recent_notes": [{"id": n.get("id"), "text": n.get("body") or "", "author": n.get("author") or "",
+                              "date": (n.get("at") or "")[:10]} for n in data.get("recent_notes") or []]})
+
+
 def _audited(actor, name, args, readonly, fn):
     t0 = time.time()
     result = None
@@ -398,7 +523,10 @@ class Places:
         self.lock = threading.Lock()
         self.nodes = {}
         for rec in _load("gui-places.json", []):
-            self.nodes[rec["id"]] = Node(rec)
+            # A copied or edited file must not point a hosted copy anywhere but Hi Hi.
+            if tools.HOSTED and not (rec.get("shared") and rec.get("url") == check_url(HIHI_MCP)):
+                continue
+            self.nodes[rec["id"]] = (Shared if rec.get("shared") else Node)(rec)
 
     def all(self):
         out = [Local()]
@@ -414,24 +542,51 @@ class Places:
         raise Oops("That place isn't here any more.", 404)
 
     def _store(self):
-        _save("gui-places.json", [{"id": n.id, "name": n.name, "url": n.url, "token": n._token}
+        _save("gui-places.json", [{"id": n.id, "name": n.name, "url": n.url, "token": n._token,
+                                   **({"shared": True} if getattr(n, "shared", False) else {})}
                                   for n in self.nodes.values()])
 
     def add(self, name, url, token):
         name = " ".join(str(name or "").split())[:40]
         token = str(token or "").strip()
-        if not name:
-            raise Oops("Give it a name.")
         if not token or re.search(r"\s", token) or not token.isascii():
-            raise Oops("Paste the token for that Loyd.")
-        node = Node({"id": "n" + secrets.token_hex(4), "name": name, "url": check_url(url), "token": token})
+            raise Oops("Paste the token for that Loyd, or your Hi Hi project key.")
+        url = str(url or "").strip() or (HIHI_MCP if token.startswith(HIHI_KEY) else "")
+        # A hosted copy sits inside our network: it calls Hi Hi and no address a person types.
+        if tools.HOSTED and not (token.startswith(HIHI_KEY) and url == HIHI_MCP):
+            raise Oops("This copy can only connect to Hi Hi, with a project key.", 403)
+        rec = {"id": "n" + secrets.token_hex(4), "name": name, "url": check_url(url), "token": token}
+        node = Node(rec)
         found = node.names()                            # refuses here if the address or token is wrong
+        if tools.HOSTED and not is_shared(found):
+            raise Oops("That key didn't answer like a Hi Hi project key.", 502)
+        if is_shared(found):
+            node = Shared(rec)
+            found = node.names()
+            node.name = name or self._shared_name(node)
+        if not node.name:
+            raise Oops("Give it a name.")
         with self.lock:
-            if any(n.name.lower() == name.lower() for n in self.nodes.values()):
-                raise Oops(f"There is already a place called {name}.")
+            if any(n.name.lower() == node.name.lower() for n in self.nodes.values()):
+                raise Oops(f"There is already a place called {node.name}.")
             self.nodes[node.id] = node
             self._store()
         return node, found
+
+    def _shared_name(self, node):
+        """A key is for one project, so that is what to call it."""
+        try:
+            projects = json.loads(Node.call(node, "list_projects", {}, "gui", True))["projects"]
+            one = str(projects[0]["name"]) if len(projects) == 1 else ""
+        except (Oops, ValueError, KeyError, TypeError):
+            one = ""
+        base = f"Hi Hi: {one}"[:40] if one else "Hi Hi shared"
+        with self.lock:
+            taken = {n.name.lower() for n in self.nodes.values()}
+        name, i = base, 2
+        while name.lower() in taken:
+            name, i = f"{base[:36]} {i}", i + 1
+        return name
 
     def remove(self, pid):
         with self.lock:
@@ -701,7 +856,10 @@ def helper_socket(timeout=2.0):
 
 
 def helpers():
-    """Who can take over, as the computer's helper reports it. None running: nobody."""
+    """Who can take over, as the computer's helper reports it. None running: nobody.
+    A hosted copy has nobody: the helpers would spend the host owner's plan."""
+    if tools.HOSTED:
+        return []
     try:
         with helper_socket() as s:
             s.sendall(b'{"op":"list"}\n')
@@ -738,6 +896,37 @@ def helper_prompt(who, place, project, text, history):
 
 # ── talking to Loyd ──────────────────────────────────────────────────────────
 
+# A small model says "done" about things it never did, so the window says what did happen.
+TASK_RULES = ("You can't carry out the work a task describes; you can only record it and its status. If they ask "
+              "you to do or execute a task, say that plainly and offer a next step they can take. Change a task "
+              "only when they ask, and report only what a tool result shows.")
+ASSISTANT_RULES = ("When they unload several things at once, file each one with a tool call, without asking: "
+                   "something with a time is add_event, something to do is create_task, a loose thought is "
+                   "save_idea. When they ask what next, call what_next and give one task and one small first step. "
+                   "A nudge, an alarm or a habit is set_reminder: it rings their phone. Their phone's calendar "
+                   "shows in calendar_agenda once it is connected; repeat what its phone line says.")
+SAID_DONE = re.compile(r"\b(done|finish\w*|complete\w*|close\w*|tick\w*|check\w* off|did)\b", re.I)
+
+
+def what_changed(name, result):
+    """One plain line for a change that went through, from the tool's own answer."""
+    try:
+        d = json.loads(result)
+        if name == "update_task":
+            return f"Changed: task {d['task']} “{d['title']}” went from {d['was']} to {d['status']}."
+        if name == "add_event":
+            return f"On your calendar: “{d['title']}”, {d['when']}."
+        if name == "move_event":
+            return f"Moved: “{d['title']}” from {d['was']} to {d['when']}."
+        if name == "save_idea":
+            return f"Kept as an idea: “{d['title']}”."
+        if name == "create_task":
+            return f"Added: task {d['created']} “{d['title']}”."
+    except (ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 class Stopped(Exception):
     pass
 
@@ -757,6 +946,18 @@ class Chat:
         self.stop.set()
         Chat.live.pop(self.id, None)
 
+    def dump(self, said):
+        if not said.strip():
+            return self.emit({"kind": "answer", "text": "Go on: type dump, then everything on your mind."})
+        if not Chat.model_lock.acquire(timeout=600):
+            raise Oops("Loyd is busy. Try again in a moment.", 503)
+        try:
+            lines = assistant.sort_dump(said, ideas.ask_model)
+        finally:
+            Chat.model_lock.release()
+        self.emit({"kind": "answer", "text": "\n".join(f"- {x}" for x in lines) + "\nCheck I got them all: your own words are in Inbox's notes." if lines else
+                   "I couldn't sort that, so nothing was filed. Your words are kept in Inbox's notes."})
+
     def on_event(self, kind, data):
         if self.stop.is_set():
             raise Stopped()
@@ -766,6 +967,9 @@ class Chat:
             self.emit({"kind": "tool", "name": data["name"], "args": data["args"]})
         elif kind == "tool_result":
             self.emit({"kind": "result", "name": data["name"], "text": for_model(data["result"])})
+            fact = None if data.get("repeat") else what_changed(data["name"], data["result"])
+            if fact:                                    # what really happened, whatever he says next
+                self.emit({"kind": "note", "text": fact})
         elif kind == "tool_declined":
             self.emit({"kind": "note", "text": f"Not run: {data['name']}"})
         elif kind == "final":
@@ -839,7 +1043,15 @@ class Chat:
             brain = [s for s in memory.schemas() if s["function"]["name"] in PROJECT_TOOLS]
             schemas = [s for s in here.schemas() if s["function"]["name"] not in PROJECT_TOOLS] + brain
             system = build_system(tools.where(), tools.mode())
+        if place.kind == "local" and localbrain.enabled() and not readonly and assistant.DUMP.match(text):
+            return self.dump(assistant.DUMP.sub("", text, count=1))
+        if place.kind == "local" and localbrain.enabled() and not readonly:
+            said = reminders.quick(text)                # a time read by code, not guessed by the model
+            if said:
+                return self.emit({"kind": "answer", "text": said})
         offered = {s["function"]["name"] for s in schemas}
+        if tools.HOSTED:
+            system = HOSTED_SYSTEM
         if project:
             system += "\n\n" + brief_for_model(place, project)
         for turn in (history or [])[-3:]:
@@ -860,9 +1072,15 @@ class Chat:
             except Oops as e:
                 return f"ERROR: {e}"
 
+        system += "\n\n" + TASK_RULES
+        if localbrain.enabled():
+            system += f"\nIt is {assistant.now():%A %Y-%m-%d %H:%M} for them.\n{ASSISTANT_RULES}"
+
         def should_confirm(name, args):
             if name not in offered or readonly:
                 return False                            # refused below anyway
+            if name == "update_task" and args.get("status") == "done" and not SAID_DONE.search(text):
+                return True                             # "execute them" is not "mark it done"
             if name in PROJECT_WRITES:
                 return memory.kind != "local"           # Hi Hi's and other people's records
             return target(name).kind == "local" and changes(here, name, args) and \
@@ -1143,21 +1361,24 @@ class Handler(BaseHTTPRequestHandler):
     def logout(self, _b, _i):
         self._send({"ok": True}, extra=self._cookie("", 0))
 
-    def me(self, _q, ident):
+    def me(self, q, ident):
+        if localbrain.enabled():
+            assistant.set_offset(q.get("ahead"))
         extra = {}
         if ident["exp"] - time.time() < SESSION_S / 2:  # a phone in use never has to sign in again
             extra = self._cookie(make_session(ident["token"]), SESSION_S)
         self._send({
             "user": ident["user"], "operator": ident["operator"], "model": os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
             "gpu": os.getenv("LOYD_GPU_NAME", "") or ("" if os.getenv("LOYD_GPU", "cpu") == "cpu" else os.getenv("LOYD_GPU")),
-            "changes": tools.mode() == "operator",
+            "changes": tools.mode() == "operator", "hosted": tools.HOSTED, "ideas": localbrain.enabled(),
             "helpers": helpers() if ident["operator"] else [], "prefs": prefs(ident["user"]),
             "keeps": localbrain.enabled(),
             "places": [self._place(p) for p in self.server.places.all()]}, extra=extra)
 
     @staticmethod
     def _place(p):
-        return {"id": p.id, "name": p.name, "kind": p.kind, "acts": p.acts()}
+        return {"id": p.id, "name": p.name, "kind": p.kind, "acts": p.acts(),
+                **({"shared": True} if getattr(p, "shared", False) else {})}
 
     # places and projects
     def place_info(self, q, ident):
@@ -1281,6 +1502,73 @@ class Handler(BaseHTTPRequestHandler):
             texts = ex.map(lambda t: p.call(t, {}, f"gui:{ident['user']}", True), have)
             self._send({"parts": [{"name": t, "text": x} for t, x in zip(have, texts)]})
 
+    # the idea board: this box's own, so it needs his own memory
+    def _board(self, ident, write=True):
+        if not localbrain.enabled():
+            raise Oops("The idea board needs Loyd's own memory (LOYD_BRAIN_DB).", 404)
+        if write:
+            self._operator(ident)
+
+    def _ideas(self, ident, fn, write=True):
+        self._board(ident, write)
+        try:
+            return fn()
+        except ValueError as e:                             # ideas.Refused, a bad id, no such project
+            raise Oops(str(e))
+
+    def phone_sync(self, b, ident):
+        self._board(ident)
+        self._send(reminders.sync(b))
+
+    def reminder_list(self, _q, ident):
+        self._board(ident, False)
+        self._send({**reminders.list_reminders(), "phone": reminders.phone_state()})
+
+    def reminder_set(self, b, ident):
+        what = {"done": reminders.done_reminder, "cancel": reminders.cancel_reminder}.get(b.get("what"))
+        if not what:
+            raise Oops("done or cancel?")
+        self._send(self._ideas(ident, lambda: what(b.get("id"))))
+
+    def today(self, _q, ident):
+        self._board(ident, False)                       # no model: it answers at once
+        self._send({**assistant.what_next(), "events": assistant.calendar_agenda(2)["events"]})
+
+    def ideas(self, _q, ident):
+        self._send({"ideas": self._ideas(ident, ideas.board, False)})
+
+    def idea(self, q, ident):
+        self._send(self._ideas(ident, lambda: ideas.get(q.get("id")), False))
+
+    def idea_add(self, b, ident):
+        self._send({"id": self._ideas(ident, lambda: ideas.add(b.get("title"), b.get("thought"), b.get("link")))})
+
+    def idea_set(self, b, ident):
+        self._ideas(ident, lambda: ideas.change(b.get("id"), b))
+        self._send({"ok": True})
+
+    def idea_note(self, b, ident):
+        self._ideas(ident, lambda: ideas.note(b.get("id"), b.get("text"), ident["user"]))
+        self._send({"ok": True})
+
+    def idea_check(self, b, ident):
+        def go():
+            asks = self.server.asks                         # a shared model: a check is a question too
+            if asks:
+                if asks.blocked():
+                    raise Oops(f"That's {asks.most} questions in an hour, the most for this copy. "
+                               "Try again a bit later.", 429)
+                asks.fail()
+            return ideas.start_check(b.get("id"), Chat.model_lock)
+        self._send({"started": self._ideas(ident, go)})
+
+    def idea_use(self, b, ident):
+        self._send(self._ideas(ident, lambda: ideas.use(b.get("id"), self._pid(b.get("project")))))
+
+    def idea_remove(self, b, ident):
+        self._ideas(ident, lambda: ideas.remove(b.get("id")))
+        self._send({"ok": True})
+
     # Loyd
     def chat(self, b, ident):
         place = self.server.places.get(b.get("place"))
@@ -1292,6 +1580,12 @@ class Handler(BaseHTTPRequestHandler):
             self._operator(ident)
             if who not in {h["id"] for h in helpers()}:
                 raise Oops("That helper isn't available on this computer.", 404)
+        asks = None if who else self.server.asks      # a shared model: each copy gets its share; a helper isn't it
+        if asks:
+            if asks.blocked():
+                raise Oops(f"That's {asks.most} questions in an hour, the most for this copy. "
+                           "Try again a bit later.", 429)
+            asks.fail()                                 # counts one; here it isn't a failure
         project = get_project(place, self._pid(b["project"]), ident) if b.get("project") is not None else None
         history = b.get("history") if isinstance(b.get("history"), list) else []
         history = [h for h in history if isinstance(h, dict)]
@@ -1389,15 +1683,18 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"url": url, "code": code, "qr": qr_image(link)})
 
 
-GETS = {"/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
+GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminders": Handler.reminder_list, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
         "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
         "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
-         "/api/phone": Handler.phone, "/api/job/stop": Handler.job_stop, "/api/chats/clear": Handler.chats_clear,
-         "/api/prefs": Handler.prefs}
+         "/api/phone": Handler.phone, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
+         "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs,
+         "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
+         "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
+         "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove}
 
 
 class Server(ThreadingHTTPServer):
@@ -1408,6 +1705,8 @@ class Server(ThreadingHTTPServer):
         self.places = Places()
         self.throttle = Throttle()
         self.at_work = LoydAtWork()
+        most = int(os.getenv("LOYD_CHATS_PER_HOUR", "").strip() or 0)
+        self.asks = Throttle(most, 3600) if most > 0 else None
 
 
 def main(argv=None):

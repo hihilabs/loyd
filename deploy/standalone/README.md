@@ -116,6 +116,20 @@ says "Loyd has it", and tapping it again takes the task back. If the task doesn'
 done, the window asks for one line (you can skip it). It won't take a task from another person.
 It needs a Hi Hi that shares `give_to_loyd`, and an operator sign-in.
 
+**Connect to Hi Hi** opens a project someone shared with you in Hi Hi: its tasks, memory and
+notes, and you can add to each. Sign in at `https://hihilabs.xyz/workers/link/`, choose
+**Get a partner key** for the project, and paste it in; a key covers one project. What you
+add there is seen by the people on it. Your own projects stay on this box. A key that can
+only read shows no Add buttons, and Loyd asks before he writes anything there.
+
+**Ideas** is a board for this box: drop a thought or a public link, your local model says whether
+it looks worth doing (an opinion, not a fact check), keep notes under it, shelve it with a date to
+look again, or make it a task. It lives in `data/brain.db`.
+
+**What next** shows the next event and one task. Start a message with
+"dump", say everything on your mind, and each thing is filed as an event, a task (in Inbox) or an idea. The calendar is this box's own and starts empty; it does not yet
+read Google or other calendars, and it sends no reminders.
+
 **Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
 The token is kept in `data/gui-places.json`, readable only by you. Give this window a
 read-only (`r`) token if you only want to look.

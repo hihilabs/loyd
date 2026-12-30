@@ -624,6 +624,20 @@ ALL_SCHEMAS = list(TOOL_SCHEMAS)                      # the menu before trimming
 TOOL_SCHEMAS[:] = _menu                               # in place: importers hold this list
 HIDDEN_TOOLS = set(_hidden)                           # off the menu: not offered and not runnable
 
+# LOYD_HOSTED=on (2026-12-28): a private copy run on our hardware for someone who has no
+# server. Whoever signs in is not trusted with the machine, so every tool that could reach
+# it or our network is removed here, under every front end, rather than hidden in one.
+# Only the tools of this copy's own brain are left. See deploy/hosted/.
+HOSTED = os.getenv("LOYD_HOSTED", "").strip().lower() in ("on", "1", "true", "yes")
+if HOSTED:
+    if _REMOTE or _REMOTE_RO or HIVE or not _localbrain.enabled():
+        raise SystemExit("LOYD_HOSTED needs its own memory (LOYD_BRAIN_DB) and no LOYD_REMOTE, "
+                         "LOYD_REMOTE_READONLY or LOYD_BRAIN_CMD.")
+    for _name in [n for n in _IMPL if n not in BRAIN_TOOLS]:
+        del _IMPL[_name]
+    TOOL_SCHEMAS[:] = [s for s in TOOL_SCHEMAS if s["function"]["name"] in _IMPL]
+    ALL_SCHEMAS = list(TOOL_SCHEMAS)
+
 
 def needs_confirm(name: str, args: dict) -> bool:
     """Tool calls that always need the operator's y/N: write tools, and a gpu_mode apply."""
