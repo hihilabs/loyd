@@ -222,6 +222,36 @@ def chats(what, data, cmd=None):
     return out
 
 
+# for_small_model (2026-12-29): on Binsky-Box "list my projects" failed. list_projects answers with
+# every hihilabs project, archived ones too, with rates and hours: about 35 KB, more than the
+# local model's 16K-token window, so the model call errored. Loyd's local model gets this short
+# view instead; MCP clients (Claude and the like) still get the full answer.
+_OPEN = ("active", "paused", "", None)
+
+
+def for_small_model(name, args, text):
+    """A shorter answer for Loyd's local model, or `text` unchanged."""
+    if name != "list_projects" or not isinstance(text, str) or text.startswith(("ERROR", "DENIED")):
+        return text
+    try:
+        rows = json.loads(text).get("projects")
+    except (ValueError, AttributeError):
+        return text
+    if not isinstance(rows, list):
+        return text
+    asked = (args or {}).get("status")
+    keep = [p for p in rows if isinstance(p, dict) and (asked or p.get("status") in _OPEN)]
+    head = f"{len(keep)} projects" + ("" if asked or len(keep) == len(rows) else
+                                      f" (active and paused; {len(rows) - len(keep)} done or archived left out: "
+                                      "ask with status='done' or 'archived' for those)")
+    out = [head + ". id | name | client | open tasks: todo, doing, blocked | inside project"]
+    for p in keep:
+        out.append(" | ".join([str(p.get("id")), str(p.get("name") or ""), str(p.get("client") or "-"),
+                               f"{p.get('tasks_todo', 0)}, {p.get('tasks_doing', 0)}, {p.get('tasks_blocked', 0)}",
+                               str(p.get("parent_id") or "-")]) + (f" | {p['status']}" if p.get("status") not in ("active", None) else ""))
+    return "\n".join(out)
+
+
 def _guarded(name, args, readonly):
     """Read-only tokens may leave notes, never a hard stop: a memory titled 'STOP: …' is
     read by every agent as an order to halt, which is an operator's call (red team 2026-11-20)."""

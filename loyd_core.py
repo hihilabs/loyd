@@ -121,6 +121,24 @@ def _extract_call(msg):
     return None, None, "none"
 
 
+def _for_model(name, args, result, num_ctx):
+    """What the model is shown of a tool's answer: brain answers in their short form, and
+    nothing longer than about a third of its window (about 3 characters a token), so one big
+    answer can't overflow it. The person still sees the whole answer."""
+    try:
+        import hihibrain
+        result = hihibrain.for_small_model(name, args, result)
+    except Exception:                                   # a short view is a nicety, never a failure
+        pass
+    if not isinstance(result, str):
+        result = str(result)
+    most = max(2000, int(num_ctx))                     # a third of num_ctx tokens, at 3 characters each
+    if len(result) > most:
+        result = (result[:most] + f"\n... [{len(result) - most} more characters cut so this fits. "
+                  "Ask for less, or say what was cut.]")
+    return result
+
+
 def _call_key(name, args):
     """Identity of a tool call for repeat detection. Near-identical calls share a key:
     string args are compared with whitespace collapsed, numbers as text ("50" == 50),
@@ -388,7 +406,7 @@ class LoydAgent:
             messages.append({"role": "assistant",
                              "content": msg.get("content", "") or "",
                              **({"tool_calls": msg["tool_calls"]} if source == "native" else {})})
-            obs = result
+            obs = _for_model(name, args, result, self.num_ctx)
             if repeat:
                 conclude = True
                 obs += ("\n\n[You have ALREADY run this call — do not call it again. "
