@@ -789,7 +789,8 @@ def get_project(place, pid, ident):
     order = {"doing": 0, "blocked": 1, "todo": 2, "done": 4}
     tasks = sorted(({"id": t["id"], "title": t.get("title") or "", "status": t.get("status") or "todo",
                      "priority": t.get("priority") or "", "due": t.get("due_date"), "url": t.get("url"),
-                     "loyd": t.get("with_loyd")}         # None: a Hi Hi older than give_to_loyd
+                     "loyd": t.get("with_loyd"),         # None: a Hi Hi older than give_to_loyd
+                     "notes": int(t.get("notes") or 0)}
                     for t in full.get("tasks") or []), key=lambda t: order.get(t["status"], 3))
     notes = (brief.get("pinned_notes") or []) + (brief.get("recent_notes") or [])
     stops = brief.get("hard_stops") or []
@@ -815,6 +816,30 @@ def get_project(place, pid, ident):
     }
 
 
+def task_focus(place, task_id, project, ident):
+    """The task a person brought Loyd in on, for his brief. It must be on the open project."""
+    try:
+        tid = int(task_id)
+    except (TypeError, ValueError):
+        raise Oops("Which task?")
+    hit = next((t for t in project["tasks"] if t["id"] == tid), None)
+    if hit is None:
+        raise Oops(f"Task {tid} isn't on {project['name']}.", 404)
+    data = {}
+    if "task_brief" in place.names():
+        try:
+            data = _json(place.call("task_brief", {"task_id": tid}, f"gui:{ident['user']}", True))
+        except Oops:
+            data = {}
+    t = data.get("task") if isinstance(data.get("task"), dict) else {}
+    notes = data.get("notes") if isinstance(data.get("notes"), list) else None
+    return {"id": tid, "title": hit["title"], "status": hit["status"],
+            "about": str(_first(t, "description", "body", default="")),
+            "notes": [{"date": n.get("date") or "", "author": n.get("author") or "", "text": str(n.get("text") or "")}
+                      for n in notes or [] if isinstance(n, dict)],
+            "can_note": notes is not None and "create_project_note" in place.names()}
+
+
 def brief_for_model(place, project, limit=6000):
     """The open project, short enough for a small model. Hard stops always go in whole."""
     out = [f"THE OPEN PROJECT is '{project['name']}' (project_id {project['id']}) in {place.name}.",
@@ -822,6 +847,18 @@ def brief_for_model(place, project, limit=6000):
     if project["stops"]:
         out.append("HARD STOPS (if the request touches one, stop and say so):")
         out += [f"- {s['title']}: {s['text']}" for s in project["stops"]]
+    focus = project.get("focus")
+    if focus:                                           # the task they brought Loyd in on: right after the stops
+        out.append(f"THE TASK IN FOCUS is #{focus['id']} '{focus['title']}' [{focus['status']}]. Questions are about it "
+                   "unless they say otherwise.")
+        if focus["about"]:
+            out.append(f"What it is for: {focus['about'][:1200]}")
+        if focus["notes"]:
+            out.append("Notes on it, newest first:")
+            out += [f"- {n['date']} {n['author'] or 'someone'}: {' '.join(n['text'].split())[:400]}" for n in focus["notes"][:8]]
+        if focus["can_note"]:
+            out.append(f"To keep something on this task, use create_project_note with task_id {focus['id']}, "
+                       "only when they ask you to.")
     room = limit - sum(map(len, out))
     rest = [f"About: {project['description'][:600]}"] if project["description"] else []
     live = [t for t in project["tasks"] if t["status"] != "done"]
@@ -1490,9 +1527,13 @@ class Handler(BaseHTTPRequestHandler):
             raise Oops(f"{p.name} doesn't share its tasks.", 404)
         data = _json(p.call("task_brief", {"task_id": tid}, f"gui:{ident['user']}", True))
         t = data.get("task") if isinstance(data.get("task"), dict) else data
+        notes = data.get("notes")                       # a Loyd keeps notes on a task; Hi Hi doesn't say
         self._send({"id": t.get("id", tid), "title": _first(t, "title", default=""), "status": _first(t, "status", default=""),
                     "priority": _first(t, "priority", default=""),
-                    "about": str(_first(t, "description", "body", default=""))[:4000]})
+                    "about": str(_first(t, "description", "body", default=""))[:4000],
+                    **({"notes": [{"id": n.get("id"), "text": str(n.get("text") or "")[:4000], "author": n.get("author") or "",
+                                   "date": n.get("date") or ""} for n in notes if isinstance(n, dict)]}
+                       if isinstance(notes, list) else {})})
 
     def memory(self, q, ident):
         p = self.server.places.get(q.get("place"))
@@ -1703,6 +1744,8 @@ class Handler(BaseHTTPRequestHandler):
                            "Try again a bit later.", 429)
             asks.fail()                                 # counts one; here it isn't a failure
         project = get_project(place, self._pid(b["project"]), ident) if b.get("project") is not None else None
+        if project and b.get("task") not in (None, ""):
+            project["focus"] = task_focus(place, b["task"], project, ident)
         history = b.get("history") if isinstance(b.get("history"), list) else []
         history = [h for h in history if isinstance(h, dict)]
         self.close_connection = True                    # the stream ends when the connection does

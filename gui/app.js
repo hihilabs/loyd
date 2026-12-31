@@ -339,8 +339,28 @@ function drawMode() {
   $('mode').textContent = cur.mode === 'sh' ? 'Shell $' : 'Loyd >';
   $('mode').className = cur.mode;
   $('mode').disabled = p.state === 'up' && !p.shell;
-  $('input').placeholder = cur.mode === 'sh' ? `A command for ${p.acts || p.name}` : cur.project ? `Ask about ${cur.title}` : 'Ask Loyd';
+  $('input').placeholder = cur.mode === 'sh' ? `A command for ${p.acts || p.name}` : cur.focus ? `Ask about ${cur.focus.title}` :
+    cur.project ? `Ask about ${cur.title}` : 'Ask Loyd';
   $('send').textContent = cur.busy ? 'Stop' : 'Send';
+  drawFocus();
+}
+
+// The task Loyd was brought in on: what is asked here is about it until it is let go.
+function drawFocus() {
+  const f = cur && cur.focus, bar = $('focus');
+  bar.hidden = !f;
+  if (!f) return bar.replaceChildren();
+  const t = cur.info && cur.info.tasks.find(x => x.id === f.id);
+  bar.replaceChildren(el('span', { class: 'meta' }, 'Loyd is on '), el('button', { type: 'button', class: 'linkish', title: 'Open the task',
+    onclick: () => openTask(cur, t || { id: f.id, title: f.title, status: f.status || 'todo' }) }, f.title),
+    el('button', { type: 'button', class: 'x', 'aria-label': 'Let go of this task', title: 'Back to the whole project',
+      onclick: () => { cur.focus = null; drawMode(); row(cur, 'note', `Back to all of ${cur.title}.`); } }, '×'));
+}
+function setFocus(s, t) {
+  const was = s.focus && s.focus.id;
+  s.focus = { id: t.id, title: t.title, status: t.status, keeps: !!t.keeps };
+  if (s === cur) drawMode();
+  if (was !== t.id) row(s, 'note', `Loyd is on task #${t.id}, ${t.title}. He has read its notes, and what you ask now is about it. The × by its name lets go.`);
 }
 $('mode').addEventListener('click', () => { cur.mode = cur.mode === 'sh' ? 'loyd' : 'sh'; drawMode(); drawStatus(); $('input').focus(); });
 
@@ -484,7 +504,7 @@ async function askLoyd(s, text, who = null) {
   s.abort = new AbortController();
   try {
     const r = await fetch('/api/chat', { method: 'POST', signal: s.abort.signal, headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' },
-      body: JSON.stringify({ place: s.place, project: s.project, text, who: who && who.id, history: s.turns.slice(-4), thread: s.thread }) });
+      body: JSON.stringify({ place: s.place, project: s.project, task: s.focus ? s.focus.id : undefined, text, who: who && who.id, history: s.turns.slice(-4), thread: s.thread }) });
     if (r.status === 401) { showSignIn(); return; }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Hi Hi answered ${r.status}.`);
     const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -527,7 +547,20 @@ async function askLoyd(s, text, who = null) {
   // A failed try is kept too: it is what a stand-in most needs to see.
   s.turns.push({ q: text, a: answer || '', by, steps: steps.slice(-4) });
   if (!stopped) offerHelp(s, text, who, !answer);
+  if (answer && s.focus && s.focus.keeps) keepOnTask(s, s.focus, answer, by);
   if (s.project) refreshProject(s);
+}
+
+// An answer worth keeping goes on the task as a note, one tap, so the next look at the task has it.
+function keepOnTask(s, f, answer, by) {
+  const b = el('button', { type: 'button', onclick: async () => {
+    b.disabled = true;
+    const r = await runTool(s, 'create_project_note', { project_id: s.project, task_id: f.id, text: answer.slice(0, 20000), author: by });
+    if (r === null || refused(r) || /"error"/.test(r)) { b.disabled = false; if (r) row(s, 'bad', r); return; }
+    b.replaceWith(el('span', { class: 'meta' }, `Kept on ${f.title}.`));
+    refreshProject(s, true);
+  } }, 'Keep this on the task');
+  row(s, 'handover', b);
 }
 
 function offerHelp(s, text, asked, failed) {
@@ -790,10 +823,12 @@ async function refreshProject(s, quiet = false) {
 const STATUS = { todo: 'To do', doing: 'Doing', blocked: 'Blocked', done: 'Done' };
 const clip = (t, n) => { t = String(t || '').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
 const isWeek = s => !!(me.week && s.place === 'local' && s.project === me.week);
-function say(s, text) {                 // a tap that asks Loyd, as if it had been typed
+function say(s, text, task = null) {    // a tap that asks Loyd, as if it had been typed
   if (s.busy) return;
   if (s !== cur) open(s.place, { id: s.project, name: s.title });
   show('term');
+  if (task) setFocus(s, task);
+  if (!text) { if (!phone.matches) $('input').focus(); return; }
   if (s.past[s.past.length - 1] !== text) s.past.push(text);
   s.at = s.past.length;
   row(s, 'you', el('span', { class: 'p' }, '> '), text);
@@ -876,16 +911,29 @@ function taskRow(s, t, can, short = false) {
   const opener = () => openTask(s, t);
   return el('div', { class: 'task' + (short ? ' short' : '') },
     el('button', { type: 'button', class: 'st ' + t.status, title: `${STATUS[t.status] || t.status}. Tap to open.`, 'aria-label': `${t.title}: ${t.status}. Open`, onclick: opener }, MARK[t.status] || '[ ]'),
-    el('button', { type: 'button', class: 'tt', onclick: opener }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`), t.loyd && short && el('span', { class: 'meta' }, '  Loyd has it')),
+    el('button', { type: 'button', class: 'tt', onclick: opener }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`), t.loyd && short && el('span', { class: 'meta' }, '  Loyd has it'),
+      t.notes > 0 && el('span', { class: 'meta' }, `  ${t.notes} note${t.notes > 1 ? 's' : ''}`)),
     !short && can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && el('button', { type: 'button', class: 'give' + (t.loyd ? ' his' : ''), disabled: !!(s.giving && s.giving.has(t.id)),
       title: t.loyd ? 'Loyd has this task. Tap to take it back.' : 'Hand this task to Loyd', 'aria-label': `${t.title}: ${t.loyd ? 'Loyd has it. Take it back' : 'Give to Loyd'}`,
       onclick: () => giveTask(s, t) }, s.giving && s.giving.has(t.id) ? '…' : t.loyd ? 'Loyd has it' : 'Give to Loyd'));
 }
 async function openTask(s, t) {
-  const can = new Set((s.info && s.info.can) || []), about = el('p', { class: 'about meta' }, 'Loading…');
-  const ask = text => { $('dialog').close(); say(s, text); };
+  const can = new Set((s.info && s.info.can) || []), about = el('p', { class: 'about meta' }, 'Loading…'), notes = el('div', { class: 'task-notes' });
   const meta = [STATUS[t.status] || t.status, t.priority && t.priority !== 'medium' && `${t.priority} priority`, t.due && `due ${t.due}`, t.loyd && 'Loyd has it'];
-  dialog(t.title, el('p', { class: 'meta' }, meta.filter(Boolean).join(' · ')), about,
+  let kept = null;                       // notes on the task, once read: a Loyd keeps them, Hi Hi doesn't say
+  const bring = text => { $('dialog').close(); say(s, text, { ...t, keeps: kept !== null }); };
+  const open_ = t.status !== 'done';
+  dialog(t.title, el('p', { class: 'meta' }, meta.filter(Boolean).join(' · ')), about, notes,
+    el('h3', {}, 'Bring Loyd in'),
+    el('p', { class: 'hint' }, 'He reads the task and its notes first, and what you ask after is about it.'),
+    el('div', { class: 'quick' },
+      el('button', { type: 'button', class: 'go', onclick: () => bring('') }, 'Work on it with Loyd'),
+      open_ && el('button', { type: 'button', onclick: () => bring(`Plan this task with me: break it into small steps, say what to do first, and anything I should check before I start.`) }, 'Plan it'),
+      open_ && el('button', { type: 'button', onclick: () => bring('What are the first three small steps for this task?') }, 'First steps'),
+      t.status === 'blocked' && el('button', { type: 'button', onclick: () => bring('This task is blocked. What might be in the way, and what can I try?') }, 'Get it unstuck'),
+      el('button', { type: 'button', onclick: () => bring("What is this task for, and how will I know it's done?") }, 'Explain it')),
+    can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && open_ && el('div', { class: 'quick' },
+      el('button', { type: 'button', onclick: () => { $('dialog').close(); giveTask(s, t); } }, t.loyd ? 'Take it back from Loyd' : 'Let Loyd do it himself')),
     can.has('update_task') && el('h3', {}, 'Move it to'),
     can.has('update_task') && el('div', { class: 'quick' }, ...Object.keys(STATUS).map(st =>
       el('button', { type: 'button', class: st === t.status ? 'go' : '', 'aria-pressed': String(st === t.status), onclick: async () => {
@@ -895,19 +943,32 @@ async function openTask(s, t) {
         if (r !== null && refused(r)) row(s, 'bad', r);
         refreshProject(s); loadPlace(places.get(s.place));
       } }, STATUS[st]))),
-    el('h3', {}, 'Ask Loyd'),
-    el('div', { class: 'quick' },
-      t.status !== 'done' && el('button', { type: 'button', onclick: () => ask(`Help me start task #${t.id} "${t.title}": what are the first three small steps?`) }, 'First steps'),
-      t.status === 'blocked' && el('button', { type: 'button', onclick: () => ask(`Task #${t.id} "${t.title}" is blocked. What might be in the way, and what can I try?`) }, 'Get it unstuck'),
-      el('button', { type: 'button', onclick: () => ask(`Tell me about task #${t.id} "${t.title}" in ${s.title}: what it is for and how I'll know it's done.`) }, 'Explain it')),
-    can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && t.status !== 'done' && el('div', { class: 'quick' },
-      el('button', { type: 'button', onclick: () => { $('dialog').close(); giveTask(s, t); } }, t.loyd ? 'Take it back from Loyd' : 'Give it to Loyd')),
     t.url && /^https:\/\//.test(t.url) && el('p', {}, el('a', { href: t.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Hi Hi')));
-  try {
-    const r = await api('task' + q({ place: s.place, id: t.id }));
-    about.className = r.about ? 'about' : 'about meta';
-    about.textContent = r.about || 'Nothing more is written about it yet.';
-  } catch (x) { about.className = 'about err'; about.textContent = x.message; }
+  let r;
+  try { r = await api('task' + q({ place: s.place, id: t.id })); }
+  catch (x) { about.className = 'about err'; about.textContent = x.message; return; }
+  about.className = r.about ? 'about' : 'about meta';
+  about.textContent = r.about || 'Nothing more is written about it yet.';
+  if (!Array.isArray(r.notes)) return;
+  kept = r.notes;
+  const box = el('textarea', { rows: 2, placeholder: 'A note on this task', 'aria-label': 'A note on this task' });
+  const err = el('p', { class: 'err', role: 'alert' });
+  const add = el('button', { type: 'button', onclick: async () => {
+    const text = box.value.trim();
+    if (!text) return box.focus();
+    add.disabled = true; err.textContent = '';
+    let x;
+    try { x = (await api('tool', { place: s.place, name: 'create_project_note', args: { project_id: s.project, task_id: t.id, text, author: me.user } })).text; }
+    catch (e) { x = 'ERROR: ' + e.message; }
+    add.disabled = false;
+    if (!x || refused(x) || /"error"/.test(x)) { err.textContent = x; return; }
+    refreshProject(s, true);
+    openTask(s, { ...t, notes: (t.notes || 0) + 1 });          // shown again, with it
+  } }, 'Add note');
+  notes.replaceChildren(...[el('h3', {}, kept.length ? `Notes (${kept.length})` : 'Notes'),
+    ...kept.map(n => el('div', { class: 'card' }, el('p', { class: 'meta' }, [n.author, n.date].filter(Boolean).join(' · ')), el('p', { class: 'note-text' }, n.text))),
+    !kept.length && el('p', { class: 'meta' }, 'None yet. Add what you know, or let Loyd keep what he works out.'),
+    can.has('create_project_note') && el('div', { class: 'add-note' }, box, err, add)].filter(Boolean));
 }
 
 // ── My week, drawn from the numbers alone ────────────────────────────────────

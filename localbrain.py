@@ -171,8 +171,8 @@ def create_project(name, description=""):
 
 def get_project(project_id):
     p = _project(project_id)
-    tasks = _q("SELECT id, title, status, priority FROM tasks WHERE project_id=? ORDER BY status='done', id",
-               (p["id"],))
+    tasks = _q("SELECT id, title, status, priority, (SELECT COUNT(*) FROM notes n WHERE n.task_id=tasks.id) AS notes "
+               "FROM tasks WHERE project_id=? ORDER BY status='done', id", (p["id"],))
     return {"project": {k: p[k] for k in ("id", "name", "description", "status")}, "tasks": tasks}
 
 
@@ -194,7 +194,7 @@ def project_brief(project_id, expand=""):
         return {"project_id": pid, "expanded": {k: m[k] for k in ("id", "title", "source", "content")}}
     stops = [{"id": m["id"], "title": m["title"], "text": m["content"]} for m in mems
              if m["title"].upper().startswith("STOP")]
-    notes = _q("SELECT id, text, author, created FROM notes WHERE project_id=? ORDER BY id DESC LIMIT 5", (pid,))
+    notes = _q("SELECT id, text, author, created, task_id FROM notes WHERE project_id=? ORDER BY id DESC LIMIT 5", (pid,))
     hand = _q("SELECT id, title, agent, status, next, created FROM handoffs WHERE project_id=? ORDER BY id DESC LIMIT 3",
               (pid,))
     gaps = _q("SELECT id, title FROM gaps WHERE project_id=? AND status='open'", (pid,))
@@ -204,8 +204,8 @@ def project_brief(project_id, expand=""):
         "memory": [{"id": m["id"], "title": m["title"], "updated": _day(m["updated"]), "text": _clip(m["content"])}
                    for m in mems[:12]],
         "older_memory_entries": max(0, len(mems) - 12),
-        "recent_notes": [{"id": n["id"], "text": _clip(n["text"], 200), "author": n["author"], "date": _day(n["created"])}
-                         for n in notes],
+        "recent_notes": [{"id": n["id"], "text": _clip(n["text"], 200), "author": n["author"], "date": _day(n["created"]),
+                          **({"task_id": n["task_id"]} if n["task_id"] else {})} for n in notes],
         "recent_handoffs": [{**h, "created": _day(h["created"])} for h in hand],
         "open_gaps": gaps,
         "instruction": ("Hitting a hard stop = stop and say so." if stops else
@@ -230,12 +230,18 @@ def create_project_memory(project_id, title, content, source=""):
     return {"created": mid, "title": title}
 
 
-def create_project_note(project_id, text, author=""):
+def create_project_note(project_id, text, author="", task_id=None):
     p = _project(project_id)
     if not (text or "").strip():
         raise ValueError("a note needs text")
-    nid = _q("INSERT INTO notes (project_id, text, author, created) VALUES (?,?,?,?)",
-             (p["id"], text.strip(), author or "", time.time()), write=True)
+    if task_id not in (None, "", 0):
+        task_id = int(task_id)
+        if not _q("SELECT 1 FROM tasks WHERE id=? AND project_id=?", (task_id, p["id"])):
+            raise ValueError(f"no task {task_id} on project {p['id']}")
+    else:
+        task_id = None
+    nid = _q("INSERT INTO notes (project_id, text, author, created, task_id) VALUES (?,?,?,?,?)",
+             (p["id"], text.strip(), author or "", time.time(), task_id), write=True)
     _touch(p["id"])
     return {"created": nid}
 
@@ -269,7 +275,9 @@ def task_brief(task_id):
         raise ValueError(f"no task {task_id}")
     t = rows[0]
     brief = project_brief(t["project_id"])
-    return {"task": {k: t[k] for k in ("id", "title", "description", "priority", "status")},
+    notes = _q("SELECT id, text, author, created FROM notes WHERE task_id=? ORDER BY id DESC LIMIT 30", (t["id"],))
+    return {"task": {k: t[k] for k in ("id", "project_id", "title", "description", "priority", "status")},
+            "notes": [{"id": n["id"], "text": n["text"], "author": n["author"], "date": _day(n["created"])} for n in notes],
             "project": brief["project"], "hard_stops": brief["hard_stops"], "memory": brief["memory"][:6]}
 
 
@@ -409,15 +417,16 @@ TOOL_SCHEMAS = [
         "starting 'STOP: ' records a hard stop.",
         {"project_id": _PID, "title": {"type": "string"}, "content": {"type": "string"},
          "source": {"type": "string", "description": "who wrote it"}}, ["project_id", "title", "content"]),
-    _fn("create_project_note", "Leave a dated note on a project.",
-        {"project_id": _PID, "text": {"type": "string"}}, ["project_id", "text"]),
+    _fn("create_project_note", "Leave a dated note on a project, or on one of its tasks (task_id).",
+        {"project_id": _PID, "text": {"type": "string"},
+         "task_id": {"type": "integer", "description": "optional: the task the note is about"}}, ["project_id", "text"]),
     _fn("create_task", "File a task on a project.",
         {"project_id": _PID, "title": {"type": "string"}, "description": {"type": "string"},
          "priority": {"type": "string", "enum": ["low", "medium", "high"]}}, ["project_id", "title"]),
     _fn("update_task", "Move a task: todo, doing, blocked or done.",
         {"task_id": {"type": "integer"}, "status": {"type": "string", "enum": list(TASK_STATUSES)}},
         ["task_id", "status"]),
-    _fn("task_brief", "One task with its project's hard stops and memory.", {"task_id": {"type": "integer"}},
+    _fn("task_brief", "One task with its notes and its project's hard stops and memory.", {"task_id": {"type": "integer"}},
         ["task_id"]),
     _fn("log_handoff", "Leave the standard handoff when you stop working: what you did, where it stands, what is next.",
         {"project_id": _PID, "title": {"type": "string"}, "agent": {"type": "string", "description": "who you are"},
