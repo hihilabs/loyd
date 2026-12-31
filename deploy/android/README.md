@@ -8,6 +8,14 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.18: **alerts from hihilabs.xyz.** On the other place's Phones page (Settings, Devices), opened inside
+My Hi Hi, **Connect this phone** hands the app a device token (it never shows on a page). From then
+on each sync also asks that place for its waiting alerts (`/device/api/alerts`) and shows them as
+notifications; a tap opens the page in its window, and Done / In an hour work as in the hihilabs app.
+No push service: an alert arrives within about a quarter of an hour. The token is kept encrypted and
+goes only to that place; removing the place (long press) forgets it. A pairing link from a browser
+asks first. Needs hihi.labs with My Hi Hi pairing (hihi.labs Forge PR 11).
+
 0.16: **updates by itself, a second place, and the phone's light or dark.** When your Hi Hi serves a
 newer My Hi Hi, the app installs it in the background after a sync (so only when the phone reaches
 your Hi Hi, over Tailscale or at home) and never while one of its screens is open; a quiet
