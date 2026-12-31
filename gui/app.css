@@ -229,3 +229,11 @@ pre.report, .week .report pre { white-space: pre-wrap; overflow-wrap: anywhere; 
 .pick { max-width: 34ch; margin: 18px auto 0; display: grid; gap: 12px; text-align: center; }
 a.button { display: block; padding: 10px 14px; border-radius: 4px; text-decoration: none; }
 .pick a.go { background: var(--pink); color: #22061a; font-weight: 700; }
+
+/* the task Loyd is on, and a task's own notes */
+#focus { display: flex; align-items: center; gap: 6px; padding: 4px 14px; border-top: 1px solid var(--line); background: var(--pane); font-size: 13px; flex: none; }
+#focus[hidden] { display: none; } #focus .linkish { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#focus .x { margin-left: auto; border: 0; color: var(--faint); padding: 2px 8px; }
+#dialog .task-notes .card p { margin-top: 2px; } #dialog .note-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); font-size: 13px; }
+#dialog .add-note { display: grid; gap: 6px; margin-top: 8px; } #dialog .add-note button { justify-self: end; }
+@media (max-width: 760px) { #focus { padding: 6px 12px; } #focus .x { min-width: 40px; min-height: 36px; } }
