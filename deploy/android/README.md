@@ -8,6 +8,11 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.19: **the app's own screens in your theme.** Locked boards, rooms, sharing and New idea take the
+colours of the theme picked in the window (Theme button), and follow it as it changes, Match included.
+In a room, who wrote reads in the accent (you in the second one), when in grey, links in the link
+colour, Delete in red, and Send stands out. Until the window has said, they follow the phone's light
+or dark. The colours are in `Look.java`; keep them in step with the theme blocks in `gui/app.css`.
 0.17: **locked boards on more than one Hi Hi.** Boards you have on one Hi Hi (say a trial copy) stay
 when you add another (your own, or a friend's): Locked boards, then *Add a Hi Hi*, or *Add my own
 Hi Hi*. You are one person on all of them, with the same keys and recovery code, so a code a friend
