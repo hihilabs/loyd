@@ -41,6 +41,9 @@ public class MainActivity extends Activity {
     static final String CHANGE = "change";              // PhoneActivity's "Change address"
     // Coming back from Locked boards: a room was made for a project, or a project is to be opened.
     static final String ROOM_MADE = "room_made", OPEN = "open_project", PLACE = "place", ID = "id", NAME = "name";
+    // Locked boards asks the window for a one-time code to add your own Hi Hi; what to reopen after.
+    static final String PAIR_BOARDS = "pair_boards";
+    private String[] afterPair;
     private WebView web;                                // your own Hi Hi
     // Another place in the app, such as hihilabs.xyz: its own window beside your Hi Hi's, kept while
     // you switch. Added by the person; nothing of it is built in.
@@ -107,7 +110,10 @@ public class MainActivity extends Activity {
         super.onNewIntent(in);
         if (in.getBooleanExtra(CHANGE, false)) ask(getPreferences(MODE_PRIVATE).getString(KEY, ""));
         String place = in.getStringExtra(PLACE), id = in.getStringExtra(ID), name = in.getStringExtra(NAME);
-        if (place != null && id != null && web != null) {
+        if (in.getBooleanExtra(PAIR_BOARDS, false) && web != null) {
+            afterPair = new String[]{place, id, name};
+            call("boardsCode");
+        } else if (place != null && id != null && web != null) {
             if (in.getStringExtra(ROOM_MADE) != null) call("roomMade", place, id, in.getStringExtra(ROOM_MADE), name);
             else if (in.getBooleanExtra(OPEN, false)) call("openProject", place, id, name);
         }
@@ -151,10 +157,7 @@ public class MainActivity extends Activity {
         switchTo(false);
         if (boards == null) return;
         App.run(this, () -> {
-            Locked l = App.locked(this);
-            // Boards already on another server stay there: moving them is a choice in Locked boards.
-            if (l.paired() && !address.equals(l.server())) return getString(R.string.link_boards_elsewhere);
-            l.pair(address, boards, Build.MODEL);
+            App.join(this, address, boards, Build.MODEL);      // boards on other Hi His stay beside these
             return getString(R.string.link_boards_done);
         }, said -> Toast.makeText(this, said, Toast.LENGTH_LONG).show());
     }
@@ -165,6 +168,22 @@ public class MainActivity extends Activity {
         for (int i = 0; i < values.length; i++)
             js.append(i == 0 ? "" : ",").append(org.json.JSONObject.quote(values[i] == null ? "" : values[i]));
         web.evaluateJavascript(js.append(")").toString(), null);
+    }
+
+    /** myhihi://boards?code=…: the window's one-time code, fetched because Locked boards asked for it. */
+    private void pairBoards(String home, String code) {
+        String[] then = afterPair;
+        afterPair = null;
+        if (then == null || code == null || !CODE.matcher(code).matches()) return;   // only when the app asked
+        App.run(this, () -> {
+            App.join(this, home, code, Build.MODEL);
+            return true;
+        }, ok -> {
+            Intent back = new Intent(this, BoardsActivity.class);
+            if (then[0] != null && then[1] != null) back.putExtra(BoardsActivity.NEW_ROOM, true)
+                    .putExtra(PLACE, then[0]).putExtra(ID, then[1]).putExtra(NAME, then[2]);
+            startActivity(back);
+        });
     }
 
     /** myhihi://room?b=<board> opens a project's room; ?new=1 makes one. Both name the project. */
@@ -651,6 +670,10 @@ public class MainActivity extends Activity {
                 if (same(to, home)) return false;
                 if ("myhihi".equals(to.getScheme()) && "share".equals(to.getHost())) {
                     share(to);
+                    return true;
+                }
+                if ("myhihi".equals(to.getScheme()) && "boards".equals(to.getHost())) {
+                    pairBoards(home.toString(), to.getQueryParameter("code"));
                     return true;
                 }
                 if ("myhihi".equals(to.getScheme()) && "room".equals(to.getHost())) {

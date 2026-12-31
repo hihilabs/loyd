@@ -10,6 +10,7 @@ import java.util.List;
  * Runs the app's locked-board code, off the phone, against a real board server (two people, two phones).
  * Never point it at a live server: it replaces both accounts' keys.
  *   Check room
+ *   Check two <server1> <server2> <codeA@1> <codeA@2> <codeB@2> <codeB@2 again>
  *   Check vectors <locked-vectors.json>
  *   Check server <http://host:port/> <codeA> <codeB> <codeA2> <codeB2>
  */
@@ -41,6 +42,7 @@ final class Check {
 
     public static void main(String[] args) throws Exception {
         if (args[0].equals("room")) room();
+        else if (args[0].equals("two")) two(args[1], args[2], args[3], args[4], args[5], args[6]);
         else if (args[0].equals("vectors")) vectors(args[1]);
         else server(args[1], args[2], args[3], args[4], args[5]);
         System.out.println(passed + " passed");
@@ -84,6 +86,38 @@ final class Check {
         ok(room.talk.size() == 7, "a loop of replies loses nothing");
         ok(Locked.firstLink("look https://x.com/a?b=1, nice").equals("https://x.com/a?b=1"), "a pasted link is found");
         ok(Locked.firstLink("no link here").isEmpty(), "no link, no link");
+    }
+
+    /** One person on two board servers: the second takes the first's keys, so friends see one person. */
+    static void two(String url1, String url2, String codeA1, String codeA2, String codeB2, String codeB2again)
+            throws Exception {
+        Locked a = new Locked(new Wire(), new Memory()), a2 = new Locked(new Wire(), new Memory());
+        a.pair(url1, codeA1, "A");
+        a.newKeys(false);
+        ok(refused(() -> a2.adopt(a)).contains("Pair"), "adopting needs pairing first");
+        a2.pair(url2, codeA2, "A");
+        a2.adopt(a);
+        ok(a2.ready() && a2.personId().equals(a.personId()) && a2.myFingerprint().equals(a.myFingerprint()),
+                "the same person, same keys, on the second server");
+        a2.adopt(a);
+        ok(a2.ready(), "adopting again changes nothing");
+        Locked b = new Locked(new Wire(), new Memory());
+        b.pair(url2, codeB2, "B");
+        b.newKeys(false);
+        String board = a2.createBoard("On the second one");
+        b.sync();
+        a2.sync();
+        b.verify(a2.me(), a.myFingerprint());              // the code checked once is the same everywhere
+        a2.verify(b.me(), b.myFingerprint());
+        a2.invite(board, b.me());
+        a2.write(board, "hello from server two", "", null, "2026-12-31T00:00:00Z");
+        a2.flush();
+        b.sync();
+        ok(b.items(board).size() == 1 && b.items(board).get(0).text.equals("hello from server two"), "B reads it there");
+        ok(a2.holds(board) && !a.holds(board) && a2.boards().get(0).server.equals(url2), "the board stays on its own server");
+        Locked b2 = new Locked(new Wire(), new Memory());
+        b2.pair(url2, codeB2again, "B's other phone");
+        ok(refused(() -> b2.adopt(a)).contains("already has other keys") && !b2.ready(), "someone else's account is never taken over");
     }
 
     static void server(String url, String codeA, String codeB, String codeA2, String codeB2) throws Exception {

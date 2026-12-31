@@ -56,7 +56,7 @@ final class Locked {
     }
 
     static final class Board {
-        String id, name;
+        String id, name, server = "";
         int owner, epoch;
         boolean mine, needsKey, needsRotation;
     }
@@ -188,6 +188,31 @@ final class Locked {
         if (s.has("user") && s.getInt("user") != r.getInt("user")) forget();   // somebody else's keys
         s.put("server", server).put("token", r.getString("token"))
                 .put("user", r.getInt("user")).put("name", r.getString("name"));
+        save();
+    }
+
+    /** True when this board lives on this server. */
+    boolean holds(String board) throws JSONException { return s.getJSONObject("boards").has(board); }
+
+    /**
+     * The same person on one more board server: this phone's keys, person id and who was checked, taken
+     * from the phone's first server, so friends see one person everywhere and one recovery code opens all.
+     * Refused when this account already holds someone else's keys.
+     */
+    void adopt(Locked from) throws Exception {
+        if (!from.ready()) throw new Refused("Set up locked boards on your first Hi Hi before adding another.", 409);
+        if (!paired()) throw new Refused("Pair with this Hi Hi first.", 401);
+        if (ready() && personId().equals(from.personId())) return;
+        JSONObject me = api("GET", "me", null);
+        for (String k : new String[]{"pid", "enc", "sign", "rk"}) s.put(k, from.s.getString(k));
+        s.put("verified", new JSONObject(from.s.getJSONObject("verified").toString()));
+        if (me.isNull("key")) putKey(false);
+        else if (!me.getJSONObject("key").getString("person").equals(personId())
+                || !myPublic("enc").equals(me.getJSONObject("key").getString("enc_public"))) {
+            for (String k : new String[]{"pid", "enc", "sign", "rk"}) s.remove(k);
+            throw new Refused("Your account on " + server() + " already has other keys. Restore them there with "
+                    + "that recovery code instead.", 409);
+        }
         save();
     }
 
@@ -464,6 +489,7 @@ final class Locked {
             JSONObject j = board(id);
             Board b = new Board();
             b.id = id;
+            b.server = server();
             b.owner = j.getInt("owner");
             b.mine = b.owner == me();
             b.epoch = j.getInt("epoch");
