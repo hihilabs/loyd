@@ -241,10 +241,65 @@ public class MainActivity extends Activity {
         startActivity(in);
     }
 
+    /** "1.10" > "1.9": numbers compared one by one. */
+    static int compare(String a, String b) {
+        String[] x = a.split("\\."), y = b.split("\\.");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = i < x.length ? number(x[i]) : 0, q = i < y.length ? number(y[i]) : 0;
+            if (p != q) return Integer.compare(p, q);
+        }
+        return 0;
+    }
+
+    private static int number(String s) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Your Hi Hi serves a newer My Hi Hi (learned on the last sync): offer it once per version.
+     * Update opens the file in the phone's browser, which downloads it; Android asks before installing.
+     */
+    private void offerUpdate(String address) {
+        android.content.SharedPreferences p = Phone.prefs(this);
+        String mine;
+        try {
+            mine = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return;
+        }
+        org.json.JSONObject offer;
+        try {
+            offer = new org.json.JSONObject(p.getString("app_offer", ""));
+        } catch (org.json.JSONException e) {
+            return;
+        }
+        String version = offer.optString("version"), file = offer.optString("file");
+        if (mine == null || version.isEmpty() || !file.matches("my-hihi-[0-9.]+\\.apk") || compare(version, mine) <= 0
+                || version.equals(p.getString("app_declined", ""))) return;
+        new AlertDialog.Builder(this).setTitle("My Hi Hi " + version + " is ready")
+                .setMessage("Your Hi Hi has a newer My Hi Hi. You have " + mine + ".\n\nUpdate opens it in your browser; "
+                        + "open the download when it finishes and tap Update. Everything in the app stays.")
+                .setPositiveButton("Update", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address + file)));
+                    } catch (ActivityNotFoundException ignored) {
+                        // no browser on the phone
+                    }
+                })
+                .setNegativeButton("Later", (d, w) -> p.edit().putString("app_declined", version).apply())
+                .show();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         SyncJob.plan(this);
+        String home = getPreferences(MODE_PRIVATE).getString(KEY, null);
+        if (web != null && home != null) offerUpdate(home);
         if (web != null) {
             App.run(this, () -> Own.flush(this), left -> { });
             Phone.syncSoon(this, null);

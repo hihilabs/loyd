@@ -7,7 +7,7 @@ import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
 
-/** Keeps the calendar and what is set fresh, about every quarter of an hour. */
+/** Keeps the calendar, what is set and the rooms fresh, about every quarter of an hour. */
 public class SyncJob extends JobService {
     static void plan(Context c) {
         JobScheduler jobs = c.getSystemService(JobScheduler.class);
@@ -21,7 +21,7 @@ public class SyncJob extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        Phone.syncSoon(this, () -> jobFinished(params, false));
+        Phone.syncSoon(this, () -> Rooms.check(this, () -> jobFinished(params, false)));
         return true;
     }
 

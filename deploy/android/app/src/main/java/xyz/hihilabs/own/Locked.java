@@ -419,6 +419,11 @@ final class Locked {
 
     private void keep(JSONObject b, JSONObject row) throws JSONException {
         JSONObject items = b.getJSONObject("items");
+        // Someone else's new note on a board this phone already had: counted for "new in a room".
+        // Not on the first sync of a board, or its whole history would count as new.
+        if (!row.getBoolean("deleted") && !items.has(row.getString("id")) && b.getInt("cursor") > 0
+                && row.getInt("author") != me())
+            b.put("unseen", b.optInt("unseen") + 1);
         if (row.getBoolean("deleted")) items.remove(row.getString("id"));
         else items.put(row.getString("id"), new JSONObject().put("author", row.getInt("author"))
                 .put("person", row.getString("author_person"))
@@ -691,6 +696,33 @@ final class Locked {
     }
 
     /** A board's notes, oldest first, with what is still waiting to go at the end. */
+    /** Boards with notes from others since they were last opened here: id to how many. */
+    java.util.Map<String, Integer> unseen() throws Exception {
+        java.util.Map<String, Integer> out = new java.util.HashMap<>();
+        JSONObject boards = s.getJSONObject("boards");
+        for (String id : keys(boards)) {
+            int n = boards.getJSONObject(id).optInt("unseen");
+            if (n > 0) out.put(id, n);
+        }
+        return out;
+    }
+
+    /** How many of those the phone has already said; so a quiet sync doesn't ring again. */
+    int told(String board) throws Exception { return board(board).optInt("told"); }
+
+    void told(String board, int n) throws Exception {
+        board(board).put("told", n);
+        save();
+    }
+
+    /** The board was opened: nothing on it is new any more. */
+    void seen(String board) throws Exception {
+        JSONObject b = s.getJSONObject("boards").optJSONObject(board);
+        if (b == null || (b.optInt("unseen") == 0 && b.optInt("told") == 0)) return;
+        b.put("unseen", 0).put("told", 0);
+        save();
+    }
+
     List<Item> items(String board) throws Exception {
         JSONObject b = board(board);
         List<Item> out = new ArrayList<>();
