@@ -382,7 +382,51 @@ function row(s, cls, ...kids) {
 }
 const clean = t => String(t).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r(?!\n)/g, '\n');
 const refused = t => /^(ERROR|DENIED|REFUSED|THROTTLED)/.test(t);
-function out(s, text) { return row(s, refused(text) ? 'bad' : 'out', clean(text)); }
+function out(s, text) { const t = clean(text); return row(s, refused(t) ? 'bad' : 'out', ...(refused(t) ? [t] : paint(t))); }
+
+// Output that reads at a glance: names, arguments, keys, numbers, tags and trouble each get
+// their own colour (the theme decides which). Words only: nothing is changed, only coloured.
+const tint = (c, t) => el('span', { class: c }, t);
+const BIG = 120000;                                    // past this, plain text: colouring would stall the page
+function paint(text) {
+  if (text.length > BIG) return [text];
+  const j = text.trim();
+  if (/^[[{]/.test(j)) try { return paintJSON(JSON.stringify(JSON.parse(j), null, 2)); } catch { /* not data after all */ }
+  const kids = [];
+  text.split('\n').forEach((line, i) => { if (i) kids.push('\n'); kids.push(...paintLine(line)); });
+  return kids;
+}
+function paintJSON(t) {
+  const kids = []; let at = 0;
+  for (const m of t.matchAll(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g)) {
+    if (m.index > at) kids.push(t.slice(at, m.index));
+    kids.push(m[2] !== undefined ? tint('c-key', m[1]) : m[1] ? tint('c-str', m[1]) : tint(m[3] ? 'c-lit' : 'c-num', m[0]));
+    if (m[2]) kids.push(m[2]);
+    at = m.index + m[0].length;
+  }
+  if (at < t.length) kids.push(t.slice(at));
+  return kids;
+}
+function paintLine(line) {
+  if (!line.trim()) return [line];
+  if (/^\s*(error|fatal|failed|traceback|denied|refused|cannot|can't|no such)\b|\b(error|exception):/i.test(line)) return [tint('c-bad', line)];
+  if (/^\s*(warn(ing)?|note|hint)\b/i.test(line)) return [tint('c-warn', line)];
+  if (/^\s*([A-Z][A-Z0-9_%-]*(\s{1,}|$)){2,}$/.test(line)) return [tint('c-head', line)];     // a table's header, NAME  STATUS
+  const kv = line.match(/^(\s*)([A-Za-z][\w .\/()-]{0,38}?)(:\s+|=)(\S.*)$/);
+  if (kv && !/^\s*https?$/.test(kv[2])) return [kv[1], tint('c-key', kv[2]), kv[3], ...paintBits(kv[4])];
+  return paintBits(line);
+}
+function paintBits(t) {
+  const kids = []; let at = 0;
+  const re = /(\[[^\]\n]{1,30}\])|(https?:\/\/\S+)|\b(ok|up|running|healthy|active|done|yes|true)\b|\b(down|exited|stopped|blocked|no|false|unhealthy)\b|((?<![\w.])-?\d+(?:[.,:]\d+)*(?:\s?(?:%|[KMGTP]i?B|[KMGT]|B|ms|s|h|d|°C|W|MHz|GHz))?)(?![\w-])/gi;
+  for (const m of t.matchAll(re)) {
+    if (m.index > at) kids.push(t.slice(at, m.index));
+    kids.push(tint(m[1] ? 'c-tag' : m[2] ? 'c-link' : m[3] ? 'c-ok' : m[4] ? 'c-off' : 'c-num', m[0]));
+    at = m.index + m[0].length;
+  }
+  if (at < t.length) kids.push(t.slice(at));
+  return kids;
+}
 
 // Loyd's answers: code blocks, bullets, bold and `code`. Nothing else is needed.
 function inline(text) {
@@ -472,6 +516,7 @@ async function follow(s, id) {
     if (last.done) break;
   }
   s.job = null; busy(s, false);
+  if (text.data && text.data.length <= BIG) n.replaceChildren(...paint(text.data));     // coloured once it is all there
   if (last && last.done) {
     if (!text.data) n.remove();
     if (last.stopped) row(s, 'note', 'Stopped.'); else if (last.code) row(s, 'bad', `Ended with code ${last.code} after ${last.for} s.`);
@@ -609,7 +654,12 @@ const COMMANDS = {
     const s = cur;
     try {
       const t = (await api('tools' + q({ place: s.place }))).tools;
-      out(s, t.map(x => `${x.name}${x.args.length ? '  ' + x.args.join(', ') : ''}\n    ${x.about}`).join('\n'));
+      row(s, 'out tools', ...t.map(x => {
+        const tag = String(x.about || '').match(/^\[([^\]]+)\]\s*/);
+        return el('div', { class: 'tool' }, tint('c-name', x.name), x.args.length ? ' ' : '',
+          ...x.args.map((a, i) => [i ? tint('c-sep', ', ') : '', tint('c-arg', a)]).flat(),
+          el('span', { class: 'c-about' }, tag ? tint('c-tag', tag[0].trim()) : '', tag ? ' ' : '', tag ? x.about.slice(tag[0].length) : x.about));
+      }));
     } catch (x) { row(s, 'bad', x.message); }
   }],
   run: ['<tool> name=value', 'Run one tool yourself, no model', async a => {
@@ -636,12 +686,14 @@ const COMMANDS = {
   }],
   clear: ['', 'Clear this terminal and start fresh', () => wipe(false)],
   forget: ['', 'Clear it and delete what was said here', () => wipe(true)],
-  help: ['', 'What you can type', () => row(cur, 'out',
-    Object.entries(COMMANDS).map(([k, [a, d]]) => `/${k} ${a}`.padEnd(26) + d).join('\n') +
-    '\n\n' + 'Ctrl+K'.padEnd(26) + 'Find a project' + (me.hosted ? '' :
-    '\n' + '!<command>'.padEnd(26) + 'Run one shell command from here\n' + 'Ctrl+J'.padEnd(26) + 'Switch between Loyd and the shell') +
-    '\n\nWhat you say to Loyd is kept on this computer.' + (me.hosted ? '' :
-    ' A command that takes a while shows its output as it runs, and Stop ends it.\nEach shell command runs on its own, so programs that take over the screen (vim, top) don\'t work here.'))],
+  help: ['', 'What you can type', () => {
+    const line = (k, a, d) => el('div', { class: 'cmd' }, el('span', {}, tint('c-name', k), a ? ' ' : '', a ? tint('c-arg', a) : ''), tint('c-about', d));
+    row(cur, 'out help', ...Object.entries(COMMANDS).map(([k, [a, d]]) => line('/' + k, a, d)),
+      el('div', { class: 'gap' }), line('Ctrl+K', '', 'Find a project'),
+      ...(me.hosted ? [] : [line('!', '<command>', 'Run one shell command from here'), line('Ctrl+J', '', 'Switch between Loyd and the shell')]),
+      el('p', { class: 'c-about' }, 'What you say to Loyd is kept on this computer.' + (me.hosted ? '' :
+        ' A command that takes a while shows its output as it runs, and Stop ends it.\nEach shell command runs on its own, so programs that take over the screen (vim, top) don\'t work here.')));
+  }],
 };
 
 async function write(tool, args, given) {
@@ -704,7 +756,7 @@ async function check() {
     const parts = (await api('glance' + q({ place: s.place }))).parts;
     busy(s, false);
     if (!parts.length) row(s, 'note', 'This place has no machine to check.');
-    for (const p of parts) row(s, 'out', el('b', {}, p.name.replace(/^ops_/, '').replace(/_/g, ' ')), '\n', clean(p.text));
+    for (const p of parts) row(s, 'out', el('b', { class: 'c-name' }, p.name.replace(/^ops_/, '').replace(/_/g, ' ')), '\n', ...paint(clean(p.text)));
   } catch (x) { busy(s, false); row(s, 'bad', x.message); }
 }
 
