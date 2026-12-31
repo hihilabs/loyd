@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.util.Base64;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
@@ -24,6 +25,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,7 +41,15 @@ public class MainActivity extends Activity {
     static final String CHANGE = "change";              // PhoneActivity's "Change address"
     // Coming back from Locked boards: a room was made for a project, or a project is to be opened.
     static final String ROOM_MADE = "room_made", OPEN = "open_project", PLACE = "place", ID = "id", NAME = "name";
-    private WebView web;
+    private WebView web;                                // your own Hi Hi
+    // Another place in the app, such as hihilabs.xyz: its own window beside your Hi Hi's, kept while
+    // you switch. Added by the person; nothing of it is built in.
+    private static final String PLACE2 = "place2";
+    private WebView site;
+    private boolean onSite;
+    private boolean homeDown;                           // your Hi Hi failed while the other place showed
+    private FrameLayout stage;
+    private Button placeButton;
     private boolean loaded;                             // the window's page has finished loading
     private String pendingView;                         // a long-press shortcut's part of the window, once loaded
     private ValueCallback<Uri[]> files;                 // the page is waiting for picked files
@@ -103,6 +113,7 @@ public class MainActivity extends Activity {
         }
         String v = view(in);
         if (v != null) {
+            switchTo(false);
             if (web != null && loaded) openView(v);
             else pendingView = v;
         }
@@ -137,6 +148,7 @@ public class MainActivity extends Activity {
         getPreferences(MODE_PRIVATE).edit().putString(KEY, address).apply();
         if (was != null && !was.equals(address)) Phone.forgetServer(this);
         show(address + "#c=" + Uri.encode(code));           // the page signs in with it, once
+        switchTo(false);
         if (boards == null) return;
         App.run(this, () -> {
             Locked l = App.locked(this);
@@ -260,39 +272,58 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Your Hi Hi serves a newer My Hi Hi (learned on the last sync): offer it once per version.
-     * Update opens the file in the phone's browser, which downloads it; Android asks before installing.
+     * Your Hi Hi serves a newer My Hi Hi (learned on the last sync): offer it once per version. Update
+     * installs it here (Updater); the first time, Android's "Install unknown apps" switch for this app
+     * has to be turned on, and from then on later versions can arrive by themselves. The browser stays
+     * as the way round.
      */
     private void offerUpdate(String address) {
         android.content.SharedPreferences p = Phone.prefs(this);
-        String mine;
-        try {
-            mine = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception e) {
-            return;
-        }
-        org.json.JSONObject offer;
-        try {
-            offer = new org.json.JSONObject(p.getString("app_offer", ""));
-        } catch (org.json.JSONException e) {
-            return;
-        }
+        org.json.JSONObject offer = Updater.offer(this);
+        if (offer == null) return;
         String version = offer.optString("version"), file = offer.optString("file");
-        if (mine == null || version.isEmpty() || !file.matches("my-hihi-[0-9.]+\\.apk") || compare(version, mine) <= 0
-                || version.equals(p.getString("app_declined", ""))) return;
+        if (version.equals(p.getString("app_declined", ""))) return;
+        boolean allowed = Updater.allowed(this);
         new AlertDialog.Builder(this).setTitle("My Hi Hi " + version + " is ready")
-                .setMessage("Your Hi Hi has a newer My Hi Hi. You have " + mine + ".\n\nUpdate opens it in your browser; "
-                        + "open the download when it finishes and tap Update. Everything in the app stays.")
+                .setMessage("Your Hi Hi has a newer My Hi Hi. You have " + Updater.mine(this) + ". Everything in the app stays."
+                        + (allowed ? "" : "\n\nTo update here, Android needs this app's \"Install unknown apps\" switch on, "
+                        + "once. Update opens it: turn it on and come back. After that, new versions can install "
+                        + "by themselves (you can turn that off on the Phone screen)."))
                 .setPositiveButton("Update", (d, w) -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address + file)));
-                    } catch (ActivityNotFoundException ignored) {
-                        // no browser on the phone
+                    if (!allowed) {
+                        try {
+                            startActivity(Updater.allowScreen(this));
+                        } catch (ActivityNotFoundException e) {
+                            browser(address + file);
+                        }
+                        return;
                     }
+                    Toast.makeText(this, "Getting My Hi Hi " + version + "...", Toast.LENGTH_SHORT).show();
+                    App.run(this, () -> {
+                        try {
+                            Updater.install(this, address, offer);
+                            return null;                    // Android takes it from here
+                        } catch (Exception e) {
+                            return "Couldn't update from your Hi Hi" + (e.getMessage() == null ? "." : ": " + e.getMessage())
+                                    + " Try again, or use Browser.";
+                        }
+                    }, problem -> {
+                        if (problem != null) Toast.makeText(this, problem, Toast.LENGTH_LONG).show();
+                    });
                 })
+                .setNeutralButton("Browser", (d, w) -> browser(address + file))
                 .setNegativeButton("Later", (d, w) -> p.edit().putString("app_declined", version).apply())
                 .show();
     }
+
+    private void browser(String address) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)));
+        } catch (ActivityNotFoundException ignored) {
+            // no browser on the phone
+        }
+    }
+
 
     @Override
     protected void onResume() {
@@ -307,6 +338,10 @@ public class MainActivity extends Activity {
     }
 
     private void failed(String address) {
+        if (onSite && site != null) {                       // you're on the other place: tell, don't take it away
+            homeDown = true;
+            return;
+        }
         drop();
         LinearLayout box = column();
         box.addView(text(R.string.failed, 18));
@@ -317,6 +352,17 @@ public class MainActivity extends Activity {
         box.addView(button(R.string.retry, () -> show(address)));
         box.addView(button(R.string.change, () -> ask(address)));
         box.addView(button(R.string.boards, this::boards));
+        String other = place2();
+        if (other != null) {
+            Button open = new Button(this);
+            open.setText("Open " + host(other));
+            open.setAllCaps(false);
+            open.setOnClickListener(v -> {                  // the other place doesn't need your Hi Hi
+                onSite = true;
+                show(address);
+            });
+            box.addView(open);
+        }
         setContentView(box);
     }
 
@@ -396,6 +442,176 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** A page's file picker (Restore from a file, an upload on the other place). */
+    private boolean choose(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
+        if (files != null) files.onReceiveValue(null);
+        files = callback;
+        Intent pick = params.createIntent();
+        if (pick.getType() == null || !pick.getType().contains("/")) pick.setType("*/*");
+        if (params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+            pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(pick, FILES);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            files = null;
+            return false;
+        }
+    }
+
+    // ---- another place (hihilabs.xyz, or any https site the person adds)
+    private String place2() { return getPreferences(MODE_PRIVATE).getString(PLACE2, null); }
+
+    private static String host(String address) { return Uri.parse(address).getHost(); }
+
+    private void placeTapped() {
+        if (place2() == null) addPlace();
+        else switchTo(!onSite);
+    }
+
+    private void addPlace() {
+        EditText field = new EditText(this);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        field.setHint("hihilabs.xyz");
+        new AlertDialog.Builder(this).setTitle("Another place")
+                .setMessage("A second site to keep inside My Hi Hi, such as hihilabs.xyz. You sign in there yourself, "
+                        + "and the switch at the bottom moves between it and your own Hi Hi. Your Hi Hi isn't told.")
+                .setView(field)
+                .setPositiveButton("Add", (d, w) -> {
+                    String typed = field.getText().toString().trim();
+                    String address = clean(typed.isEmpty() ? "hihilabs.xyz" : typed);
+                    String own = getPreferences(MODE_PRIVATE).getString(KEY, "");
+                    if (address == null || address.equals(own)) {
+                        Toast.makeText(this, "That needs to be an https address other than your own Hi Hi.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    getPreferences(MODE_PRIVATE).edit().putString(PLACE2, address).apply();
+                    switchTo(true);
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    /** Long-press on the switch: take the other place out of the app, and its sign-in with it. */
+    private void placeMenu() {
+        String other = place2();
+        if (other == null) {
+            addPlace();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle(host(other))
+                .setItems(new String[]{"Open " + host(other), "Remove " + host(other) + " from My Hi Hi"}, (d, which) -> {
+                    if (which == 0) switchTo(true);
+                    else new AlertDialog.Builder(this)
+                            .setMessage("Remove " + host(other) + "? Its window closes and this app forgets its sign-in. "
+                                    + "Nothing changes on the site.")
+                            .setPositiveButton("Remove", (d2, w2) -> removePlace(other))
+                            .setNegativeButton("Cancel", null).show();
+                }).show();
+    }
+
+    private void removePlace(String address) {
+        switchTo(false);
+        if (site != null) {
+            if (stage != null) stage.removeView(site);
+            site.destroy();
+            site = null;
+        }
+        android.webkit.CookieManager jar = android.webkit.CookieManager.getInstance();
+        String cookies = jar.getCookie(address);
+        if (cookies != null) for (String one : cookies.split(";")) {
+            String name = one.split("=", 2)[0].trim();
+            if (name.isEmpty()) continue;
+            jar.setCookie(address, name + "=; Max-Age=0; Path=/");
+            jar.setCookie(address, name + "=; Max-Age=0; Path=/; Domain=" + host(address));
+        }
+        jar.flush();
+        getPreferences(MODE_PRIVATE).edit().remove(PLACE2).apply();
+        switchTo(false);
+    }
+
+    /** Shows the other place (true) or your own Hi Hi (false); both windows stay as they were. */
+    private void switchTo(boolean other) {
+        String address = place2();
+        if (!other && homeDown) {                           // back to your Hi Hi, which didn't load: try again
+            homeDown = false;
+            onSite = false;
+            String home = getPreferences(MODE_PRIVATE).getString(KEY, null);
+            if (home != null) {
+                show(home);
+                return;
+            }
+        }
+        onSite = other && address != null && stage != null;
+        if (onSite && site == null) makeSite(address);
+        if (web != null) web.setVisibility(onSite ? View.GONE : View.VISIBLE);
+        if (site != null) site.setVisibility(onSite ? View.VISIBLE : View.GONE);
+        if (placeButton != null)
+            placeButton.setText(address == null ? "+ Place" : onSite ? getString(R.string.app_name) : host(address));
+    }
+
+    private void makeSite(String address) {
+        Uri there = Uri.parse(address);
+        site = new WebView(this);
+        WebSettings s = site.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setUserAgentString(s.getUserAgentString() + " MyHiHi");
+        site.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                return choose(callback, params);
+            }
+        });
+        site.setDownloadListener((url, agent, disposition, mime, length) -> {
+            if (!url.startsWith("https://")) return;        // the site's own in-page files aren't handed over
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (ActivityNotFoundException ignored) {
+                // nothing on the phone opens it
+            }
+        });
+        site.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri to = request.getUrl();
+                if (same(to, there)) return false;
+                String scheme = to.getScheme();             // anywhere else opens in the browser
+                if ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme)) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, to));
+                    } catch (ActivityNotFoundException ignored) {
+                        // nothing on the phone opens it
+                    }
+                }
+                return true;                                // intent: links are for other apps
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame() && view == site)
+                    Toast.makeText(MainActivity.this, "Couldn't reach " + there.getHost() + ". Pull down or switch back and try again.",
+                            Toast.LENGTH_LONG).show();
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                view.post(() -> {
+                    if (view != site) return;
+                    if (stage != null) stage.removeView(site);
+                    site.destroy();
+                    site = null;
+                    if (onSite) switchTo(true);
+                });
+                return true;
+            }
+        });
+        stage.addView(site, new FrameLayout.LayoutParams(-1, -1));
+        site.loadUrl(address);
+    }
+
     private void show(String address) {
         drop();
         Uri home = Uri.parse(address);
@@ -411,18 +627,7 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (files != null) files.onReceiveValue(null);
-                files = callback;
-                Intent pick = params.createIntent();
-                if (pick.getType() == null || !pick.getType().contains("/")) pick.setType("*/*");
-                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                try {
-                    startActivityForResult(pick, FILES);
-                    return true;
-                } catch (ActivityNotFoundException e) {
-                    files = null;
-                    return false;
-                }
+                return choose(callback, params);
             }
         });
         web.setDownloadListener((url, agent, disposition, mime, length) -> {
@@ -497,22 +702,37 @@ public class MainActivity extends Activity {
         LinearLayout frame = new LinearLayout(this);
         frame.setOrientation(LinearLayout.VERTICAL);
         frame.setFitsSystemWindows(true);
-        frame.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        stage = new FrameLayout(this);
+        stage.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        if (site != null) {                                 // the other place's window, as it was
+            if (site.getParent() != null) ((android.view.ViewGroup) site.getParent()).removeView(site);
+            stage.addView(site, new FrameLayout.LayoutParams(-1, -1));
+        }
+        frame.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout bar = new LinearLayout(this);
+        placeButton = new Button(this);
+        placeButton.setOnClickListener(v -> placeTapped());
+        placeButton.setOnLongClickListener(v -> {
+            placeMenu();
+            return true;
+        });
         for (Button b : new Button[]{button(R.string.boards, this::boards),
-                button(R.string.phone, () -> startActivity(new Intent(this, PhoneActivity.class)))}) {
+                button(R.string.phone, () -> startActivity(new Intent(this, PhoneActivity.class))), placeButton}) {
             b.setAllCaps(false);
             bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
         }
         frame.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         setContentView(frame);
+        switchTo(onSite);
         web.loadUrl(address);
     }
 
     // Back walks the page's history first.
     @Override
     public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack();
+        WebView now = onSite && site != null ? site : web;
+        if (now != null && now.canGoBack()) now.goBack();
+        else if (onSite) switchTo(false);                  // back from the other place lands on your Hi Hi
         else super.onBackPressed();
     }
 }

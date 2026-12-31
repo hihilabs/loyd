@@ -33,6 +33,21 @@ public class PhoneActivity extends Activity {
         box.addView(button(R.string.screen_allow, this::screen));
         box.addView(button(R.string.phone_now, this::now));
         box.addView(button(R.string.change, this::change));
+        android.widget.CheckBox auto = new android.widget.CheckBox(this);
+        auto.setText(R.string.auto_update);
+        auto.setChecked(Updater.on(this));
+        auto.setOnCheckedChangeListener((v, on) -> {
+            Updater.set(this, on);
+            if (on && !Updater.allowed(this)) {
+                android.widget.Toast.makeText(this, R.string.auto_update_allow, android.widget.Toast.LENGTH_LONG).show();
+                try {
+                    startActivity(Updater.allowScreen(this));
+                } catch (android.content.ActivityNotFoundException ignored) {
+                    // no such settings page on this phone
+                }
+            }
+        });
+        box.addView(auto);
         state = new TextView(this);
         box.addView(state);
         setContentView(box);

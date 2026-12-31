@@ -8,6 +8,18 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.16: **updates by itself, a second place, and the phone's light or dark.** When your Hi Hi serves a
+newer My Hi Hi, the app installs it in the background after a sync (so only when the phone reaches
+your Hi Hi, over Tailscale or at home) and never while one of its screens is open; a quiet
+notification says it updated. It needs Android's "Install unknown apps" switch on for My Hi Hi once
+(the update offer or the Phone screen opens it). Android 12 and later let an app that updates itself
+skip the tap; when Android still wants one, a notification asks. Android checks the new file is
+signed with the same key, and the app checks it is My Hi Hi at the offered version. The Phone
+screen has a switch to turn it off. The bottom bar has a third button for **another place**, such as
+hihilabs.xyz: its own window beside your Hi Hi's, kept as it was when you switch; you sign in there
+yourself, links to other sites open in the browser, and a long press removes it (and its sign-in).
+The window now follows the phone's light or dark mode, so the window's "Match this device" theme works.
+
 0.15: **new in a room, and updates from your Hi Hi.** With the quarter-hourly sync the app checks your
 locked boards and rooms; when friends wrote, a quiet notification names the board and how many new
 notes (never what they say), and a tap opens it. Your Hi Hi tells the app which My Hi Hi it serves
