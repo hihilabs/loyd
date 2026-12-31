@@ -83,12 +83,17 @@ public class ShareActivity extends Screen {
         App.run(this, () -> {
             Locked l = App.locked(this);
             if (!l.ready()) return null;
-            try {
-                l.sync();
-            } catch (java.io.IOException offline) {
-                // the boards and people already on the phone will do; the note waits in the outbox
+            List<Locked.Board> all = new java.util.ArrayList<>();
+            for (Locked one : App.all(this)) {
+                if (!one.ready()) continue;
+                try {
+                    one.sync();
+                } catch (java.io.IOException offline) {
+                    // the boards and people already on the phone will do; the note waits in the outbox
+                }
+                all.addAll(one.boards());
             }
-            return new Object[]{l.boards(), l.people()};
+            return new Object[]{all, l.people()};
         }, got -> {
             if (got == null) {
                 say("To send it encrypted to someone, set up locked boards first.", 15);
@@ -105,7 +110,7 @@ public class ShareActivity extends Screen {
             for (Locked.Person p : people) {
                 if (!p.verified) continue;
                 shown++;
-                button(p.name, () -> send(l -> l.boardFor(p.id), p.name));
+                button(p.name, () -> send(l -> l.boardFor(p.id), p.name, null));
             }
             if (shown == 0) button("Check someone's code first", () -> {
                 startActivity(new Intent(this, BoardsActivity.class));
@@ -113,17 +118,18 @@ public class ShareActivity extends Screen {
             });
             say(whole ? "Or put them on a board" : "Or put it on a locked board", 18);
             for (Locked.Board b : boards)
-                if (!b.needsKey) button(b.name, () -> send(l -> b.id, b.name));
+                if (!b.needsKey) button(b.name, () -> send(l -> b.id, b.name, b.id));
             if (whole) button("A new board for these", () -> send(
-                    l -> l.createBoard("Ideas " + LocalDate.now()), "a new board. Add people to it in Locked boards"));
+                    l -> l.createBoard("Ideas " + LocalDate.now()), "a new board. Add people to it in Locked boards", null));
         });
     }
 
     private interface Target { String board(Locked l) throws Exception; }
 
-    private void send(Target target, String name) {
+    /** on: the board it goes to, so its own server carries it; null for the first server. */
+    private void send(Target target, String name, String on) {
         App.run(this, () -> {
-            Locked l = App.locked(this);
+            Locked l = on == null ? App.locked(this) : App.holding(this, on);
             String board = target.board(l);
             for (int i = 0; i < ideas.length(); i++) {
                 JSONObject idea = ideas.getJSONObject(i);

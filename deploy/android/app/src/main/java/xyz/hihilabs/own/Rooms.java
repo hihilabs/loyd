@@ -24,22 +24,23 @@ final class Rooms {
         Context c = context.getApplicationContext();
         App.quietly(() -> {
             try {
-                Locked l = App.locked(c);
-                if (!l.ready()) return null;
-                try {
-                    l.sync();
-                } catch (IOException offline) {
-                    return null;
-                }
-                Map<String, Integer> unseen = l.unseen();
-                if (unseen.isEmpty()) return null;
-                Map<String, String> names = new java.util.HashMap<>();
-                for (Locked.Board b : l.boards()) names.put(b.id, b.name);
-                for (Map.Entry<String, Integer> e : unseen.entrySet()) {
-                    int n = e.getValue();
-                    if (n <= l.told(e.getKey())) continue;
-                    show(c, e.getKey(), names.getOrDefault(e.getKey(), "A locked board"), n);
-                    l.told(e.getKey(), n);
+                for (Locked l : App.all(c)) {                    // every Hi Hi the phone has boards on
+                    if (!l.ready()) continue;
+                    try {
+                        l.sync();
+                    } catch (IOException offline) {
+                        continue;
+                    }
+                    Map<String, Integer> unseen = l.unseen();
+                    if (unseen.isEmpty()) continue;
+                    Map<String, String> names = new java.util.HashMap<>();
+                    for (Locked.Board b : l.boards()) names.put(b.id, b.name);
+                    for (Map.Entry<String, Integer> e : unseen.entrySet()) {
+                        int n = e.getValue();
+                        if (n <= l.told(e.getKey())) continue;
+                        show(c, e.getKey(), names.getOrDefault(e.getKey(), "A locked board"), n);
+                        l.told(e.getKey(), n);
+                    }
                 }
                 return null;
             } finally {

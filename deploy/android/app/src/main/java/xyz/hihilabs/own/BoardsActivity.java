@@ -47,30 +47,92 @@ public class BoardsActivity extends Screen {
         else list();
     }
 
-    /** A room for a project is a new locked board on your own Hi Hi, tied to the project there. */
+    /** A room for a project is a new locked board on your own Hi Hi, tied to the project there. Boards
+     * on other Hi His stay where they are: your own one is added beside them. */
     private void makeRoom() {
         at = BOARD;
-        App.run(this, () -> locked().server(), server -> {
-            String home = Own.address(this);
-            String name = projectName == null || projectName.trim().isEmpty() ? "Project room" : projectName.trim();
+        String home = Own.address(this);
+        String name = projectName == null || projectName.trim().isEmpty() ? "Project room" : projectName.trim();
+        App.run(this, () -> {
+            Locked own = home == null ? null : App.on(this, home);
+            return new Object[]{own != null && own.ready(), App.locked(this).server()};
+        }, got -> {
             page("A room for " + name);
-            if (home == null || !home.equals(server)) {
-                say("Rooms live on your own Hi Hi, and your locked boards are on " + Uri.parse(server).getHost()
-                        + ". Pair Locked boards with your own Hi Hi first (Use my own Hi Hi).", 15);
+            if (home == null) {
+                say("Rooms live on your own Hi Hi. Set its address on the main screen first.", 15);
                 button("Back", this::list);
+                return;
+            }
+            if (!(boolean) got[0]) {
+                String elsewhere = (String) got[1];
+                say((elsewhere.isEmpty() ? "" : "Your locked boards are on " + Uri.parse(elsewhere).getHost()
+                        + ", and they stay there. ") + "Rooms live on your own Hi Hi, so add it to Locked boards "
+                        + "first. One tap; the same keys and recovery code work on both.", 15);
+                button("Add my own Hi Hi", () -> addOwn(home, this::makeRoom));
+                button("Not now", this::list);
                 return;
             }
             say("A locked board for " + name + ": talk it over, keep its hot links in one place, and add friends. "
                     + "Sealed on each phone, so not even your Hi Hi can read it. Your tasks stay where they are.", 15);
-            button("Make the room", () -> App.run(this, () -> locked().createBoard(name), id ->
-                    startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                            .putExtra(MainActivity.ROOM_MADE, id).putExtra(MainActivity.PLACE, place)
-                            .putExtra(MainActivity.ID, project).putExtra(MainActivity.NAME, name))));
+            button("Make the room", () -> App.run(this, () -> {
+                cur = App.on(this, home);
+                return cur.createBoard(name);
+            }, id -> startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(MainActivity.ROOM_MADE, id).putExtra(MainActivity.PLACE, place)
+                    .putExtra(MainActivity.ID, project).putExtra(MainActivity.NAME, name))));
             button("Not now", this::list);
         });
     }
 
-    private Locked locked() throws Exception { return App.locked(this); }
+    /**
+     * Puts your own Hi Hi beside the boards you have. Through Tailscale sign-in it needs no code; otherwise
+     * the window (which is signed in) fetches a one-time code and hands it back, so there is nothing to type.
+     */
+    private void addOwn(String home, Runnable then) {
+        App.run(this, () -> {
+            try {
+                App.join(this, home, "", Build.MODEL);
+                return true;
+            } catch (Locked.Refused e) {
+                if (e.status == 403) return false;          // no Tailscale sign-in on this Hi Hi: ask the window
+                throw e;
+            }
+        }, joined -> {
+            if (joined) sync(then);
+            else startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(MainActivity.PAIR_BOARDS, true).putExtra(MainActivity.PLACE, place)
+                    .putExtra(MainActivity.ID, project).putExtra(MainActivity.NAME, projectName));
+        });
+    }
+
+    /** Another board server, by its address and the code it shows: your boards elsewhere stay. */
+    private void addServer() {
+        at = BOARD;
+        page("Add a Hi Hi");
+        say("Boards on a friend's Hi Hi, or on another of yours, sit beside the ones you have. You stay one "
+                + "person on all of them, with the same keys and recovery code.", 15);
+        EditText server = field("Its address", InputType.TYPE_TEXT_VARIATION_URI);
+        EditText code = field("16-character code (none needed through Tailscale)", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        button("Add it", () -> {
+            String address = MainActivity.clean(server.getText().toString());
+            if (address == null) {
+                server.setError("That needs to be an https address.");
+                return;
+            }
+            String typed = code.getText().toString();
+            App.run(this, () -> {
+                App.join(this, address, typed, Build.MODEL);
+                return true;
+            }, ok -> sync(this::list));
+        });
+        String home = Own.address(this);
+        if (home != null) button("Add my own Hi Hi", () -> addOwn(home, this::list));
+        button("Back", this::list);
+    }
+
+    private Locked cur;                 // the server of the board open now; the first one otherwise
+
+    private Locked locked() throws Exception { return cur != null ? cur : App.locked(this); }
 
     /** Where this phone stands decides the first screen. */
     private void start() {
@@ -151,10 +213,18 @@ public class BoardsActivity extends Screen {
     /** Sync, then draw; with no signal, draw what the phone already has. */
     private void sync(Runnable draw) {
         App.run(this, () -> {
-            locked().sync();
+            App.locked(this).sync();
+            for (Locked l : App.all(this)) {
+                if (l == App.locked(this) || !l.ready()) continue;
+                try {
+                    l.sync();
+                } catch (java.io.IOException offline) {
+                    // that Hi Hi is out of reach: its boards show as they were
+                }
+            }
             return true;
         }, ok -> draw.run(), () -> {
-            App.run(this, () -> locked().paired(), paired -> {
+            App.run(this, () -> App.locked(this).paired(), paired -> {
                 if (paired) draw.run(); else pairScreen();
             });
         });
@@ -163,16 +233,28 @@ public class BoardsActivity extends Screen {
     // ---- the list
     private void list() {
         at = LIST;
+        cur = null;
         App.run(this, () -> {
-            Locked l = locked();
-            return new Object[]{l.boards(), l.waiting()};
+            List<Locked.Board> boards = new java.util.ArrayList<>();
+            int waiting = 0, servers = 0;
+            for (Locked l : App.all(this)) {
+                if (!l.ready()) continue;
+                servers++;
+                boards.addAll(l.boards());
+                waiting += l.waiting();
+            }
+            java.util.Collections.sort(boards, (a, b) -> a.name.compareToIgnoreCase(b.name));
+            return new Object[]{boards, waiting, servers};
         }, got -> {
             @SuppressWarnings("unchecked") List<Locked.Board> boards = (List<Locked.Board>) got[0];
+            boolean several = (int) got[2] > 1;
             page("Locked boards");
             if ((int) got[1] > 0) say(got[1] + " waiting to be sent", 14);
             if (boards.isEmpty()) say("No boards yet.", 15);
-            for (Locked.Board b : boards)
-                button(b.needsKey ? b.name + " (needs a check)" : b.name, () -> open(b.id));
+            for (Locked.Board b : boards) {
+                String where = several ? "  ·  " + Uri.parse(b.server).getHost().replaceFirst("\\..*", "") : "";
+                button((b.needsKey ? b.name + " (needs a check)" : b.name) + where, () -> open(b.id));
+            }
             EditText name = field("New board's name", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             button("Make board", () -> {
                 String n = name.getText().toString().trim();
@@ -182,13 +264,18 @@ public class BoardsActivity extends Screen {
             EditText words = field("Search your locked notes", 0);
             button("Search", () -> search(words.getText().toString()));
             button("People and codes", this::people);
+            button("Add a Hi Hi", this::addServer);
             button("Refresh", () -> sync(this::list));
         });
     }
 
     private void search(String words) {
         at = BOARD;
-        App.run(this, () -> locked().search(words), found -> {
+        App.run(this, () -> {
+            List<Locked.Item> found = new java.util.ArrayList<>();
+            for (Locked l : App.all(this)) if (l.ready()) found.addAll(l.search(words));
+            return found;
+        }, found -> {
             page("Found " + found.size());
             for (Locked.Item it : found) button(line(it), () -> open(it.board));
             button("Back", this::list);

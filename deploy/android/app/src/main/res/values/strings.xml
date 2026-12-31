@@ -15,7 +15,6 @@
     <string name="link_no">Not now</string>
     <string name="link_bad">That link isn\'t a Hi Hi phone code. Show the code again in your Hi Hi window.</string>
     <string name="link_boards_done">Locked boards paired. Open Locked boards to make your keys.</string>
-    <string name="link_boards_elsewhere">Your locked boards stay with the server they are on. Open Locked boards to move them.</string>
     <string name="boards">Locked boards</string>
     <string name="phone">Phone</string>
     <string name="settings">Settings</string>

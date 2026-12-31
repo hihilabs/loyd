@@ -923,6 +923,12 @@ window.roomMade = async (place, id, board, name) => {
     if (s) { s.room = { rooms: true, room: r.room }; drawFront(s); }
   } catch (x) { if (s) row(s, 'bad', `The room was made, but tying it to ${name} failed: ${x.message}`); }
 };
+// My Hi Hi's Locked boards wants to add this Hi Hi beside boards it has elsewhere: a one-time code,
+// handed straight back to the app, so there is nothing to type. Only the app asks, only for the operator.
+window.boardsCode = async () => {
+  try { const c = await api('boards/code', {}); location.href = 'myhihi://boards?' + new URLSearchParams({ code: c.code }); }
+  catch (x) { if (cur) row(cur, 'bad', `Couldn't pair Locked boards with this Hi Hi: ${x.message}`); }
+};
 window.openProject = (place, id, name) => { if (places.get(place)) { open(place, { id: Number(id) || id, name }); show('term'); } };
 
 // One task: its box opens the task, so it shows what it is for and what can be done with it.

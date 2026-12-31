@@ -14,7 +14,16 @@ on each sync also asks that place for its waiting alerts (`/device/api/alerts`) 
 notifications; a tap opens the page in its window, and Done / In an hour work as in the hihilabs app.
 No push service: an alert arrives within about a quarter of an hour. The token is kept encrypted and
 goes only to that place; removing the place (long press) forgets it. A pairing link from a browser
-asks first. Needs hihi.labs with My Hi Hi pairing (hihi.labs Forge PR 11).
+asks first. Needs hihi.labs with My Hi Hi pairing (hihi.labs Forge PR 11). The bottom bar is now
+Locked boards, the other place ("Back to phone" while it shows), and Settings.
+
+0.17: **locked boards on more than one Hi Hi.** Boards you have on one Hi Hi (say a trial copy) stay
+when you add another (your own, or a friend's): Locked boards, then *Add a Hi Hi*, or *Add my own
+Hi Hi*. You are one person on all of them, with the same keys and recovery code, so a code a friend
+checked once holds everywhere. Make a room does this for you when your boards are elsewhere: one tap,
+and the window hands the app a one-time code when your Hi Hi has no Tailscale sign-in. The board
+list says which Hi Hi each board is on once there is more than one. The window's phone code now adds
+its Hi Hi's boards beside any you have, instead of leaving them out.
 
 0.16: **updates by itself, a second place, and the phone's light or dark.** When your Hi Hi serves a
 newer My Hi Hi, the app installs it in the background after a sync (so only when the phone reaches
