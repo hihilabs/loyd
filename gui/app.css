@@ -1,11 +1,42 @@
 /* Hi Hi window: one terminal, three panes. Colours come from the Hi Hi icon (violet, pink,
-   blue); the pink logo stays put and glows while Loyd works, as in the terminal menu. */
-:root {
+   blue); the pink logo stays put and glows while Loyd works, as in the terminal menu.
+   Themes (theme.js picks one) only change the colours below. Whatever a theme makes them,
+   --pink is the main accent and --blue the second one (links, code, focus). */
+:root, [data-theme] {
   --bg: #120c1f; --pane: #17102a; --raise: #221838; --line: #3a2b5c;
-  --text: #ece6f7; --soft: #b0a3cb; --faint: #8a7ca8;
+  --text: #ece6f7; --soft: #b0a3cb; --faint: #8a7ca8; --out: #d5cce8;
   --pink: #ff5fa8; --blue: #5fd4ff; --mint: #7ee0a1; --amber: #ffc46b; --red: #ff7a7a;
+  --on-pink: #22061a; --pink-hover: #ff7fba; --glow-from: #d7005f; --glow-to: #ffafd7; --shade: rgb(8 4 16 / .7);
   --mono: ui-monospace, "JetBrains Mono", "Ubuntu Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
+}
+[data-theme="teal"] {
+  --bg: #050908; --pane: #0b1312; --raise: #13201e; --line: #23403b;
+  --text: #e2f3f0; --soft: #9cc3bc; --faint: #76a098; --out: #cbe3df;
+  --pink: #2dd4bf; --blue: #8ab4ff; --mint: #b4e66b; --amber: #ffc46b; --red: #ff7a7a;
+  --on-pink: #03201c; --pink-hover: #5eead4; --glow-from: #0d9488; --glow-to: #99f6e4; --shade: rgb(0 4 4 / .75);
+  color-scheme: dark;
+}
+[data-theme="lilac"] {
+  --bg: #fbf8ff; --pane: #f3edfb; --raise: #e8dff6; --line: #d3c6e8;
+  --text: #22173a; --soft: #504273; --faint: #6a5d8a; --out: #2f2448;
+  --pink: #c2185b; --blue: #0b63a0; --mint: #146b40; --amber: #8a5300; --red: #c0262d;
+  --on-pink: #ffffff; --pink-hover: #a3134d; --glow-from: #c2185b; --glow-to: #ff6fb0; --shade: rgb(40 24 64 / .35);
+  color-scheme: light;
+}
+[data-theme="seaglass"] {
+  --bg: #f4fbf9; --pane: #e9f5f2; --raise: #d9eee9; --line: #b9d8d2;
+  --text: #0e2522; --soft: #36605a; --faint: #486d67; --out: #1b3531;
+  --pink: #0f766e; --blue: #1f5bbf; --mint: #326c10; --amber: #8a5300; --red: #b42318;
+  --on-pink: #ffffff; --pink-hover: #115e59; --glow-from: #0f766e; --glow-to: #2dd4bf; --shade: rgb(8 40 36 / .35);
+  color-scheme: light;
+}
+[data-theme="paper"] {
+  --bg: #faf6ee; --pane: #f2ebdf; --raise: #e7dece; --line: #d4c8b2;
+  --text: #2a241c; --soft: #584e42; --faint: #685d50; --out: #3a3228;
+  --pink: #9b2c63; --blue: #2b5aa0; --mint: #316a22; --amber: #8a5300; --red: #b3261e;
+  --on-pink: #ffffff; --pink-hover: #7f2251; --glow-from: #9b2c63; --glow-to: #d9669c; --shade: rgb(42 36 28 / .35);
+  color-scheme: light;
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
@@ -14,8 +45,8 @@ body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--mono); ov
 button, input, textarea { font: inherit; color: inherit; }
 button { background: none; border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; cursor: pointer; color: var(--soft); touch-action: manipulation; }
 button:hover { color: var(--text); border-color: var(--faint); }
-button.go { background: var(--pink); border-color: var(--pink); color: #22061a; font-weight: 700; }
-button.go:hover { background: #ff7fba; }
+button.go { background: var(--pink); border-color: var(--pink); color: var(--on-pink); font-weight: 700; }
+button.go:hover { background: var(--pink-hover); border-color: var(--pink-hover); }
 button:disabled { opacity: .5; cursor: default; }
 input, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 9px; min-width: 0; }
 ::placeholder { color: var(--faint); opacity: 1; }
@@ -28,8 +59,8 @@ input, textarea { background: var(--bg); border: 1px solid var(--line); border-r
 
 .logo { color: var(--pink); font: 700 12px/1.15 var(--mono); white-space: pre; user-select: none; }
 .busy .logo, .busy #phonebar strong { animation: glow 1.4s steps(7) infinite alternate; }
-@keyframes glow { from { color: #d7005f; } to { color: #ffafd7; } }
-@media (prefers-reduced-motion: reduce) { .busy .logo, .busy #phonebar strong { animation: none; color: #ffafd7; } }
+@keyframes glow { from { color: var(--glow-from); } to { color: var(--glow-to); } }
+@media (prefers-reduced-motion: reduce) { .busy .logo, .busy #phonebar strong { animation: none; color: var(--glow-to); } }
 
 /* sign in */
 #signin { height: 100%; display: grid; place-content: center; gap: 24px; padding: 20px; }
@@ -77,7 +108,7 @@ input, textarea { background: var(--bg); border: 1px solid var(--line); border-r
 .row { max-width: 110ch; overflow-wrap: anywhere; white-space: pre-wrap; margin-bottom: 10px; }
 .row.you { color: var(--text); margin-top: 16px; margin-bottom: 4px; }
 .row.you .p { color: var(--blue); } .row.you.sh .p { color: var(--mint); }
-.row.out { color: #d5cce8; line-height: 1.4; }
+.row.out { color: var(--out); line-height: 1.4; }
 .row.note { color: var(--faint); }
 .row.bad { color: var(--red); }
 .row.ans { white-space: normal; border-left: 2px solid var(--pink); padding-left: 12px; }
@@ -125,7 +156,7 @@ summary { cursor: pointer; } summary::marker { color: var(--faint); }
 #phonebar, #views { display: none; }
 
 dialog { margin: auto; background: var(--pane); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 20px; width: min(440px, 92vw); max-height: 90dvh; }
-dialog::backdrop { background: rgb(8 4 16 / .7); }
+dialog::backdrop { background: var(--shade); }
 dialog form { display: grid; gap: 10px; } dialog h2 { font-size: 16px; }
 dialog label { display: grid; gap: 4px; color: var(--soft); } dialog input, dialog textarea { width: 100%; color: var(--text); }
 dialog .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
@@ -228,4 +259,18 @@ pre.report, .week .report pre { white-space: pre-wrap; overflow-wrap: anywhere; 
 .wx-pick input { width: auto; margin: 0 4px 0 0; } dialog .quick label { display: flex; align-items: center; gap: 6px; } dialog .quick input { width: 90px; }
 .pick { max-width: 34ch; margin: 18px auto 0; display: grid; gap: 12px; text-align: center; }
 a.button { display: block; padding: 10px 14px; border-radius: 4px; text-decoration: none; }
-.pick a.go { background: var(--pink); color: #22061a; font-weight: 700; }
+.pick a.go { background: var(--pink); color: var(--on-pink); font-weight: 700; }
+
+/* Theme: one dark and one light kept, and which of the two shows */
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
+.theme { display: grid; gap: 6px; padding: 6px; text-align: left; color: var(--text); }
+.theme[aria-pressed="true"] { border-color: var(--pink); box-shadow: 0 0 0 1px var(--pink); }
+.theme .look { display: grid; grid-template-columns: 30% 1fr; height: 52px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--bg); }
+.theme .look i { background: var(--pane); border-right: 1px solid var(--line); }
+.theme .look span { display: grid; align-content: center; gap: 5px; padding: 0 8px; }
+.theme .look b { height: 5px; border-radius: 3px; background: var(--pink); width: 70%; }
+.theme .look b + b { background: var(--blue); width: 45%; } .theme .look b + b + b { background: var(--soft); width: 85%; }
+.theme small { color: var(--faint); font-size: 11.5px; display: block; }
+.modes { display: flex; gap: 6px; } .modes button { flex: 1; }
+.modes button[aria-pressed="true"] { color: var(--on-pink); background: var(--pink); border-color: var(--pink); }
+@media (max-width: 760px) { .themes { grid-template-columns: repeat(2, minmax(0, 1fr)); } .modes button, .theme { min-height: 44px; } }

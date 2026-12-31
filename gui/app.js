@@ -592,6 +592,15 @@ const COMMANDS = {
   claude: ['<question>', 'Ask Claude Code instead (empty: your last question)', a => standIn('claude', a)],
   opencode: ['<question>', 'Ask OpenCode instead (empty: your last question)', a => standIn('opencode', a)],
   loyd: ['', 'What Loyd is doing by himself in Hi Hi', () => work && work.here ? openWork() : row(cur, 'bad', 'This Loyd isn\'t joined to Hi Hi.')],
+  theme: ['[name]', 'Change the colours (empty: show the choices)', a => {
+    const T = window.hihiTheme, w = a.toLowerCase();
+    if (!w) return showTheme();
+    if (['dark', 'light', 'match'].includes(w)) { T.set({ mode: w }); return row(cur, 'note', `Theme: ${T.THEMES.find(t => t.id === T.shown()).name}.`); }
+    const t = T.THEMES.find(x => x.id === w || x.name.toLowerCase().includes(w));
+    if (!t) return row(cur, 'bad', `No theme "${a}". Try: ${T.THEMES.map(x => x.id).join(', ')}, or dark, light, match.`);
+    T.set(t.dark ? { dark: t.id, mode: 'dark' } : { light: t.id, mode: 'light' });
+    row(cur, 'note', `Theme: ${t.name}.`);
+  }],
   clear: ['', 'Clear this terminal and start fresh', () => wipe(false)],
   forget: ['', 'Clear it and delete what was said here', () => wipe(true)],
   help: ['', 'What you can type', () => row(cur, 'out',
@@ -1412,6 +1421,26 @@ async function showMemory(note = '') {
     el('p', { class: 'hint' }, `File version ${b.version ?? '?'}; this Loyd knows up to ${b.latest}.`));
 }
 $('show-memory').addEventListener('click', () => showMemory());
+
+// ── theme ────────────────────────────────────────────────────────────────────
+// theme.js keeps the choice on this device and draws it before the page shows.
+function showTheme() {
+  const T = window.hihiTheme, v = T.get();
+  const pick = (dark) => el('div', { class: 'themes' }, ...T.THEMES.filter(t => t.dark === dark).map(t =>
+    el('button', { type: 'button', class: 'theme', 'aria-pressed': String(v[dark ? 'dark' : 'light'] === t.id),
+      onclick: () => { T.set(dark ? { dark: t.id, mode: v.mode === 'match' ? 'match' : 'dark' }
+                                  : { light: t.id, mode: v.mode === 'match' ? 'match' : 'light' }); showTheme(); } },
+      el('span', { class: 'look', 'data-theme': t.id, 'aria-hidden': 'true' }, el('i'), el('span', {}, el('b'), el('b'), el('b'))),
+      el('span', {}, t.name, el('small', {}, t.about)))));
+  const mode = (m, label) => el('button', { type: 'button', 'aria-pressed': String(v.mode === m),
+    onclick: () => { T.set({ mode: m }); showTheme(); } }, label);
+  dialog('Theme',
+    el('div', { class: 'modes' }, mode('dark', 'Dark'), mode('light', 'Light'), mode('match', 'Match this device')),
+    el('h3', {}, 'Dark'), pick(true),
+    el('h3', {}, 'Light'), pick(false),
+    el('p', { class: 'hint' }, 'Kept on this device, so your phone and computer can differ. "Match this device" follows its own light or dark setting.'));
+}
+$('show-theme').addEventListener('click', () => showTheme());
 
 // ── phone screens ────────────────────────────────────────────────────────────
 function show(view) { document.body.dataset.view = view; if (view === 'term') grow(); }
