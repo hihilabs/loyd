@@ -8,7 +8,14 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
-0.14: **your Hi Hi as the phone's calendar and reminder app.** "Add to calendar" in any app, Android's
+0.15: **new in a room, and updates from your Hi Hi.** With the quarter-hourly sync the app checks your
+locked boards and rooms; when friends wrote, a quiet notification names the board and how many new
+notes (never what they say), and a tap opens it. Your Hi Hi tells the app which My Hi Hi it serves
+(`gui/my-hihi-<version>.apk`); when that is newer, the app offers it once (Update opens it in the
+browser, Later skips that version). No push service: nothing reaches the phone except through your
+own Hi Hi and board server.
+
+0.14 (in the same build): **your Hi Hi as the phone's calendar and reminder app.** "Add to calendar" in any app, Android's
 "Create a reminder" (from the assistant or another app), and invites (`.ics`) opened or shared from
 mail all offer My Hi Hi. It shows what it read (what, when on this phone's clock, how long, where) to
 change, then *Put it on my calendar* (Loyd's `add_event`, so it shows in the My Hi Hi calendar) or

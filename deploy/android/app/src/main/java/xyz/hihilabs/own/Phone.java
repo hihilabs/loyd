@@ -117,6 +117,8 @@ final class Phone {
             JSONObject got = new JSONObject(reply.body);
             Ring.set(c, got.getJSONArray("rings"));
             if (calendarAllowed(c)) write(c, got.getJSONArray("events"));
+            JSONObject app = got.optJSONObject("app");      // the newest My Hi Hi your Hi Hi serves
+            prefs(c).edit().putString("app_offer", app == null ? "" : app.toString()).apply();
             JSONObject today = got.optJSONObject("today");
             if (today != null) prefs(c).edit().putString("today", today.toString()).commit();
             TodayWidget.refresh(c);

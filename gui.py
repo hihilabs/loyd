@@ -1128,6 +1128,23 @@ def prefs(user, new=None):
         return mine
 
 
+def newest_app(folder=None):
+    """The newest My Hi Hi this box serves (gui/my-hihi-<version>.apk): the app offers it when it is
+    newer than itself. None when there is none."""
+    best = None
+    try:
+        names = os.listdir(folder or STATIC)
+    except OSError:
+        return None
+    for name in names:
+        m = re.fullmatch(r"my-hihi-(\d{1,4}(?:\.\d{1,4}){0,3})\.apk", name)
+        if m:
+            v = tuple(int(x) for x in m.group(1).split("."))
+            if best is None or v > best[0]:
+                best = (v, m.group(1), name)
+    return {"version": best[1], "file": best[2]} if best else None
+
+
 class LoydAtWork:
     """What Loyd is doing by himself in Hi Hi. Each ask starts a program on the server, so
     every window shares one answer for a minute."""
@@ -1581,7 +1598,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def phone_sync(self, b, ident):
         self._board(ident)
-        self._send(reminders.sync(b))
+        app = newest_app()
+        self._send({**reminders.sync(b), **({"app": app} if app else {})})
 
     def reminder_list(self, _q, ident):
         self._board(ident, False)

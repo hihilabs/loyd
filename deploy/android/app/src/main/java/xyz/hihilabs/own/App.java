@@ -25,6 +25,17 @@ final class App {
         return locked;
     }
 
+    /** Work with no screen to answer to (a background sync): on the same one thread, failures kept quiet. */
+    static void quietly(Work<?> work) {
+        THREAD.execute(() -> {
+            try {
+                work.run();
+            } catch (Exception ignored) {
+                // offline or signed out: the next sync tries again
+            }
+        });
+    }
+
     static <T> void run(Activity activity, Work<T> work, Then<T> then) {
         run(activity, work, then, null);
     }

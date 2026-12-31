@@ -223,6 +223,8 @@ public class BoardsActivity extends Screen {
         at = BOARD;
         App.run(this, () -> {
             Locked l = locked();
+            l.seen(id);
+            Rooms.clear(this, id);
             Locked.Room room = Locked.room(l.items(id));
             java.util.Map<Integer, String> names = new java.util.HashMap<>();
             for (Locked.Item it : room.byId.values()) if (!names.containsKey(it.author)) names.put(it.author, l.person(it.author).name);

@@ -642,6 +642,13 @@ def test_a_person_gives_loyd_a_task_and_a_viewer_cannot(owner, viewer, server, m
 
 # ── the page ─────────────────────────────────────────────────────────────────
 
+def test_the_phone_is_offered_the_newest_app_on_the_box(tmp_path):
+    assert gui.newest_app(str(tmp_path)) is None
+    for name in ("my-hihi-0.9.apk", "my-hihi-0.13.apk", "my-hihi-0.12.apk", "my-hihi-x.apk", "other-1.0.apk"):
+        (tmp_path / name).write_bytes(b"")
+    assert gui.newest_app(str(tmp_path)) == {"version": "0.13", "file": "my-hihi-0.13.apk"}   # 13 > 9, not by letters
+
+
 def test_the_page_never_turns_text_into_html():
     with open(os.path.join(gui.STATIC, "app.js")) as f:
         js = f.read()
