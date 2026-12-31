@@ -45,6 +45,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <!-- The desktop window's phone code: one scan links the app, signs in, pairs locked boards -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -53,6 +54,15 @@
                 <data android:scheme="myhihi" android:host="link" />
             </intent-filter>
         </activity>
+        <!-- New idea: from the quick-settings tile and the long-press menu; its own little task.
+             Exported so every launcher can open it; it only offers a box to type in. -->
+        <activity
+            android:name=".QuickIdeaActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="stateVisible|adjustResize"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity
             android:name=".BoardsActivity"
             android:exported="false"
@@ -83,6 +93,12 @@
                 <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
             </intent-filter>
         </activity>
+        <service android:name=".IdeaTile" android:exported="true" android:label="@string/tile"
+            android:icon="@drawable/stat" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <service android:name=".SyncJob" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".TodayWidget" android:exported="false" android:label="@string/w_head">

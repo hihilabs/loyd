@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon. The window ones open a part of your Hi Hi window (myhihi://open?view=…).
+     Android lists them bottom-up, so New idea, last here, sits nearest the icon. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="boards" android:enabled="true" android:icon="@drawable/icon"
+        android:shortcutShortLabel="@string/boards">
+        <intent android:action="android.intent.action.VIEW" android:data="myhihi://open?view=boards"
+            android:targetPackage="xyz.hihilabs.own" android:targetClass="xyz.hihilabs.own.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="reminders" android:enabled="true" android:icon="@drawable/icon"
+        android:shortcutShortLabel="@string/sc_reminders">
+        <intent android:action="android.intent.action.VIEW" android:data="myhihi://open?view=reminders"
+            android:targetPackage="xyz.hihilabs.own" android:targetClass="xyz.hihilabs.own.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="next" android:enabled="true" android:icon="@drawable/icon"
+        android:shortcutShortLabel="@string/sc_next">
+        <intent android:action="android.intent.action.VIEW" android:data="myhihi://open?view=today"
+            android:targetPackage="xyz.hihilabs.own" android:targetClass="xyz.hihilabs.own.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="idea" android:enabled="true" android:icon="@drawable/icon"
+        android:shortcutShortLabel="@string/idea_title">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="xyz.hihilabs.own" android:targetClass="xyz.hihilabs.own.QuickIdeaActivity" />
+    </shortcut>
+</shortcuts>

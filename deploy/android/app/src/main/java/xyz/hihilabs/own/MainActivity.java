@@ -9,7 +9,13 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.Base64;
 import android.view.Gravity;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -22,6 +28,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.OutputStream;
+import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /** A window onto the person's own Hi Hi: ask for its address once, then show it. Nothing of ours is built in. */
@@ -31,13 +40,56 @@ public class MainActivity extends Activity {
     // Coming back from Locked boards: a room was made for a project, or a project is to be opened.
     static final String ROOM_MADE = "room_made", OPEN = "open_project", PLACE = "place", ID = "id", NAME = "name";
     private WebView web;
+    private boolean loaded;                             // the window's page has finished loading
+    private String pendingView;                         // a long-press shortcut's part of the window, once loaded
+    private ValueCallback<Uri[]> files;                 // the page is waiting for picked files
+    private byte[] saving;                              // a file from the page, waiting for a place to go
+    private static final int FILES = 31, SAVE = 32;
+    // myhihi://open?view=…: the app's long-press shortcuts. Each names a button in the window, or Locked boards.
+    private static final List<String> VIEWS = Arrays.asList("today", "reminders", "ideas", "memory");
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        pendingView = view(getIntent());
         String address = getPreferences(MODE_PRIVATE).getString(KEY, null);
         if (address == null) ask(""); else show(address);
         link(getIntent());
+    }
+
+    /** The window on the whole screen, like the hihilabs app: a swipe from an edge shows the bars for a moment. */
+    private void wholeScreen() {
+        if (Build.VERSION.SDK_INT < 30) return;             // older Androids keep the bars: the keyboard misbehaves without them
+        WindowInsetsController bars = getWindow().getInsetsController();
+        if (bars == null) return;
+        bars.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+        bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) wholeScreen();
+    }
+
+    /** Which part of the window a shortcut asked for; Locked boards opens right away. Once per intent. */
+    private String view(Intent in) {
+        Uri to = in == null ? null : in.getData();
+        if (to == null || !"myhihi".equals(to.getScheme()) || !"open".equals(to.getHost())) return null;
+        in.setData(null);
+        String v = to.getQueryParameter("view");
+        if ("boards".equals(v)) {
+            boards();
+            return null;
+        }
+        return VIEWS.contains(v) ? v : null;
+    }
+
+    /** Presses the window's own button for that part once the page shows it (after signing in). */
+    private void openView(String v) {
+        web.evaluateJavascript("(function(n){var t=0;(function go(){var b=document.getElementById('show-'+n);"
+                + "if(b&&!b.hidden){b.click();return;}if(++t<40)setTimeout(go,250);})();})("
+                + org.json.JSONObject.quote(v) + ")", null);
     }
 
     @Override
@@ -48,6 +100,11 @@ public class MainActivity extends Activity {
         if (place != null && id != null && web != null) {
             if (in.getStringExtra(ROOM_MADE) != null) call("roomMade", place, id, in.getStringExtra(ROOM_MADE), name);
             else if (in.getBooleanExtra(OPEN, false)) call("openProject", place, id, name);
+        }
+        String v = view(in);
+        if (v != null) {
+            if (web != null && loaded) openView(v);
+            else pendingView = v;
         }
         link(in);
     }
@@ -213,6 +270,75 @@ public class MainActivity extends Activity {
             web.destroy();
             web = null;
         }
+        loaded = false;
+    }
+
+    /**
+     * The window's Export makes its file inside the page (a blob: link), which a WebView can't download
+     * by itself. The page hands the bytes over here and the person picks where the file goes.
+     */
+    public class Saver {
+        @JavascriptInterface
+        public void save(String name, String mime, String base64) {
+            runOnUiThread(() -> saveAs(name, mime, base64));
+        }
+
+        @JavascriptInterface
+        public void failed() {
+            runOnUiThread(() -> Toast.makeText(MainActivity.this, R.string.save_failed, Toast.LENGTH_LONG).show());
+        }
+    }
+
+    private void saveAs(String name, String mime, String base64) {
+        try {
+            saving = Base64.decode(base64 == null ? "" : base64, Base64.DEFAULT);
+        } catch (IllegalArgumentException e) {
+            saving = null;
+        }
+        if (saving == null || saving.length == 0) {
+            Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show();
+            return;
+        }
+        String title = name == null ? "" : name.replaceAll("[/\\\\:*?\"<>|]", "_").trim();
+        Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(mime == null || !mime.contains("/") ? "application/octet-stream" : mime)
+                .putExtra(Intent.EXTRA_TITLE, title.isEmpty() ? "download" : title);
+        try {
+            startActivityForResult(pick, SAVE);
+        } catch (ActivityNotFoundException e) {
+            saving = null;
+            Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** A blob: download: read it in the page and hand it to Saver, under the name the page gave its link. */
+    private static String fetchBlob(String url) {
+        return "(function(u){var a=document.querySelector('a[download][href=\"'+u+'\"]');"
+                + "var n=(a&&a.download)||'download';fetch(u).then(function(r){return r.blob();}).then(function(b){"
+                + "var f=new FileReader();f.onload=function(){MyHiHiSave.save(n,b.type,String(f.result).split(',')[1]||'');};"
+                + "f.onerror=function(){MyHiHiSave.failed();};f.readAsDataURL(b);}).catch(function(){MyHiHiSave.failed();});})("
+                + org.json.JSONObject.quote(url) + ")";
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == FILES) {
+            if (files != null) files.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            files = null;
+        } else if (request == SAVE) {
+            byte[] bytes = saving;
+            saving = null;
+            Uri to = data == null ? null : data.getData();
+            if (result != RESULT_OK || to == null || bytes == null) return;
+            App.run(this, () -> {
+                try (OutputStream out = getContentResolver().openOutputStream(to)) {
+                    if (out == null) throw new java.io.IOException("no file");
+                    out.write(bytes);
+                }
+                return getString(R.string.saved);
+            }, said -> Toast.makeText(this, said, Toast.LENGTH_LONG).show());
+        }
     }
 
     private void show(String address) {
@@ -225,7 +351,39 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setUserAgentString(s.getUserAgentString() + " MyHiHi");    // the window offers app sharing
-        web.setWebChromeClient(new WebChromeClient());      // so the page's "are you sure?" boxes show
+        web.addJavascriptInterface(new Saver(), "MyHiHiSave");
+        // A WebChromeClient so the page's "are you sure?" boxes show, and its file pickers (Restore from a file).
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (files != null) files.onReceiveValue(null);
+                files = callback;
+                Intent pick = params.createIntent();
+                if (pick.getType() == null || !pick.getType().contains("/")) pick.setType("*/*");
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                try {
+                    startActivityForResult(pick, FILES);
+                    return true;
+                } catch (ActivityNotFoundException e) {
+                    files = null;
+                    return false;
+                }
+            }
+        });
+        web.setDownloadListener((url, agent, disposition, mime, length) -> {
+            if (url.startsWith("blob:")) {
+                web.evaluateJavascript(fetchBlob(url), null);
+                return;
+            }
+            // A file from your Hi Hi, such as a newer My Hi Hi: the phone's browser downloads it.
+            if (url.startsWith("https://")) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (ActivityNotFoundException ignored) {
+                    // nothing on the phone opens it
+                }
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -261,6 +419,24 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) view.post(() -> { if (view == web) failed(address); });
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (view != web || !same(Uri.parse(url), home)) return;
+                loaded = true;
+                if (pendingView != null) {
+                    openView(pendingView);
+                    pendingView = null;
+                }
+            }
+
+            // Android may end the page's process to free memory: open a fresh window rather than close the app.
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view == web) view.post(() -> { if (view == web) show(address); });
+                else view.destroy();
+                return true;
             }
         });
         LinearLayout frame = new LinearLayout(this);
