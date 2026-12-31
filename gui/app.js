@@ -779,8 +779,18 @@ input.addEventListener('keydown', e => {
   else if (e.key === 'ArrowDown' && one) { e.preventDefault(); past(1); }
   else if (e.key === 'c' && e.ctrlKey && cur.busy && input.selectionStart === input.selectionEnd) { e.preventDefault(); submit(); }
 });
-input.addEventListener('focus', () => document.body.classList.add('typing'));
-input.addEventListener('blur', () => document.body.classList.remove('typing'));
+// The bottom bar steps aside only while the keyboard is really up. Focus alone isn't enough:
+// Android's Back closes the keyboard and leaves the box focused, and the bar never came back.
+let tallest = 0;
+function keyboard() {
+  const h = window.visualViewport ? visualViewport.height : innerHeight;
+  tallest = Math.max(tallest, h);
+  document.body.classList.toggle('typing', document.activeElement === input && h < tallest * 0.8);
+}
+input.addEventListener('focus', () => { keyboard(); setTimeout(keyboard, 350); });
+input.addEventListener('blur', keyboard);
+(window.visualViewport || window).addEventListener('resize', keyboard);
+matchMedia('(orientation: portrait)').addEventListener('change', () => { tallest = 0; setTimeout(keyboard, 350); });
 document.addEventListener('keydown', e => {
   if (!cur || $('dialog').open || !(e.ctrlKey || e.metaKey)) return;
   if (e.key === 'k') { e.preventDefault(); show('side'); $('filter').focus(); $('filter').select(); }
@@ -1482,8 +1492,27 @@ async function showMemory(note = '') {
 $('show-memory').addEventListener('click', () => showMemory());
 
 // ── phone screens ────────────────────────────────────────────────────────────
-function show(view) { document.body.dataset.view = view; if (view === 'term') grow(); }
+// On a phone each screen is a step back: the arrow at the top and Android's Back go to the
+// screen before, and from Terminal or Details back to Projects, never out of the app by surprise.
+function show(view, back = false) {
+  const was = document.body.dataset.view;
+  document.body.dataset.view = view;
+  $('back').hidden = view === 'side';
+  if (view === 'term') grow();
+  if (!back && phone.matches && was !== view) {
+    if (view === 'side') {               // back to the bottom of the steps, so the next Back leaves the app
+      if (history.state && history.state.view && history.state.view !== 'side') history.back();
+      else history.replaceState({ view }, '');
+    } else if (history.state && history.state.view && history.state.view !== 'side') history.replaceState({ view }, '');
+    else history.pushState({ view }, '');
+  }
+}
 for (const b of $('views').children) b.addEventListener('click', () => show(b.dataset.view));
+$('back').addEventListener('click', () => { input.blur(); show('side'); });
+addEventListener('popstate', e => {
+  if ($('dialog').open) $('dialog').close();
+  show((e.state && e.state.view) || 'side', true);
+});
 
 // ── go ───────────────────────────────────────────────────────────────────────
 async function start() {
