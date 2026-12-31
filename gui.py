@@ -1269,15 +1269,27 @@ def qr_image(text):
     return segno.make(text, error="m").svg_data_uri(scale=6, border=3, dark="#120c1f", light="#ffffff")
 
 
+def phone_link(url, token=None):
+    """What the phone code holds. One scan does it all: with the My Hi Hi app, the page hands the app
+    this address, a second sign-in code (each works once) and a locked-boards code; in a browser it
+    signs in. Returns (link, browser code, boards code or "")."""
+    code = make_code(token)
+    app_code = make_code(token)
+    user = users()[token][0] if token else next((u for u, op in users().values() if op), "")
+    board = boards.code_for(user) if localbrain.enabled() and user else ""
+    link = f"{url}/#c={quote(code)}&a={quote(app_code)}" + (f"&b={quote(board)}" if board else "")
+    return link, code, board
+
+
 def print_phone():
     """The Phone button, for a terminal: `hihi-window phone` ends with this."""
     url = _load("gui-url.json", {}).get("url")
     if not url:
         raise Oops("No address for phones yet. Run: hihi-window phone")
-    code = make_code()
+    link, code, _board = phone_link(url)
     try:
         import segno
-        segno.make(f"{url}/#c={code}", error="m").terminal(compact=True)
+        segno.make(link, error="m").terminal(compact=True)
     except ImportError:
         pass
     print(f"\n  Point the phone's camera at that, or open {url}\n  and type this code (once, within 10 minutes): {code}\n")
@@ -1844,12 +1856,7 @@ class Handler(BaseHTTPRequestHandler):
         url = phone_url(self.headers.get("Host"), "https" if self._https() else "http")
         if not url:
             return self._send({"url": None})
-        code = make_code(ident["token"])
-        # One scan does it all: with the My Hi Hi app, the page hands the app this address, a
-        # second sign-in code (each works once) and a locked-boards code; in a browser it signs in.
-        app_code = make_code(ident["token"])
-        board = boards.code_for(ident["user"]) if localbrain.enabled() else ""
-        link = f"{url}/#c={quote(code)}&a={quote(app_code)}" + (f"&b={quote(board)}" if board else "")
+        link, code, board = phone_link(url, ident["token"])
         self._send({"url": url, "code": code, "qr": qr_image(link), "boards": bool(board)})
 
     # Loyd's memory file (brainfile.py): its version and backups, Export and Restore.

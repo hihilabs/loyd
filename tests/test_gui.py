@@ -519,6 +519,23 @@ def test_one_scan_carries_the_app_its_own_sign_in_and_a_boards_code(owner):
     assert Window(owner.port).post("/api/login", code=got["a"])[0] == 401
 
 
+def test_the_terminal_phone_code_opens_the_app_too(owner, capsys):
+    """`hihi-window phone` prints the same kind of link as the Phone button, app part included."""
+    gui.save_url("https://box.ts.net:8849/")
+    seen = {}
+    segno = pytest.importorskip("segno")
+    real = segno.make
+    segno.make = lambda text, **k: seen.setdefault("link", text) and real(text, **k)
+    try:
+        gui.print_phone()
+    finally:
+        segno.make = real
+    from urllib.parse import parse_qs, urlsplit
+    got = {k: v[0] for k, v in parse_qs(urlsplit(seen["link"]).fragment).items()}
+    assert {"c", "a", "b"} <= set(got) and got["c"] in capsys.readouterr().out
+    assert Window(owner.port).post("/api/login", code=got["a"])[0] == 200
+
+
 def test_the_phone_can_install_it():
     with open(os.path.join(gui.STATIC, "manifest.webmanifest")) as f:
         m = json.load(f)

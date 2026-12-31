@@ -1513,9 +1513,16 @@ async function start() {
   api('jobs').then(r => { for (const j of r.jobs) { const s = sessions.get(j.tab); if (s && !s.job) { row(s, 'you sh', el('span', { class: 'p' }, '$ '), j.command); follow(s, j.id); } } }).catch(() => {});
 }
 function pickApp(hash) {
+  const missed = new URLSearchParams(location.search).has('noapp');
   history.replaceState(null, '', '/');
-  const link = 'myhihi://link?' + new URLSearchParams({ u: location.origin + '/', c: hash.get('a'),
+  const query = new URLSearchParams({ u: location.origin + '/', c: hash.get('a'),
     ...(/^[A-Za-z0-9-]+$/.test(hash.get('b') || '') ? { b: hash.get('b') } : {}) });
+  // On Android an intent: link names the app itself, so Chrome and the camera's own viewer both hand it over
+  // (a bare myhihi:// link is dropped by some of them). Without the app, Chrome loads this page again with ?noapp.
+  const link = /Android/.test(navigator.userAgent)
+    ? `intent://link?${query}#Intent;scheme=myhihi;package=xyz.hihilabs.own;S.browser_fallback_url=` +
+      encodeURIComponent(location.origin + '/?noapp#' + hash) + ';end'
+    : 'myhihi://link?' + query;
   return new Promise(done => {
     $('app').hidden = true; $('signin').hidden = false;
     $('signin-form').hidden = true;
@@ -1523,7 +1530,9 @@ function pickApp(hash) {
       el('p', {}, 'Open this in the My Hi Hi app? It links the app to this Hi Hi, signs you in' +
         (hash.get('b') ? ' and pairs your locked boards.' : '.')),
       el('a', { class: 'go button', href: link }, 'Open in My Hi Hi'),
-      el('p', { class: 'hint' }, 'No app yet? Install My Hi Hi first, then scan the code again.'),
+      missed
+        ? el('p', { class: 'hint' }, 'The app did not open. Install My Hi Hi 0.10 or newer, then scan a fresh code.')
+        : el('p', { class: 'hint' }, 'No app yet? Install My Hi Hi first, then scan the code again.'),
       el('button', { type: 'button', onclick: async () => {
         box.remove(); $('signin-form').hidden = false;
         try { await signIn(hash.get('c')); await start(); } catch (x) { showSignIn(x.message); }
