@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window's theme follows the phone's light or dark mode, so the page's "Match this device"
+     (prefers-color-scheme) does too: a WebView reports the app theme's lightness. -->
+<resources>
+    <style name="Main" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+</resources>
