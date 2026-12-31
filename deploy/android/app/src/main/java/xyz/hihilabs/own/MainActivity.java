@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     // Another place in the app, such as hihilabs.xyz: its own window beside your Hi Hi's, kept while
     // you switch. Added by the person; nothing of it is built in.
     private static final String PLACE2 = "place2";
+    static final String PLACE_PAGE = "place_page";      // an alert from the other place: open that page there
     private WebView site;
     private boolean onSite;
     private boolean homeDown;                           // your Hi Hi failed while the other place showed
@@ -68,6 +69,8 @@ public class MainActivity extends Activity {
         String address = getPreferences(MODE_PRIVATE).getString(KEY, null);
         if (address == null) ask(""); else show(address);
         link(getIntent());
+        placePage(getIntent());
+        paired(getIntent());
     }
 
     /** The window on the whole screen, like the hihilabs app: a swipe from an edge shows the bars for a moment. */
@@ -124,6 +127,45 @@ public class MainActivity extends Activity {
             else pendingView = v;
         }
         link(in);
+        placePage(in);
+        paired(in);
+    }
+
+    /** A tap on an alert from the other place: that page, in its window. Only its own pages. */
+    private void placePage(Intent in) {
+        String page = in == null ? null : in.getStringExtra(PLACE_PAGE);
+        if (page == null) return;
+        in.removeExtra(PLACE_PAGE);
+        String other = place2();
+        if (other == null || !page.startsWith(other) || web == null) return;
+        switchTo(true);
+        if (site != null) site.loadUrl(page);
+    }
+
+    /**
+     * myhihi://pair?token=… opened from outside the app (a browser that handled the site's Connect).
+     * A link can come from anywhere, so it asks first, and it only ever pairs with the other place
+     * kept in the app (or hihilabs.xyz when there is none yet).
+     */
+    private void paired(Intent in) {
+        Uri to = in == null ? null : in.getData();
+        String token = Site.token(to);
+        if (token == null) return;
+        in.setData(null);
+        String base = place2() == null ? Site.DEFAULT : place2();
+        new AlertDialog.Builder(this).setTitle("Connect to " + host(base) + "?")
+                .setMessage("Its alerts then come to this phone, fetched from " + host(base) + " on each sync. "
+                        + "Only say yes if you just pressed Connect this phone there.")
+                .setPositiveButton("Connect", (d, w) -> connect(base, token))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void connect(String base, String token) {
+        App.run(this, () -> {
+            Site.pair(this, base, token);
+            Site.alerts(this);
+            return null;
+        }, ok -> Toast.makeText(this, "Connected. Alerts from " + host(base) + " come to this phone.", Toast.LENGTH_LONG).show());
     }
 
     private static final Pattern CODE = Pattern.compile("[A-Za-z0-9-]{8,24}");
@@ -552,6 +594,10 @@ public class MainActivity extends Activity {
             jar.setCookie(address, name + "=; Max-Age=0; Path=/; Domain=" + host(address));
         }
         jar.flush();
+        App.quietly(() -> {                                 // and its alerts stop
+            Site.forget(this);
+            return null;
+        });
         getPreferences(MODE_PRIVATE).edit().remove(PLACE2).apply();
         switchTo(false);
     }
@@ -573,7 +619,7 @@ public class MainActivity extends Activity {
         if (web != null) web.setVisibility(onSite ? View.GONE : View.VISIBLE);
         if (site != null) site.setVisibility(onSite ? View.VISIBLE : View.GONE);
         if (placeButton != null)
-            placeButton.setText(address == null ? "+ Place" : onSite ? getString(R.string.app_name) : host(address));
+            placeButton.setText(address == null ? "+ Place" : onSite ? getString(R.string.back_to_phone) : host(address));
     }
 
     private void makeSite(String address) {
@@ -604,6 +650,11 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri to = request.getUrl();
+                String token = Site.token(to);              // Connect this phone, pressed in this window
+                if (token != null) {
+                    connect(address, token);
+                    return true;
+                }
                 if (same(to, there)) return false;
                 String scheme = to.getScheme();             // anywhere else opens in the browser
                 if ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme)) {
@@ -748,8 +799,9 @@ public class MainActivity extends Activity {
             placeMenu();
             return true;
         });
-        for (Button b : new Button[]{button(R.string.boards, this::boards),
-                button(R.string.phone, () -> startActivity(new Intent(this, PhoneActivity.class))), placeButton}) {
+        // Locked boards | the other place, or "Back to phone" while it shows | Settings (the phone's own)
+        for (Button b : new Button[]{button(R.string.boards, this::boards), placeButton,
+                button(R.string.settings, () -> startActivity(new Intent(this, PhoneActivity.class)))}) {
             b.setAllCaps(false);
             bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
         }

@@ -13,6 +13,15 @@ colours of the theme picked in the window (Theme button), and follow it as it ch
 In a room, who wrote reads in the accent (you in the second one), when in grey, links in the link
 colour, Delete in red, and Send stands out. Until the window has said, they follow the phone's light
 or dark. The colours are in `Look.java`; keep them in step with the theme blocks in `gui/app.css`.
+Also in 0.19: **alerts from hihilabs.xyz.** On the other place's Phones page (Settings, Devices), opened inside
+My Hi Hi, **Connect this phone** hands the app a device token (it never shows on a page). From then
+on each sync also asks that place for its waiting alerts (`/device/api/alerts`) and shows them as
+notifications; a tap opens the page in its window, and Done / In an hour work as in the hihilabs app.
+No push service: an alert arrives within about a quarter of an hour. The token is kept encrypted and
+goes only to that place; removing the place (long press) forgets it. A pairing link from a browser
+asks first. Needs hihi.labs with My Hi Hi pairing (hihi.labs Forge PR 11). The bottom bar is now
+Locked boards, the other place ("Back to phone" while it shows), and Settings.
+
 0.17: **locked boards on more than one Hi Hi.** Boards you have on one Hi Hi (say a trial copy) stay
 when you add another (your own, or a friend's): Locked boards, then *Add a Hi Hi*, or *Add my own
 Hi Hi*. You are one person on all of them, with the same keys and recovery code, so a code a friend

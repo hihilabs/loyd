@@ -17,6 +17,8 @@
     <string name="link_boards_done">Locked boards paired. Open Locked boards to make your keys.</string>
     <string name="boards">Locked boards</string>
     <string name="phone">Phone</string>
+    <string name="settings">Settings</string>
+    <string name="back_to_phone">Back to phone</string>
     <string name="phone_title">Your phone and your Hi Hi</string>
     <string name="phone_help">Allow the calendar and notifications, and Loyd can see your next two weeks and ring this phone for reminders, alarms and habits. Events Loyd makes show in a calendar called My Hi Hi; your other calendars are only read. All of it goes to your own Hi Hi and nowhere else.</string>
     <string name="phone_allow">Allow calendar and notifications</string>
