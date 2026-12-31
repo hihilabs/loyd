@@ -360,7 +360,7 @@ function setFocus(s, t) {
   const was = s.focus && s.focus.id;
   s.focus = { id: t.id, title: t.title, status: t.status, keeps: !!t.keeps };
   if (s === cur) drawMode();
-  if (was !== t.id) row(s, 'note', `Loyd is on task #${t.id}, ${t.title}. He has read its notes, and what you ask now is about it. × above lets go.`);
+  if (was !== t.id) row(s, 'note', `Loyd is on task #${t.id}, ${t.title}. He has read its notes, and what you ask now is about it. The × by its name lets go.`);
 }
 $('mode').addEventListener('click', () => { cur.mode = cur.mode === 'sh' ? 'loyd' : 'sh'; drawMode(); drawStatus(); $('input').focus(); });
 
