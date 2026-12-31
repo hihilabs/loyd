@@ -141,6 +141,14 @@ CREATE TABLE IF NOT EXISTS project_rooms (place TEXT NOT NULL, project TEXT NOT 
 """
 
 
+# Version 5 (2026-12-31): notes on a task. A note may name the task it is about; it is still a
+# note on the task's project, so the project's notes show it too.
+V5 = """
+ALTER TABLE notes ADD COLUMN task_id INTEGER;
+CREATE INDEX IF NOT EXISTS notes_task ON notes (task_id, id);
+"""
+
+
 def _my_week_for_old_files(con, _sql):
     if con.execute("SELECT COUNT(*) FROM projects").fetchone()[0]:
         import myweek
@@ -155,6 +163,7 @@ STEPS = [
     (V2, None, "locked boards this Loyd serves: people, phones, public keys, boards, sealed notes"),
     (V3, _my_week_for_old_files, "the weekly report: numbers by day, written reports, the My week project"),
     (V4, None, "project rooms: which locked board is each project's room"),
+    (V5, None, "notes on a task: a note can name the task it is about"),
 ]
 LATEST = len(STEPS)
 

@@ -420,6 +420,30 @@ def test_loyd_knows_the_open_project_and_what_was_just_said(owner, model):
     assert gui.Chat.live == {}
 
 
+def test_a_task_keeps_its_own_notes_and_loyd_can_be_brought_in_on_it(owner, viewer, model):
+    tid = owner.get("/api/project?place=local&id=1")[1]["tasks"][0]["id"]
+    assert "ERROR" not in owner.post("/api/tool", place="local", name="create_project_note",
+                                     args={"project_id": 1, "task_id": tid, "text": "Box is a Ryzen 7", "author": "andrew"})[1]["text"]
+    assert "ERROR" not in viewer.post("/api/tool", place="local", name="create_project_note",
+                                      args={"project_id": 1, "task_id": tid, "text": "and 32 GB", "author": "eve"})[1]["text"]
+    bad = owner.post("/api/tool", place="local", name="create_project_note", args={"project_id": 1, "task_id": 999, "text": "x"})
+    assert bad[1]["text"].startswith("ERROR")
+    t = owner.get(f"/api/task?place=local&id={tid}")[1]
+    assert [(n["author"], n["text"]) for n in t["notes"]] == [("eve", "and 32 GB"), ("andrew", "Box is a Ryzen 7")]
+    d = owner.get("/api/project?place=local&id=1")[1]
+    assert d["tasks"][0]["notes"] == 2 and d["notes"][0].get("text") == "and 32 GB"     # a project note too
+
+    model.script[:] = ["Start with the GPU."]
+    chat(owner, place="local", project=1, task=tid, text="what next?")
+    system = model.asked[0]["messages"][0]["content"]
+    assert f"THE TASK IN FOCUS is #{tid} 'Tell Loyd about this box'" in system
+    assert "Box is a Ryzen 7" in system and f"task_id {tid}" in system
+    model.script[:] = ["Hi."]
+    chat(owner, place="local", project=1, text="hi")
+    assert "TASK IN FOCUS" not in model.asked[1]["messages"][0]["content"]
+    assert owner.post("/api/chat", place="local", project=1, task=999, text="x")[0] == 404
+
+
 def test_loyd_can_only_look_at_a_node(owner, node, model):
     pid = add(owner, node)[1]["id"]
     model.script[:] = [("run_shell", {"command": "rm -rf /data"}), ("ops_disk_usage", {}), "Fine."]
