@@ -451,6 +451,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** The window says which theme is on, so locked boards and rooms draw in the same colours. */
+    public class LookKeeper {
+        @JavascriptInterface
+        public void set(String choice) {
+            Look.keep(MainActivity.this, choice == null ? "" : choice);
+        }
+    }
+
     private void saveAs(String name, String mime, String base64) {
         try {
             saving = Base64.decode(base64 == null ? "" : base64, Base64.DEFAULT);
@@ -693,6 +701,7 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setUserAgentString(s.getUserAgentString() + " MyHiHi");    // the window offers app sharing
         web.addJavascriptInterface(new Saver(), "MyHiHiSave");
+        web.addJavascriptInterface(new LookKeeper(), "MyHiHiLook");   // the theme picked in the window, for the app's own screens
         // A WebChromeClient so the page's "are you sure?" boxes show, and its file pickers (Restore from a file).
         web.setWebChromeClient(new WebChromeClient() {
             @Override
