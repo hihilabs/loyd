@@ -8,6 +8,13 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.13: **the hihilabs app's basics.** The window fills the screen (swipe from an edge for the bars;
+Android 11 and later). Long-press the icon for **New idea**, **What next**, **Reminders** and **Locked
+boards**; a **New idea** quick-settings tile jots a thought from anywhere (kept on the phone until your
+Hi Hi has it, or sent to a person or a board). In the window, file pickers work (*Restore from a
+file*), **Export** asks where to save the file on the phone (needs a Hi Hi from this release), a
+newer My Hi Hi from your Hi Hi downloads through the browser, and if Android ends the page to free
+memory the window comes back instead of going blank.
 0.12: **a locked board reads as a room.** Hot links sit as big buttons at the top (pin a link
 from the talk, or add one under *Hot links*); below them the talk, with **Reply** on every note and
 replies shown under the note they answer. A pasted link opens with a tap. Notes carry a `kind`

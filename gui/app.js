@@ -1370,7 +1370,14 @@ async function exportMemory() {
   try {
     const r = await post('brain/export', '{}', 'application/json');
     const name = (/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '') || [])[1] || 'loyd-memory.db';
-    const a = el('a', { href: URL.createObjectURL(await r.blob()), download: name });
+    const blob = await r.blob();
+    if (window.MyHiHiSave) {           // in My Hi Hi: a WebView can't download a blob: link, so the app saves it
+      const f = new FileReader();
+      f.onload = () => MyHiHiSave.save(name, blob.type || 'application/octet-stream', String(f.result).split(',')[1] || '');
+      f.onerror = () => MyHiHiSave.failed();
+      return f.readAsDataURL(blob);
+    }
+    const a = el('a', { href: URL.createObjectURL(blob), download: name });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   } catch (x) { redo("Loyd's memory", el('p', { class: 'err' }, x.message)); }

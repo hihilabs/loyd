@@ -43,4 +43,16 @@
     <string name="w_free">Nothing on the calendar today</string>
     <string name="w_no_task">No open tasks</string>
     <string name="w_about">What\'s next, one task, and your habits to tick off</string>
+    <string name="save_failed">Couldn\'t save that file here. Your Hi Hi may need an update.</string>
+    <string name="saved">Saved.</string>
+    <string name="idea_title">New idea</string>
+    <string name="idea_hint">What\'s on your mind?</string>
+    <string name="idea_keep">Keep in my ideas</string>
+    <string name="idea_send">Send to someone or a board</string>
+    <string name="idea_empty">Write something first.</string>
+    <string name="idea_no_home">Set My Hi Hi up with your own Hi Hi first.</string>
+    <string name="idea_open_app">Open My Hi Hi</string>
+    <string name="tile">New idea</string>
+    <string name="sc_next">What next</string>
+    <string name="sc_reminders">Reminders</string>
 </resources>
