@@ -592,7 +592,7 @@ public class MainActivity extends Activity {
         if (web != null) web.setVisibility(onSite ? View.GONE : View.VISIBLE);
         if (site != null) site.setVisibility(onSite ? View.VISIBLE : View.GONE);
         if (placeButton != null)
-            placeButton.setText(address == null ? "+ Place" : onSite ? getString(R.string.app_name) : host(address));
+            placeButton.setText(address == null ? "+ Place" : onSite ? getString(R.string.back_to_phone) : host(address));
     }
 
     private void makeSite(String address) {
@@ -767,8 +767,9 @@ public class MainActivity extends Activity {
             placeMenu();
             return true;
         });
-        for (Button b : new Button[]{button(R.string.boards, this::boards),
-                button(R.string.phone, () -> startActivity(new Intent(this, PhoneActivity.class))), placeButton}) {
+        // Locked boards | the other place, or "Back to phone" while it shows | Settings (the phone's own)
+        for (Button b : new Button[]{button(R.string.boards, this::boards), placeButton,
+                button(R.string.settings, () -> startActivity(new Intent(this, PhoneActivity.class)))}) {
             b.setAllCaps(false);
             bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
         }
