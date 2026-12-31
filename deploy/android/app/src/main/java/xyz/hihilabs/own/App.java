@@ -19,10 +19,69 @@ final class App {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Locked locked;
 
-    /** Call only from inside run(). */
+    private static java.util.List<Locked> more;            // boards on other Hi His, beside the first one
+
+    /** The phone's first board server. Call only from inside run(). */
     static Locked locked(Context context) throws Exception {
         if (locked == null) locked = new Locked(new Wire(), new Vault(context.getApplicationContext(), "locked.bin"));
         return locked;
+    }
+
+    private static android.content.SharedPreferences servers(Context c) {
+        return c.getApplicationContext().getSharedPreferences("board_servers", Context.MODE_PRIVATE);
+    }
+
+    /** Every board server this phone is on, the first one first. Call only from inside run(). */
+    static java.util.List<Locked> all(Context context) throws Exception {
+        java.util.List<Locked> out = new java.util.ArrayList<>();
+        out.add(locked(context));
+        if (more == null) {
+            more = new java.util.ArrayList<>();
+            java.util.List<String> names = new java.util.ArrayList<>(servers(context).getStringSet("vaults",
+                    new java.util.HashSet<>()));
+            java.util.Collections.sort(names);
+            for (String name : names) more.add(new Locked(new Wire(), new Vault(context.getApplicationContext(), name)));
+        }
+        out.addAll(more);
+        return out;
+    }
+
+    /** The boards on this server, or null when the phone isn't on it. */
+    static Locked on(Context context, String server) throws Exception {
+        for (Locked l : all(context)) if (l.paired() && l.server().equals(server)) return l;
+        return null;
+    }
+
+    /** Whichever server holds this board; the first one when none does yet. */
+    static Locked holding(Context context, String board) throws Exception {
+        for (Locked l : all(context)) if (l.holds(board)) return l;
+        return locked(context);
+    }
+
+    /**
+     * Pairs with a board server and keeps every other one. The first server is used while the phone has
+     * none; a new one gets the same person and keys as the first.
+     */
+    static Locked join(Context context, String server, String code, String label) throws Exception {
+        Locked first = locked(context);
+        if (!first.paired() || first.server().equals(server)) {
+            first.pair(server, code, label);
+            return first;
+        }
+        Locked there = null;
+        for (Locked l : all(context)) if (l != first && l.server().equals(server)) there = l;
+        boolean fresh = there == null;
+        String name = "locked-" + java.util.UUID.randomUUID().toString().substring(0, 8) + ".bin";
+        if (fresh) there = new Locked(new Wire(), new Vault(context.getApplicationContext(), name));
+        there.pair(server, code, label);
+        if (first.ready()) there.adopt(first);
+        if (fresh) {
+            java.util.Set<String> names = new java.util.HashSet<>(servers(context).getStringSet("vaults", new java.util.HashSet<>()));
+            names.add(name);
+            servers(context).edit().putStringSet("vaults", names).apply();
+            more.add(there);
+        }
+        return there;
     }
 
     /** Work with no screen to answer to (a background sync): on the same one thread, failures kept quiet. */

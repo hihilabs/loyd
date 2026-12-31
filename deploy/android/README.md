@@ -8,6 +8,14 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.17: **locked boards on more than one Hi Hi.** Boards you have on one Hi Hi (say a trial copy) stay
+when you add another (your own, or a friend's): Locked boards, then *Add a Hi Hi*, or *Add my own
+Hi Hi*. You are one person on all of them, with the same keys and recovery code, so a code a friend
+checked once holds everywhere. Make a room does this for you when your boards are elsewhere: one tap,
+and the window hands the app a one-time code when your Hi Hi has no Tailscale sign-in. The board
+list says which Hi Hi each board is on once there is more than one. The window's phone code now adds
+its Hi Hi's boards beside any you have, instead of leaving them out.
+
 0.16: **updates by itself, a second place, and the phone's light or dark.** When your Hi Hi serves a
 newer My Hi Hi, the app installs it in the background after a sync (so only when the phone reaches
 your Hi Hi, over Tailscale or at home) and never while one of its screens is open; a quiet
