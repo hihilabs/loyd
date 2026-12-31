@@ -8,6 +8,12 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.14: **your Hi Hi as the phone's calendar and reminder app.** "Add to calendar" in any app, Android's
+"Create a reminder" (from the assistant or another app), and invites (`.ics`) opened or shared from
+mail all offer My Hi Hi. It shows what it read (what, when on this phone's clock, how long, where) to
+change, then *Put it on my calendar* (Loyd's `add_event`, so it shows in the My Hi Hi calendar) or
+*Remind me then* (`set_reminder`, rings this phone). Nothing goes before a tap; while your Hi Hi can't
+be reached it waits on the phone. Only the first event of an invite is read; repeats and guests are left out.
 0.13: **the hihilabs app's basics.** The window fills the screen (swipe from an edge for the bars;
 Android 11 and later). Long-press the icon for **New idea**, **What next**, **Reminders** and **Locked
 boards**; a **New idea** quick-settings tile jots a thought from anywhere (kept on the phone until your

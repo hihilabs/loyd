@@ -10,7 +10,10 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Ideas for your own Hi Hi, sent as the signed-in window would; kept on the phone until they get there. */
+/**
+ * Ideas, events and reminders for your own Hi Hi, sent as the signed-in window would; kept on the phone
+ * until they get there.
+ */
 final class Own {
     static String address(Context context) {
         return context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE).getString("address", null);
@@ -31,16 +34,74 @@ final class Own {
                 + "and you are signed in.";
     }
 
-    /** Sends what waits; returns how many are still here. */
-    static int flush(Context context) throws Exception {
-        Vault vault = new Vault(context, "mine.bin");
-        JSONArray waiting = queue(vault);
-        String home = address(context);
-        if (waiting.length() == 0 || home == null) return waiting.length();
+    private static Map<String, String> headers(String home) {
         String cookie = CookieManager.getInstance().getCookie(home);
         Map<String, String> headers = new HashMap<>();
         headers.put("X-Hihi", "1");
         if (cookie != null) headers.put("Cookie", cookie);
+        return headers;
+    }
+
+    /**
+     * One of Loyd's tools on your own Hi Hi (add_event, set_reminder), as the window's own buttons call
+     * them, after the person said yes on the phone. Call inside App.run. Returns what to tell the person.
+     */
+    static String call(Context context, String tool, JSONObject args, String done) throws Exception {
+        Vault vault = new Vault(context, "calls.bin");
+        JSONArray waiting = queue(vault);
+        waiting.put(new JSONObject().put("name", tool).put("args", args));
+        vault.save(waiting.toString());
+        String[] problem = new String[1];
+        int left = flushCalls(context, problem);
+        if (problem[0] != null) return problem[0];
+        return left == 0 ? done : "Kept on this phone. It goes when your Hi Hi is reachable and you are signed in.";
+    }
+
+    /**
+     * Sends the tool calls that wait; returns how many are still here. A call your Hi Hi turned down
+     * (a time already past, a Hi Hi without that tool) is dropped, and the last such answer goes in problem.
+     */
+    static int flushCalls(Context context, String[] problem) throws Exception {
+        Vault vault = new Vault(context, "calls.bin");
+        JSONArray waiting = queue(vault);
+        String home = address(context);
+        if (waiting.length() == 0 || home == null) return waiting.length();
+        while (waiting.length() > 0) {
+            JSONObject one = waiting.getJSONObject(0);
+            JSONObject body = new JSONObject().put("place", "local").put("name", one.getString("name"))
+                    .put("args", one.getJSONObject("args")).put("confirmed", true);
+            Locked.Reply r;
+            try {
+                r = Wire.send("POST", home + "api/tool", headers(home), body.toString());
+            } catch (IOException e) {
+                break;
+            }
+            if (r.status == 401 || r.status == 403 || r.status == 429 || r.status >= 500) break;   // try again later
+            String said = null;
+            try {
+                JSONObject answer = new JSONObject(r.body);
+                String text = answer.optString("text", "");
+                if (r.status != 200) said = answer.optString("error", "Your Hi Hi said no.");
+                else if (text.startsWith("ERROR") || text.startsWith("DENIED")) said = text.replaceFirst("^(ERROR|DENIED): *", "");
+                else if (answer.has("confirm")) said = "Your Hi Hi wanted a yes in the window first.";
+            } catch (org.json.JSONException e) {
+                if (r.status != 200) said = "Your Hi Hi said no.";
+            }
+            if (said != null && problem != null) problem[0] = "Not added: " + said;
+            waiting.remove(0);
+            vault.save(waiting.toString());
+        }
+        return waiting.length();
+    }
+
+    /** Sends what waits; returns how many ideas are still here. */
+    static int flush(Context context) throws Exception {
+        flushCalls(context, null);
+        Vault vault = new Vault(context, "mine.bin");
+        JSONArray waiting = queue(vault);
+        String home = address(context);
+        if (waiting.length() == 0 || home == null) return waiting.length();
+        Map<String, String> headers = headers(home);
         while (waiting.length() > 0) {
             try {
                 if (Wire.send("POST", home + "api/ideas/add", headers, waiting.getJSONObject(0).toString()).status != 200)

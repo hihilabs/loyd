@@ -78,6 +78,38 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <!-- Onto your own Hi Hi: "Add to calendar" and "Create a reminder" from any app, and invites (.ics)
+             opened or shared from mail. Nothing goes until a button is tapped (AddActivity). -->
+        <activity
+            android:name=".AddActivity"
+            android:exported="true"
+            android:label="@string/add_label"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.INSERT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="vnd.android.cursor.dir/event" />
+                <data android:mimeType="vnd.android.cursor.item/event" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_REMINDER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="text/calendar" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/calendar" />
+                <data android:mimeType="text/x-vcalendar" />
+                <data android:mimeType="application/ics" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".PhoneActivity"
             android:exported="false"
