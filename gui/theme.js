@@ -33,6 +33,8 @@
     const bg = getComputedStyle(root).getPropertyValue('--bg').trim();
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta && bg) meta.content = bg;
+    // In My Hi Hi, its own screens (locked boards, rooms) take the same theme.
+    try { if (window.MyHiHiLook) window.MyHiHiLook.set(JSON.stringify(get())); } catch (_) { /* an older app */ }
   }
   function set(change) {
     const v = { ...get(), ...change };

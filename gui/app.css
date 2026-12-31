@@ -110,6 +110,16 @@ input, textarea { background: var(--bg); border: 1px solid var(--line); border-r
 .row.you .p { color: var(--blue); } .row.you.sh .p { color: var(--mint); }
 .row.out { color: var(--out); line-height: 1.4; }
 .row.note { color: var(--faint); }
+/* colour-coded output: each theme's own accents, so every theme reads the same way */
+.c-name { color: var(--pink); font-weight: 700; } .c-arg, .c-key { color: var(--blue); } .c-sep { color: var(--faint); }
+.c-about { color: var(--soft); } .c-tag { color: var(--amber); } .c-num { color: var(--amber); } .c-str { color: var(--text); }
+.c-lit, .c-ok { color: var(--mint); } .c-off { color: var(--faint); } .c-bad { color: var(--red); } .c-warn { color: var(--amber); }
+.c-head { color: var(--soft); font-weight: 700; } .c-link { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.row.tools, .row.help { display: grid; gap: 8px; white-space: normal; }
+.row.tools .tool > .c-about { display: block; padding-left: 2ch; margin-top: 1px; }
+.row.help .cmd { display: grid; grid-template-columns: minmax(12ch, 26ch) 1fr; gap: 0 2ch; }
+.row.help .gap { height: 2px; } .row.help p { white-space: pre-wrap; margin-top: 4px; }
+@media (max-width: 760px) { .row.help .cmd { grid-template-columns: 1fr; } .row.help .cmd > .c-about { padding-left: 2ch; } }
 .row.bad { color: var(--red); }
 .row.ans { white-space: normal; border-left: 2px solid var(--pink); padding-left: 12px; }
 .row.ans p, .row.ans ul { margin-bottom: 8px; white-space: pre-wrap; } .row.ans > :last-child { margin-bottom: 0; }

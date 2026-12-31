@@ -6,8 +6,13 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.UnderlineSpan;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.TextView;
 
 import java.time.Instant;
 import java.util.List;
@@ -333,23 +338,38 @@ public class BoardsActivity extends Screen {
                         .putExtra(MainActivity.ID, of.optString("project")).putExtra(MainActivity.NAME, of.optString("name")));
             });
             if (b.needsKey && check != null) {
-                say("To open this board, compare codes with " + check.name + " first.", 15);
+                say("To open this board, compare codes with " + check.name + " first.", 15).setTextColor(look.warn);
                 button("Check " + check.name, () -> verify(check));
             } else if (b.needsKey) {
-                say("Waiting for someone on this board to send you its key.", 15);
+                say("Waiting for someone on this board to send you its key.", 15).setTextColor(look.warn);
             }
             if (!room.pins.isEmpty()) {
-                say("Hot links", 14);
+                head("Hot links");
                 for (Locked.Item p : room.pins) button(label(p), () -> link(p.url));
             }
-            if (!room.talk.isEmpty()) say("Talk", 14);
+            if (!room.talk.isEmpty()) head("Talk");
             for (Locked.Item it : room.talk) {
                 boolean under = room.depth.get(it.id) == 1;
                 String who = names.get(it.author);
                 String when = it.waiting ? "waiting to be sent" : it.at.length() < 10 ? "" : it.at.substring(0, 10);
                 String pad = under ? "      " : "";
-                say(pad + (under ? "↳ " : "") + who + " · " + when, 12);
-                say(pad + line(it), 16).setTextIsSelectable(true);
+                // Who in the main accent (you in the second one), when in grey, links in the link colour.
+                SpannableStringBuilder top = new SpannableStringBuilder(pad + (under ? "↳ " : ""));
+                tint(top, who, "You".equals(who) ? look.accent2 : look.accent, true);
+                tint(top, " · " + when, it.waiting ? look.warn : look.faint, false);
+                say(top, 13).setPadding(0, dp(under ? 8 : 14), 0, 0);
+                String words = line(it);
+                SpannableStringBuilder said = new SpannableStringBuilder(pad + words);
+                int link = it.url.isEmpty() ? -1 : words.indexOf(it.url);
+                if (link >= 0) {
+                    int from = pad.length() + link, to = from + it.url.length();
+                    said.setSpan(new ForegroundColorSpan(look.accent2), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    said.setSpan(new UnderlineSpan(), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                TextView body = say(said, 16);
+                body.setTextColor(it.unreadable ? look.faint : look.text);
+                body.setPadding(0, dp(2), 0, 0);
+                body.setTextIsSelectable(true);
                 boolean mine = it.author == 0 || "You".equals(who) || b.mine;
                 actions(it.url.isEmpty() ? null : "Open link", (Runnable) () -> link(it.url),
                         it.waiting || it.unreadable ? null : "Reply", (Runnable) () -> {
@@ -361,7 +381,7 @@ public class BoardsActivity extends Screen {
             }
             Locked.Item answering = replyTo == null ? null : room.byId.get(replyTo);
             if (answering != null) {
-                say("Replying to " + names.get(answering.author) + ": " + clip(line(answering), 60), 13);
+                say("Replying to " + names.get(answering.author) + ": " + clip(line(answering), 60), 13).setTextColor(look.warn);
                 actions("Don't reply", (Runnable) () -> {
                     replyTo = null;
                     open(id);
@@ -370,7 +390,7 @@ public class BoardsActivity extends Screen {
             EditText note = field(answering != null ? "Write your reply" : "Write a message or paste a link",
                     InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             if (answering != null) note.requestFocus();
-            button("Send", () -> {
+            main(button("Send", () -> {
                 String words = note.getText().toString().trim();
                 if (words.isEmpty()) return;
                 String answers = answering == null ? null : answering.id;
@@ -381,7 +401,7 @@ public class BoardsActivity extends Screen {
                     replyTo = null;
                     sync(() -> open(id));
                 });
-            });
+            }));
             button("Hot links", () -> hotLinks(b));
             button("People on this board", () -> members(b));
             button("Refresh", () -> sync(() -> open(id)));
