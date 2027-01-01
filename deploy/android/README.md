@@ -8,6 +8,16 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.21: **Settings in three parts, and more from hihilabs.xyz.** The Settings button (bottom right)
+opens This phone (calendar, notifications, health, screen time), Your Hi Hi (address, updating by
+itself, and whether Claude and OpenCode answer there, read from the window's `/api/me`; they are
+signed in on that computer, never through the phone) and Other place (connected or not, with
+Connect and Disconnect). Once the other place is connected, its calendar (`/device/api/events`, a
+week back to 60 days ahead) also shows in the phone's calendar app as a read-only calendar named
+after it, refreshed on each sync and left out of what the phone sends your Hi Hi; Share offers
+**Send to hihilabs.xyz** (`/device/api/share`), whose page finishes it in the place's window.
+Disconnecting removes that calendar.
+
 0.20: **invite someone to a room by text.** On a board you made, People, Invite by text makes a link
 that works once, for a week, and opens the phone's share sheet. Add your Hi Hi's Tailscale share link
 once (Tailscale admin page, Machines, your Hi Hi, Share, a reusable link) and the text carries both:
