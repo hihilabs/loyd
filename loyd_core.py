@@ -97,6 +97,34 @@ def _first_json_obj(s):
     return None
 
 
+EMPTY_OK = {"content"}      # required arguments that may legitimately be an empty string
+
+
+def missing_required(fn_schema, args):
+    """Names of the required arguments a call leaves out, in schema order. Absent or
+    null counts as missing; so does an empty string, except for EMPTY_OK (an empty file
+    is a valid thing to write). `fn_schema` is a tool schema's "function" object."""
+    params = (fn_schema or {}).get("parameters") or {}
+    args = args if isinstance(args, dict) else {}
+    out = []
+    for name in params.get("required") or []:
+        v = args.get(name)
+        if v is None or (isinstance(v, str) and not v.strip() and name not in EMPTY_OK):
+            out.append(name)
+    return out
+
+
+def missing_args_message(fn_schema, missing):
+    """The one reply every caller gets for a call that leaves required arguments out:
+    names them all, says what each is, and tells a model what to do next."""
+    props = ((fn_schema or {}).get("parameters") or {}).get("properties") or {}
+    what = "; ".join(f"{m} ({props[m]['description']})" if (props.get(m) or {}).get("description") else m
+                     for m in missing)
+    return (f"ERROR: {fn_schema.get('name')} was called without {'a required argument' if len(missing) == 1 else 'required arguments'}: "
+            f"{what}. Nothing was run. Call it again with {', '.join(missing)} filled in, "
+            "or answer from what you already have.")
+
+
 def _extract_call(msg):
     """Normalize a tool call from native tool_calls OR a JSON object in content.
     Returns (name, args, source) with source in {native, text-json, none}."""

@@ -519,3 +519,19 @@ def test_loop_mode_one_call_case_stops_at_its_first_call(stub, tmp_path):
     assert "~ alt accepted alternative: ops_container_logs" in text
     assert "✗ wrong wrong tool: wanted ops_gpu_status, got ops_memory({})" in text
     assert '✗ args wrong args: wanted ops_disk_usage, got ops_disk_usage({"path": "/"})' in text
+
+
+def test_loop_mode_answers_a_call_missing_arguments_the_way_loyd_does(stub, hardset):
+    s = stub(_seq({
+        "what is RAM?": [{"content": "memory"}],
+        "which container restarts and why?": [
+            _native("ops_containers"),
+            _native("ops_container_logs"),                               # no name: refused, nothing "run"
+            _native("ops_container_logs", name="worker"),
+            {"content": "worker cannot reach redis"}]}))
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset, loop=True)
+    k = r["kits"]["mix"]
+    assert (k["tool_ok"], k["args_ok"], k["answer_ok"], k["bad_calls"], k["extra_calls"]) == (2, 2, 2, 1, 0)
+    third = [q for q in s.requests if q["messages"][1]["content"].startswith("which")][2]["messages"][-1]
+    assert third["content"].startswith("ERROR: ops_container_logs was called without a required argument: name")
+    assert "1 call(s) missing arguments" in ev.render(r)

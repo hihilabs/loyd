@@ -48,7 +48,8 @@ import profiles  # noqa: E402
 profiles.apply()   # LOYD_PROFILE=pocket scores the menu that profile really shows
 
 import kits  # noqa: E402
-from loyd_core import LoydAgent, _extract_call, build_system  # noqa: E402
+from loyd_core import (LoydAgent, _extract_call, build_system,  # noqa: E402
+                       missing_args_message, missing_required)
 
 EVAL_DIR = os.path.join(ROOT, "evals")
 
@@ -282,17 +283,25 @@ def run_case_loop(case, url, model, system, menu, timeout=120, max_iters=8):
       answer_ok  the loop ended with a final answer that holds the expected facts
       extra_calls  in a multi-step case, calls that were not the next expected one (each got
                  a "not available" reply). A one-call case stops at its first call.
+      bad_calls  calls that left a required argument out: they get Loyd's own "called
+                 without ..." reply (tools.execute_tool's guard) and are not run
       outcome    how the loop ended: final | empty | step_limit | error"""
     steps = case["steps"] if "steps" in case else ([case] if case.get("tool") else [])
     row = {"id": case["id"], "task": case["task"], "kind": "steps" if "steps" in case else
            ("no-tool" if case.get("tool") is None else "call"),
            "expected": " -> ".join(_expected_tools(case)) or "(no tool)",
            "got": None, "got_args": None, "tool_ok": True, "args_ok": True, "alt": False,
-           "steps_done": 0, "extra_calls": 0, "calls": []}
+           "steps_done": 0, "extra_calls": 0, "bad_calls": 0, "calls": []}
+
+    by_name = {s["function"]["name"]: s["function"] for s in menu}
 
     def execute(name, args):
         row["calls"].append(name)
         i = row["steps_done"]
+        gaps = missing_required(by_name.get(name), args)
+        if gaps and row["kind"] == "steps":              # what Loyd itself replies: nothing ran, say what is needed
+            row["bad_calls"] += 1
+            return missing_args_message(by_name[name], gaps)
         if row["kind"] == "call":                        # scored on the first call alone, as in strict mode
             t_ok, a_ok = score(case, name, args)
             row["steps_done"] = 1 if t_ok else 0
@@ -377,6 +386,7 @@ def _tally(rows):
             "args_acc": round(sum(r["args_ok"] and not r["alt"] for r in rows) / n, 3) if n else 0.0,
             "answer_n": len(answered), "answer_ok": sum(r["answer_ok"] for r in answered),
             "extra_calls": sum(r.get("extra_calls", 0) for r in rows),
+            "bad_calls": sum(r.get("bad_calls", 0) for r in rows),
             "errors": sum(1 for r in rows if r.get("error"))}
 
 
@@ -387,6 +397,8 @@ def _line(label, k):
         out += f"   answer {k['answer_ok']}/{k['answer_n']}"
     if k.get("extra_calls"):
         out += f"   {k['extra_calls']} extra call(s)"
+    if k.get("bad_calls"):
+        out += f"   {k['bad_calls']} call(s) missing arguments"
     return out
 
 
