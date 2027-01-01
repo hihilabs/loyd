@@ -43,7 +43,7 @@ public class BoardsActivity extends Screen {
         if (in.getStringExtra(JOIN_ID) != null)
             join = new String[]{in.getStringExtra(JOIN_SERVER), in.getStringExtra(JOIN_ID), in.getStringExtra(JOIN_SECRET),
                     in.getStringExtra(JOIN_FP)};
-        page("Locked boards");
+        page("Rooms");
         if (join != null) joinScreen();
         else start();
     }
@@ -77,14 +77,14 @@ public class BoardsActivity extends Screen {
             }
             if (!(boolean) got[0]) {
                 String elsewhere = (String) got[1];
-                say((elsewhere.isEmpty() ? "" : "Your locked boards are on " + Uri.parse(elsewhere).getHost()
-                        + ", and they stay there. ") + "Rooms live on your own Hi Hi, so add it to Locked boards "
+                say((elsewhere.isEmpty() ? "" : "Your rooms are on " + Uri.parse(elsewhere).getHost()
+                        + ", and they stay there. ") + "A project's room lives on your own Hi Hi, so add it to Rooms "
                         + "first. One tap; the same keys and recovery code work on both.", 15);
                 button("Add my own Hi Hi", () -> addOwn(home, this::makeRoom));
                 button("Not now", this::list);
                 return;
             }
-            say("A locked board for " + name + ": talk it over, keep its hot links in one place, and add friends. "
+            say("A room for " + name + ": talk it over, keep its hot links in one place, and add friends. "
                     + "Sealed on each phone, so not even your Hi Hi can read it. Your tasks stay where they are.", 15);
             button("Make the room", () -> App.run(this, () -> {
                 cur = App.on(this, home);
@@ -124,8 +124,8 @@ public class BoardsActivity extends Screen {
         at = BOARD;
         String host = Uri.parse(j[0]).getHost();
         page("You're invited");
-        say("Someone on " + host + " invited you to a locked board: notes sealed on each phone, so not even "
-                + "their Hi Hi can read them. Boards you have anywhere else stay as they are.", 15);
+        say("Someone on " + host + " invited you to a room: notes sealed on each phone, so not even "
+                + "their Hi Hi can read them. Rooms you have anywhere else stay as they are.", 15);
         EditText name = field("What should they call you?", InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         button("Join", () -> {
             String n = name.getText().toString().trim();
@@ -193,7 +193,7 @@ public class BoardsActivity extends Screen {
     private void addServer() {
         at = BOARD;
         page("Add a Hi Hi");
-        say("Boards on a friend's Hi Hi, or on another of yours, sit beside the ones you have. You stay one "
+        say("Rooms on a friend's Hi Hi, or on another of yours, sit beside the ones you have. You stay one "
                 + "person on all of them, with the same keys and recovery code.", 15);
         EditText server = field("Its address", InputType.TYPE_TEXT_VARIATION_URI);
         EditText code = field("16-character code (none needed through Tailscale)", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
@@ -234,16 +234,16 @@ public class BoardsActivity extends Screen {
     }
 
     private void pairScreen() {
-        page("Locked boards");
+        page("Rooms");
         say("Notes here are sealed on your phone. The server that carries them cannot read them.\n\n"
                 + "Your own Hi Hi can carry them: through Tailscale it needs no code, or type the one from "
-                + "Ideas, then Pair a phone, in your Hi Hi window. On another board server, use the code it shows.", 15);
+                + "Ideas, then Pair a phone, in your Hi Hi window. On another room server, use the code it shows.", 15);
         String home = Own.address(this);
         if (home != null) button("Use my own Hi Hi", () -> App.run(this, () -> {
             locked().pair(home, "", Build.MODEL);
             return true;
         }, ok -> start()));
-        EditText server = field("Board server", InputType.TYPE_TEXT_VARIATION_URI);
+        EditText server = field("Room server", InputType.TYPE_TEXT_VARIATION_URI);
         server.setText(home != null ? home.replaceAll("^https://|/$", "") : "hihilabs.xyz");
         EditText code = field("16-character code (none needed through Tailscale)", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         button("Pair this phone", () -> {
@@ -262,7 +262,7 @@ public class BoardsActivity extends Screen {
 
     private void newKeysScreen() {
         page("Make your keys");
-        say("This makes the keys that open your boards. You get a recovery code, shown once. "
+        say("This makes the keys that open your rooms. You get a recovery code, shown once. "
                 + "Without it, a lost phone means your notes are gone. Nobody can reset it for you.", 15);
         button("Make my keys", () -> App.run(this, () -> locked().newKeys(false), this::codeScreen));
     }
@@ -280,7 +280,7 @@ public class BoardsActivity extends Screen {
 
     private void restoreScreen() {
         page("Welcome back");
-        say("This account already has keys. Type your recovery code to open your boards on this phone.", 15);
+        say("This account already has keys. Type your recovery code to open your rooms on this phone.", 15);
         EditText code = field("Recovery code", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         button("Restore", () -> {
             String typed = code.getText().toString();
@@ -289,7 +289,7 @@ public class BoardsActivity extends Screen {
                 return true;
             }, ok -> sync(this::first));
         });
-        button("I lost the code", () -> confirm("Start over with new keys? What you wrote on locked boards "
+        button("I lost the code", () -> confirm("Start over with new keys? What you wrote in rooms "
                 + "before can no longer be opened by you.", "Start over",
                 () -> App.run(this, () -> locked().newKeys(true), this::codeScreen)));
     }
@@ -334,17 +334,17 @@ public class BoardsActivity extends Screen {
         }, got -> {
             @SuppressWarnings("unchecked") List<Locked.Board> boards = (List<Locked.Board>) got[0];
             boolean several = (int) got[2] > 1;
-            page("Locked boards");
+            page("Rooms");
             if ((int) got[1] > 0) say(got[1] + " waiting to be sent", 14);
-            if ((boolean) got[3]) say("You're waiting to be let in to a board you were invited to. It shows up here once "
+            if ((boolean) got[3]) say("You're waiting to be let in to a room you were invited to. It shows up here once "
                     + "the person who invited you has synced.", 14);
-            if (boards.isEmpty()) say("No boards yet.", 15);
+            if (boards.isEmpty()) say("No rooms yet.", 15);
             for (Locked.Board b : boards) {
                 String where = several ? "  ·  " + Uri.parse(b.server).getHost().replaceFirst("\\..*", "") : "";
                 button((b.needsKey ? b.name + " (needs a check)" : b.name) + where, () -> open(b.id));
             }
-            EditText name = field("New board's name", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            button("Make board", () -> {
+            EditText name = field("New room's name", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            button("Make a room", () -> {
                 String n = name.getText().toString().trim();
                 if (n.isEmpty()) return;
                 App.run(this, () -> locked().createBoard(n), this::open);
@@ -407,7 +407,7 @@ public class BoardsActivity extends Screen {
             for (Locked.Item it : room.byId.values()) if (!names.containsKey(it.author)) names.put(it.author, l.person(it.author).name);
             Locked.Board found = null;
             for (Locked.Board b : l.boards()) if (b.id.equals(id)) found = b;
-            if (found == null) throw new Locked.Refused("That board isn't there any more.", 404);
+            if (found == null) throw new Locked.Refused("That room isn't there any more.", 404);
             int on = l.waitingOn(id);
             return new Object[]{found, room, names, on == 0 ? null : l.person(on), l.roomOf(id)};
         }, got -> {
@@ -423,10 +423,10 @@ public class BoardsActivity extends Screen {
                         .putExtra(MainActivity.ID, of.optString("project")).putExtra(MainActivity.NAME, of.optString("name")));
             });
             if (b.needsKey && check != null) {
-                say("To open this board, compare codes with " + check.name + " first.", 15).setTextColor(look.warn);
+                say("To open this room, compare codes with " + check.name + " first.", 15).setTextColor(look.warn);
                 button("Check " + check.name, () -> verify(check));
             } else if (b.needsKey) {
-                say("Waiting for someone on this board to send you its key.", 15).setTextColor(look.warn);
+                say("Waiting for someone in this room to send you its key.", 15).setTextColor(look.warn);
             }
             if (!room.pins.isEmpty()) {
                 boolean buttons = false;
@@ -493,7 +493,7 @@ public class BoardsActivity extends Screen {
             button("Add a file", () -> pickFile(id));
             button("Hot links and buttons", () -> hotLinks(b));
             button("Files", () -> files(b));
-            button("People on this board", () -> members(b));
+            button("People in this room", () -> members(b));
             button("Refresh", () -> sync(() -> open(id)));
             button("Back", this::list);
         });
@@ -525,7 +525,7 @@ public class BoardsActivity extends Screen {
             @SuppressWarnings("unchecked") List<Locked.Item> pins = (List<Locked.Item>) got[0];
             int me = (int) got[1];
             page("Hot links on " + b.name);
-            say("Big buttons at the top of the board, for everyone on it.", 14);
+            say("Big buttons at the top of the room, for everyone in it.", 14);
             if (pins.isEmpty()) say("None yet. Pin a link from the talk, or add one here.", 15);
             for (Locked.Item p : pins) {
                 say(p.button() ? label(p) + " · " + p.value : line(p), 15).setTextIsSelectable(true);
@@ -554,7 +554,7 @@ public class BoardsActivity extends Screen {
     /** A button does the same thing on every phone that taps it: call, directions or a text. */
     private void addButton(Locked.Board b) {
         page("A button on " + b.name);
-        say("Everyone on the board gets it. Tapping it opens their own dialer, maps or messages; it never "
+        say("Everyone in the room gets it. Tapping it opens their own dialer, maps or messages; it never "
                 + "calls or sends by itself.", 14);
         EditText name = field("Name, like Geoff or Practice space", InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         EditText value = field("Phone number, or an address for directions", InputType.TYPE_CLASS_TEXT);
@@ -741,8 +741,8 @@ public class BoardsActivity extends Screen {
                     }, ok -> members(b)));
                 }
             }
-            button(b.mine ? "Delete this board" : "Leave this board", () -> confirm(
-                    b.mine ? "Delete this board and everything on it, for everyone?" : "Leave this board?",
+            button(b.mine ? "Delete this room" : "Leave this room", () -> confirm(
+                    b.mine ? "Delete this room and everything in it, for everyone?" : "Leave this room?",
                     b.mine ? "Delete" : "Leave", () -> App.run(this, () -> {
                         if (b.mine) locked().deleteBoard(b.id); else locked().remove(b.id, locked().me());
                         return true;

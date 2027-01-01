@@ -75,3 +75,15 @@ def test_the_phone_learns_which_of_its_boards_are_rooms(server, owner):
     st, got = phone.ask("GET", "/ideas/api/rooms", headers=me)
     assert st == 200 and got["rooms"] == [{"board": mine, "place": "local", "project": "5", "name": "Community Playlist"}]
     assert phone.ask("GET", "/ideas/api/rooms")[0] == 401
+
+
+def test_the_ideas_page_lists_every_room_with_counts_only(server, owner, viewer):
+    assert owner.get("/api/rooms") == (200, {"rooms": []})
+    a, b = board(members=(1, 2), notes=2), board(members=(1,))
+    owner.post("/api/room", place="local", id="5", board=a, name="Shed build")
+    owner.post("/api/room", place="local", id="6", board=b, name="Gig night")
+    st, got = owner.get("/api/rooms")
+    assert st == 200 and [r["name"] for r in got["rooms"]] == ["Gig night", "Shed build"]      # newest first
+    shed = got["rooms"][1]
+    assert (shed["board"], shed["notes"], shed["people"], shed["project"]) == (a, 2, 2, "5") and "c2VhbGVk" not in str(got)
+    assert viewer.get("/api/rooms")[1] == got                                                  # reading is fine

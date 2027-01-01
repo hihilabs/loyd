@@ -989,20 +989,34 @@ function roomBlock(s) {
   const r = got.room;
   if (!r) {
     if (inApp && me.operator) return el('div', { class: 'quick' },
-      el('button', { type: 'button', title: 'A locked board for this project: talk, hot links, and later files and buttons', onclick: () => { location.href = roomLink(s, { new: '1' }); } }, 'Make a room'));
-    return me.operator ? el('p', { class: 'meta' }, 'No room yet. Make one in My Hi Hi on your phone, to talk it over with friends and keep its links in one place.') : null;
+      el('button', { type: 'button', title: 'A sealed room for this project: talk, hot links, buttons and files', onclick: () => { location.href = roomLink(s, { new: '1' }); } }, 'Make a room'));
+    if (!me.operator) return null;
+    // On the desktop the window makes the room itself once it holds your keys (locked.js).
+    const make = window.locked && el('button', { type: 'button', onclick: async e => {
+      const b = e.currentTarget;
+      try {
+        if (!await window.locked.ready()) { b.textContent = 'Open your rooms here first: Ideas, Rooms'; return; }
+        const board = await window.locked.createRoom(s.title || 'Project room');
+        s.room = { ...got, room: (await api('room', { place: s.place, id: String(s.project), board, name: s.title })).room };
+        drawFront(s); if (s === cur) drawDetail();
+        window.locked.open(board);
+      } catch (x) { b.textContent = x.message; }
+    } }, 'Make a room');
+    return el('div', { class: 'quick' }, el('p', { class: 'meta' }, 'No room yet: a sealed place to talk it over with friends, with its links, buttons and files. '), make);
   }
   const tally = [`${r.notes} note${r.notes === 1 ? '' : 's'}`, `${r.people} ${r.people === 1 ? 'person' : 'people'}`, r.last && `last ${r.last}`].filter(Boolean).join(' · ');
   const unlink = me.operator && el('button', { type: 'button', class: 'linkish', onclick: async e => {
     const b = e.currentTarget;
-    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: the board stays, it just stops being this project\'s room'; return; }
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: the room stays, it just stops being this project\'s room'; return; }
     try { await api('room', { place: s.place, id: String(s.project) }); s.room = { ...got, room: null }; drawFront(s); if (s === cur) drawDetail(); }
     catch (x) { b.textContent = x.message; }
   } }, 'Unlink');
   return el('div', { class: 'room' },
     el('p', { class: 'stands' }, el('span', { class: 'meta' }, 'Room: '), tally),
     inApp ? el('div', { class: 'quick' }, el('button', { type: 'button', onclick: () => { location.href = roomLink(s, { b: r.board }); } }, 'Open the room'), unlink)
-      : el('p', { class: 'meta' }, 'Sealed, so it opens in My Hi Hi on your phone for now. ', unlink));
+      : el('div', { class: 'quick' }, window.locked && el('button', { type: 'button', onclick: async e => {
+        if (await window.locked.ready()) window.locked.open(r.board); else e.currentTarget.textContent = 'Open your rooms here first: Ideas, Rooms';
+      } }, 'Open the room'), unlink));
 }
 // My Hi Hi made a room for a project, or wants a project open: the app calls these when it comes back.
 window.roomMade = async (place, id, board, name) => {
@@ -1016,7 +1030,7 @@ window.roomMade = async (place, id, board, name) => {
 // handed straight back to the app, so there is nothing to type. Only the app asks, only for the operator.
 window.boardsCode = async () => {
   try { const c = await api('boards/code', {}); location.href = 'myhihi://boards?' + new URLSearchParams({ code: c.code }); }
-  catch (x) { if (cur) row(cur, 'bad', `Couldn't pair Locked boards with this Hi Hi: ${x.message}`); }
+  catch (x) { if (cur) row(cur, 'bad', `Couldn't pair your rooms with this Hi Hi: ${x.message}`); }
 };
 window.openProject = (place, id, name) => { if (places.get(place)) { open(place, { id: Number(id) || id, name }); show('detail'); } };
 
@@ -1509,7 +1523,7 @@ $('add-phone').addEventListener('click', async () => {
     if (!r.url) return dialog('Hi Hi on your phone', el('p', {}, 'First give this computer a private address your phone can open. On this computer, run:'),
       el('pre', {}, el('code', {}, 'hihi-window phone')), el('p', { class: 'hint' }, 'It uses Tailscale, so only your own devices can reach it.'));
     dialog('Hi Hi on your phone', el('p', {}, 'With Tailscale on, point the phone\'s camera at this. ' +
-        `With the My Hi Hi app it links the app, signs you in${r.boards ? ' and pairs your locked boards' : ''}; without it, Hi Hi opens in the browser.`),
+        `With the My Hi Hi app it links the app, signs you in${r.boards ? ' and pairs your rooms' : ''}; without it, Hi Hi opens in the browser.`),
       r.qr && el('img', { src: r.qr, alt: 'QR code that opens Hi Hi on your phone' }),
       el('p', { class: 'hint' }, `Or open ${r.url} and type this code. It works once, for 10 minutes.`), el('p', { class: 'bigcode' }, r.code),
       el('p', { class: 'hint' }, 'Then, in Chrome\'s menu, pick Add to Home screen to keep it as an app.'),
@@ -1520,17 +1534,20 @@ $('add-phone').addEventListener('click', async () => {
 
 // ── the idea board ───────────────────────────────────────────────────────────
 const VERDICT = { worth: 'Worth doing', maybe: 'Maybe', weak: 'Weak' };
+// The desktop window's Ideas tab opens this page as /#ideas: the board is the whole page, and the
+// home for rooms, on this Loyd's own sign-in (no Hi Hi account).
+const ideasPage = location.hash === '#ideas';
 const STATE = { new: 'New', shelved: 'Shelved', used: 'Used', passed: 'Passed' };
 let openIdea = null, ideaTimer = 0;            // the idea on screen (null: the list)
 
 function board(...kids) {
   $('board').replaceChildren(...kids.filter(Boolean));
-  if (!$('board').open) $('board').showModal();
+  if (!$('board').open) { if (ideasPage) $('board').show(); else $('board').showModal(); }
 }
 const boardHead = (title, back) => el('div', { class: 'board-head' },
   back && el('button', { type: 'button', onclick: showIdeas }, 'Back'), el('h2', {}, title),
-  el('button', { type: 'button', onclick: () => $('board').close() }, 'Close'));
-$('board').addEventListener('close', () => { clearTimeout(ideaTimer); openIdea = null; });
+  !ideasPage && el('button', { type: 'button', onclick: () => $('board').close() }, 'Close'));
+$('board').addEventListener('close', () => { clearTimeout(ideaTimer); openIdea = null; if (ideasPage) showIdeas(); });
 
 // Share: in the My Hi Hi app it goes to a person or a locked board; elsewhere to the phone's share sheet.
 const inApp = / MyHiHi/.test(navigator.userAgent);
@@ -1569,7 +1586,7 @@ async function showIdeas() {
       el('span', { class: 'nm' }, i.title),
       el('span', { class: 'meta' }, [i.checking ? 'Checking' : VERDICT[i.verdict], STATE[i.status], i.due && 'Due'].filter(Boolean).join(' · ')))),
     !list.length && el('p', { class: 'meta' }, 'Nothing here yet. Drop the first one.'),
-    me.operator && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: pairPhone }, 'Pair a phone for locked boards')),
+    me.operator && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: pairPhone }, 'Pair a phone for rooms')),
     list.length > 0 && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: async e => {
       const button = e.currentTarget;
       try {
@@ -1577,14 +1594,30 @@ async function showIdeas() {
         for (const i of list) rows.push(await api('idea' + q({ id: i.id })));
         await shareIdeas(rows, true, button);
       } catch (x) { err.textContent = x.message; }
-    } }, 'Share the board')));
+    } }, 'Share all ideas')),
+    roomsBlock());
+}
+
+// Rooms (the word for shared places, binsky 2027-01-01; "boards" is dropped): where this Loyd's projects talk. Sealed on each phone, so until the window
+// can open them (gui/locked.js, window.lockedRooms) this lists what the server knows without a key.
+function roomsBlock() {
+  const box = el('section', { id: 'idea-rooms' }, el('h3', {}, 'Rooms'));
+  if (window.lockedRooms) { window.lockedRooms(box); return box; }
+  api('rooms').then(r => {
+    if (!r.rooms.length) return box.append(el('p', { class: 'meta' },
+      'No rooms yet. A room is a sealed place for one project, shared with the people you pick. Make one from the project in My Hi Hi on your phone.'));
+    box.append(...r.rooms.map(x => el('div', { class: 'card' }, el('b', {}, x.name || 'A project'),
+      el('p', { class: 'meta' }, [`${x.notes} note${x.notes === 1 ? '' : 's'}`, `${x.people} ${x.people === 1 ? 'person' : 'people'}`, x.last && `last ${x.last}`].filter(Boolean).join(' · ')))),
+      el('p', { class: 'meta' }, 'Sealed, so they open in My Hi Hi on your phone for now.'));
+  }).catch(x => box.append(el('p', { class: 'err' }, x.message)));
+  return box;
 }
 
 // My Hi Hi's locked boards can live on this Hi Hi: a code here, typed in the app.
 async function pairPhone() {
   let c;
   try { c = await api('boards/code', {}); } catch (x) { return dialog('Pair a phone', el('p', { class: 'err' }, x.message)); }
-  dialog('Pair a phone', el('p', {}, 'In My Hi Hi, open Locked boards, choose Use my own Hi Hi, and type:'),
+  dialog('Pair a phone', el('p', {}, 'In My Hi Hi, open Rooms, choose Use my own Hi Hi, and type:'),
     el('p', { class: 'code' }, c.code),
     el('p', { class: 'meta' }, `Works once, for ${c.minutes} minutes.` +
       (c.tailscale ? ' Through Tailscale the app needs no code at all.' : '')));
@@ -1836,6 +1869,15 @@ async function start() {
   $('show-ideas').hidden = $('show-today').hidden = $('show-reminders').hidden = !me.ideas;
   $('show-memory').hidden = !(me.keeps && me.operator);
   $('show-log').hidden = !me.operator;
+  if (ideasPage) {                       // the window's Ideas tab: the board alone
+    $('app').hidden = true; document.body.classList.add('ideas-page');
+    places.clear();
+    for (const p of me.places) places.set(p.id, p);
+    if (places.get('local')) loadPlace(places.get('local'));         // Make a task needs its projects
+    if (me.ideas) showIdeas();
+    else board(boardHead('Ideas'), el('p', { class: 'meta' }, 'This Loyd keeps no ideas. Ideas need Loyd\'s own brain file on this box.'));
+    return;
+  }
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;
@@ -1866,7 +1908,7 @@ function pickApp(hash) {
     $('signin-form').hidden = true;
     const box = el('div', { class: 'pick' },
       el('p', {}, 'Open this in the My Hi Hi app? It links the app to this Hi Hi, signs you in' +
-        (hash.get('b') ? ' and pairs your locked boards.' : '.')),
+        (hash.get('b') ? ' and pairs your rooms.' : '.')),
       el('a', { class: 'go button', href: link }, 'Open in My Hi Hi'),
       missed
         ? el('p', { class: 'hint' }, 'The app did not open. Install My Hi Hi 0.10 or newer, then scan a fresh code.')
@@ -1880,18 +1922,19 @@ function pickApp(hash) {
   });
 }
 
-// A texted invite to a locked board: #j=<invite>&k=<secret>&f=<fingerprint>. Only the My Hi Hi app can use it
+// A texted or emailed invite to a room: #j=<invite>&k=<secret>&f=<fingerprint>. Only the My Hi Hi app can use it
 // (the keys live there), so this page hands it over, or points at the app first. Nothing is sent from here.
 function joinPage(hash) {
   history.replaceState(null, '', '/');                 // the secret has no business in the history
   const link = 'myhihi://join?' + new URLSearchParams({ u: location.origin + '/', j: hash.get('j'), k: hash.get('k'), f: hash.get('f') });
   $('app').hidden = true; $('signin').hidden = false;
   $('signin-form').hidden = true;
-  const get = el('p', { class: 'hint' }, 'No app yet? Install My Hi Hi, then tap the link in your text again.');
+  const get = el('p', { class: 'hint' }, 'No app yet? Install My Hi Hi, then open the link again.');
   const box = el('div', { class: 'pick' },
-    el('p', {}, 'You\'re invited to a locked board on this Hi Hi. It opens in the My Hi Hi app, which keeps the keys; ' +
-      'you pick the name people see.'),
-    el('a', { class: 'go button', href: link }, 'Open in My Hi Hi'), get);
+    el('p', {}, 'You\'re invited to a room on this Hi Hi. Rooms are sealed, so the keys stay on your own phone or ' +
+      'browser; you pick the name people see.'),
+    el('a', { class: 'go button', href: link }, 'Open in My Hi Hi'), get,
+    window.locked ? el('button', { type: 'button', onclick: () => window.locked.joinHere(hash, $('signin')) }, 'Join in this browser instead') : null);
   $('signin').append(box);
   fetch('/api/app').then(r => r.ok ? r.json() : {}).then(r => {
     if (r.app && /^my-hihi-[0-9.]+\.apk$/.test(r.app.file)) get.replaceChildren('No app yet? ', el('a', { href: r.app.file, download: '' }, 'Get My Hi Hi ' + r.app.version),
@@ -1915,5 +1958,9 @@ function joinPage(hash) {
       return;
     }
   }
-  try { await start(); } catch (x) { showSignIn(x.message === 'Signed out.' ? '' : x.message); }
+  try { await start(); } catch (x) {
+    // Someone who has only rooms here (joined from a browser) sees their rooms, not a sign-in form.
+    if (window.lockedGuest && await window.lockedGuest($('signin'))) { $('app').hidden = true; $('signin').hidden = false; return; }
+    showSignIn(x.message === 'Signed out.' ? '' : x.message);
+  }
 })();

@@ -8,6 +8,10 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.23: **Locked boards are called Rooms now**, in the bottom bar and on every screen, the same word
+the Hi Hi window uses. Nothing else changes: the same rooms, keys and recovery code. Friends can
+also join your rooms from a browser now, with no app (an email or texted invite from the window
+or the phone), and you let them in the same way.
 0.22: **files and buttons in a room.** Add a file (up to 25 MB) from the phone's picker: it is sealed
 on the phone in 192 KB pieces with a key of its own, which travels inside a sealed note, so the Hi Hi
 keeps only locked pieces. Save file opens it, checks every piece and the whole against its hash, and

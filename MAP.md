@@ -86,7 +86,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `cli.py`, `nomodel.py` | the terminal app, and its no-model mode |
 | `loyd_core.py`, `claude_backend.py`, `brain.py` | the local agent loop, the Claude agent loop, the router between them |
 | `loyd_mcp.py` | the MCP server (OAuth, tokens, rate limit) |
-| `deploy/desktop/hihi-app` | shows the Hi Hi window as a desktop app, no browser needed, with Hi Hi's idea board as a second tab and a Schedule tab (Hi Hi, Google, Outlook, Proton or any calendar address); `hihi-window` starts it |
+| `deploy/desktop/hihi-app` | shows the Hi Hi window as a desktop app, no browser needed, with this Loyd's own ideas and rooms as a second tab (/#ideas) and a Schedule tab (Hi Hi, Google, Outlook, Proton or any calendar address); `hihi-window` starts it |
 | `deploy/desktop/hihi-alerts` | Hi Hi's reminders as desktop notifications, window open or not; `hihi-window alerts` turns it on |
 | `gui.py`, `gui/` | the Hi Hi window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
 | `services.py` | task services in the window (Connect a service): Google Tasks and Todoist lists as projects, one shape for adding more |
