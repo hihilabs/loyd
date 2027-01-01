@@ -9,7 +9,8 @@ One page (gui/), one small server (this file). It shows projects from three kind
   local   this box: Loyd's own memory (localbrain.py), his tools, his local model
   hive    Hi Hi's projects, when LOYD_BRAIN_CMD joins this box to them (hihibrain.py)
   node    another Loyd, reached at his MCP address with a token (the VPS, Tokyo7, a friend's
-          box). Added in the window, kept in gui-places.json beside the memory, 0600.
+          box), a Hi Hi project key, or a task service (services.py: Google Tasks, Todoist).
+          Added in the window, kept in gui-places.json beside the memory, 0600.
 
 In each place you can talk to Loyd about a project, or run shell commands one at a time.
 Loyd here is always the LOCAL model. The one way to the cloud is a button a person presses
@@ -64,6 +65,7 @@ import time
 import traceback
 import urllib.error
 import urllib.request
+from html import escape as html_escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -85,6 +87,7 @@ import ideas                                       # noqa: E402
 import localbrain                                  # noqa: E402
 import myweek                                      # noqa: E402
 import rooms                                       # noqa: E402
+import services                                    # noqa: E402
 import weather                                     # noqa: E402
 import tools                                       # noqa: E402
 from loyd_core import LoydAgent, build_system      # noqa: E402
@@ -516,6 +519,151 @@ class Shared(Node):
                               "date": (n.get("at") or "")[:10]} for n in data.get("recent_notes") or []]})
 
 
+class ServicePlace:
+    """A task service (services.py): its lists are projects, its tasks are tasks, a task is
+    open or done. It is a node to every rule here, like a project key: no shell, a read-only
+    sign-in only looks, and Loyd asks before he writes to it. The window counts projects and
+    tasks in whole numbers; a service's own ids are kept here, numbered as they are first seen."""
+    kind = "node"
+    KEEP = 5000                                         # task numbers remembered per service
+    SCHEMAS = [
+        {"type": "function", "function": {"name": "list_projects", "description": "The lists in this service.",
+                                          "parameters": {"type": "object", "properties": {}}}},
+        _shared_tool("get_project", "The tasks on one list, open and done.", {}, []),
+        _shared_tool("project_brief", "What this list is.", {"expand": _S}, []),
+        {"type": "function", "function": {"name": "task_brief", "description": "One task in full.", "parameters": {
+            "type": "object", "properties": {"task_id": {"type": "integer"}}, "required": ["task_id"]}}},
+        _shared_tool("create_task", "Add a task to a list.",
+                     {"title": _S, "description": _S, "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]}},
+                     ["title"]),
+        {"type": "function", "function": {"name": "update_task", "description": "Tick a task done, or open it again.",
+                                          "parameters": {"type": "object", "properties": {
+                                              "task_id": {"type": "integer"}, "status": {"type": "string", "enum": ["todo", "done"]}},
+                                              "required": ["task_id", "status"]}}},
+    ]
+    NAMES = {s["function"]["name"] for s in SCHEMAS}
+
+    def __init__(self, rec, save=None):
+        self.id, self.name, self.service = rec["id"], rec["name"], rec["service"]
+        self.client = services.KINDS[self.service](rec["keys"])
+        ids = rec.get("ids") or {}
+        self.ids = {"lists": dict(ids.get("lists") or {}), "tasks": dict(ids.get("tasks") or {})}
+        self._save = save or (lambda: None)
+        self._lock = threading.Lock()
+        self._lists, self._counts, self._counts_at = {}, {}, 0
+
+    @property
+    def label(self):
+        return self.client.label
+
+    def rec(self):
+        with self._lock:
+            return {"id": self.id, "name": self.name, "service": self.service, "keys": self.client.keys(),
+                    "ids": {"lists": dict(self.ids["lists"]), "tasks": dict(self.ids["tasks"])}}
+
+    def _n(self, table, key):
+        with self._lock:
+            m = self.ids[table]
+            new = key not in m
+            if new:
+                m[key] = max(m.values(), default=0) + 1
+                if len(m) > self.KEEP:                  # the oldest go; a number is never given twice
+                    for k in sorted(m, key=m.get)[:len(m) - self.KEEP]:
+                        del m[k]
+            n = m[key]
+        if new:
+            self._save()
+        return n
+
+    def _ext(self, table, n):
+        try:
+            n = int(n)
+        except (TypeError, ValueError):
+            n = None
+        with self._lock:
+            for k, v in self.ids[table].items():
+                if v == n:
+                    return k
+        raise services.Trouble(f"That {'list' if table == 'lists' else 'task'} isn't in {self.name} any more. Refresh.")
+
+    def names(self):
+        return set(self.NAMES)
+
+    def schemas(self):
+        return self.SCHEMAS
+
+    def acts(self):
+        return self.label
+
+    def call(self, name, args, actor, readonly):
+        def go():
+            try:
+                return json.dumps(self._do(name, dict(args or {}), readonly))
+            except services.Trouble as e:
+                return f"ERROR: {e}"
+        return _audited(f"{actor}@{self.name}", name, args, readonly, go)
+
+    def _list_name(self, ext):
+        if ext not in self._lists:
+            self._lists = {x["id"]: x["name"] for x in self.client.lists()}
+        return self._lists.get(ext) or "Untitled"
+
+    def _do(self, name, a, readonly):
+        if name not in self.NAMES:
+            raise services.Trouble(f"{self.name} has no tool called {name}.")
+        if name in PROJECT_WRITES and readonly:
+            raise services.Trouble("You are signed in read-only.")
+        if name == "list_projects":
+            got = self.client.lists()
+            self._lists = {x["id"]: x["name"] for x in got}
+            if time.time() - self._counts_at > 60:
+                try:
+                    self._counts, self._counts_at = self.client.open_counts([x["id"] for x in got]), time.time()
+                except services.Trouble:
+                    pass                                # the lists still show, without counts
+            return {"projects": [{"id": self._n("lists", x["id"]), "name": x["name"], "status": "active",
+                                  **({"open_tasks": self._counts[x["id"]]} if x["id"] in self._counts else {})}
+                                 for x in got]}
+        if name == "task_brief":
+            key = self._ext("tasks", a.get("task_id"))
+            lid, tid = key.split("\n", 1)
+            t = next((t for t in self.client.tasks(lid) if t["id"] == tid), None)
+            if t is None:
+                raise services.Trouble(f"That task isn't in {self.name} any more. Refresh.")
+            return {"task": {"id": int(a["task_id"]), "title": t["title"], "status": "done" if t["done"] else "todo",
+                             "priority": t["priority"], "description": t["about"], "url": t["url"]}}
+        if name == "update_task":
+            status = a.get("status")
+            if status not in ("todo", "done"):
+                raise services.Trouble(f"{self.label} only knows open and done. Tick it Done, or Not done yet.")
+            lid, tid = self._ext("tasks", a.get("task_id")).split("\n", 1)
+            self.client.mark(lid, tid, status == "done")
+            self._counts_at = 0
+            return {"ok": True, "task_id": a.get("task_id"), "status": status}
+        lid = self._ext("lists", a.get("project_id"))
+        if name == "get_project":
+            tasks = self.client.tasks(lid)
+            self._counts[lid], self._counts_at = sum(not t["done"] for t in tasks), self._counts_at
+            return {"project": {"id": a["project_id"], "name": self._list_name(lid), "status": "active"},
+                    "tasks": [{"id": self._n("tasks", f"{lid}\n{t['id']}"), "title": t["title"],
+                               "status": "done" if t["done"] else "todo", "priority": t["priority"],
+                               "due_date": t["due"], "url": t["url"]} for t in tasks]}
+        if name == "project_brief":
+            if a.get("expand"):
+                return {"expanded": {}}
+            return {"project": self._list_name(lid), "status": "active",
+                    "description": f"A list in {self.label}. Tasks you add or tick here change there too.",
+                    "hard_stops": [], "memory": []}
+        title = " ".join(str(a.get("title") or "").split())[:500]             # create_task
+        if not title:
+            raise services.Trouble("What needs doing?")
+        about = str(a.get("description") or "")[:4000]
+        extra = {"priority": a.get("priority") or ""} if self.service == "todoist" else {}
+        tid = self.client.add(lid, title, about, **extra)
+        self._counts_at = 0
+        return {"created": {"id": self._n("tasks", f"{lid}\n{tid}"), "title": title}}
+
+
 def _audited(actor, name, args, readonly, fn):
     t0 = time.time()
     result = None
@@ -532,6 +680,10 @@ class Places:
         self.lock = threading.Lock()
         self.nodes = {}
         for rec in _load("gui-places.json", []):
+            if rec.get("service"):                      # a task service (services.py)
+                if not tools.HOSTED and rec["service"] in services.KINDS:
+                    self.nodes[rec["id"]] = ServicePlace(rec, self._persist)
+                continue
             # A copied or edited file must not point a hosted copy anywhere but Hi Hi.
             if tools.HOSTED and not (rec.get("shared") and rec.get("url") == check_url(HIHI_MCP)):
                 continue
@@ -551,9 +703,48 @@ class Places:
         raise Oops("That place isn't here any more.", 404)
 
     def _store(self):
-        _save("gui-places.json", [{"id": n.id, "name": n.name, "url": n.url, "token": n._token,
+        _save("gui-places.json", [n.rec() if isinstance(n, ServicePlace) else
+                                  {"id": n.id, "name": n.name, "url": n.url, "token": n._token,
                                    **({"shared": True} if getattr(n, "shared", False) else {})}
                                   for n in self.nodes.values()])
+
+    def _persist(self):
+        with self.lock:
+            self._store()
+
+    def _free_name(self, base):
+        taken = {n.name.lower() for n in self.nodes.values()}
+        name, i = base, 2
+        while name.lower() in taken:
+            name, i = f"{base[:36]} {i}", i + 1
+        return name
+
+    def add_service(self, client, name=""):
+        """A task service whose keys were just checked (services.py)."""
+        if tools.HOSTED:
+            raise Oops("This copy can only connect to Hi Hi, with a project key.", 403)
+        name = " ".join(str(name or "").split())[:40]
+        rec = {"id": "s" + secrets.token_hex(4), "name": name or client.label, "service": client.kind,
+               "keys": client.keys()}
+        place = ServicePlace(rec, self._persist)
+        place.client = client                           # keeps the access it already has
+        with self.lock:
+            if name and any(n.name.lower() == name.lower() for n in self.nodes.values()):
+                raise Oops(f"There is already a place called {name}.")
+            place.name = name or self._free_name(client.label)
+            self.nodes[place.id] = place
+            self._store()
+        return place
+
+    def sign_in_again(self, pid, client):
+        """New keys for a service already here: its projects and task numbers stay."""
+        with self.lock:
+            place = self.nodes.get(pid)
+            if not isinstance(place, ServicePlace) or place.service != client.kind:
+                raise Oops("That service isn't here any more.", 404)
+            place.client = client
+            self._store()
+        return place
 
     def add(self, name, url, token):
         name = " ".join(str(name or "").split())[:40]
@@ -1420,7 +1611,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise Oops("Sign in first.", 401)
                 return fn(self, q, ident)
             body = self._body() if self.command == "POST" else q
-            if fn in (Handler.login, Handler.healthz, Handler.app_info):
+            if fn in (Handler.login, Handler.healthz, Handler.app_info, Handler.oauth_google):
                 return fn(self, body)
             ident = self._ident()
             if ident is None:
@@ -1467,6 +1658,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path.startswith("/ideas/api/") and self.command == "GET":
             return self._boards()
+        if path == "/oauth/google":                     # public: Google sends the browser back here
+            return self._route(OAUTH)
         if path.startswith("/api/") or path == "/healthz":
             return self._route(GETS)
         name = "index.html" if path == "/" else path[1:]
@@ -1533,7 +1726,8 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def _place(p):
         return {"id": p.id, "name": p.name, "kind": p.kind, "acts": p.acts(),
-                **({"shared": True} if getattr(p, "shared", False) else {})}
+                **({"shared": True} if getattr(p, "shared", False) else {}),
+                **({"service": p.service, "label": p.label} if isinstance(p, ServicePlace) else {})}
 
     # places and projects
     def place_info(self, q, ident):
@@ -1546,8 +1740,76 @@ class Handler(BaseHTTPRequestHandler):
 
     def add_place(self, b, ident):
         self._operator(ident)
+        if b.get("service") == "todoist":
+            try:
+                client = services.check_todoist(b.get("token"))
+            except services.Trouble as e:
+                raise Oops(str(e), 502)
+            node = self.server.places.add_service(client, b.get("name"))
+            return self._send({**self._place(node), "tools": len(node.names())})
+        if b.get("service"):
+            raise Oops("Connect that service with its own button.")
         node, found = self.server.places.add(b.get("name"), b.get("url"), b.get("token"))
         self._send({**self._place(node), "tools": len(found)})
+
+    # Google Tasks: the person's browser goes to Google and comes back to /oauth/google here.
+    # Nothing rides on the cookie there (it is often another browser): only the trip's own
+    # state, which is one-time, 10 minutes, and known only to this box and Google.
+    def service_start(self, b, ident):
+        self._operator(ident)
+        if tools.HOSTED:
+            raise Oops("This copy can only connect to Hi Hi, with a project key.", 403)
+        again = str(b.get("place") or "")
+        cid, secret = str(b.get("client_id") or "").strip(), str(b.get("client_secret") or "").strip()
+        if again:
+            old = self.server.places.get(again)
+            if not isinstance(old, ServicePlace) or old.service != "google":
+                raise Oops("That isn't a Google Tasks place.", 404)
+            keys = old.client.keys()
+            cid, secret = cid or keys["client_id"], secret or keys["client_secret"]
+        if not re.fullmatch(r"[\w.-]+\.apps\.googleusercontent\.com", cid):
+            raise Oops("The client ID ends in .apps.googleusercontent.com. Copy it from Google Cloud, Credentials.")
+        if not secret or not secret.isascii() or re.search(r"\s", secret):
+            raise Oops("Paste the client secret too, from the same page.")
+        back = str(b.get("back") or "")
+        u = urlsplit(back)
+        if not (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost") and not u.path.strip("/")):
+            back = f"http://127.0.0.1:{self.server.server_port}"     # a phone: paste where the browser landed
+        redirect = back.rstrip("/") + "/oauth/google"
+        state, verifier = services.new_sign_in()
+        self.server.sign_ins.begin(state, {"user": ident["user"], "client_id": cid, "client_secret": secret,
+                                           "redirect": redirect, "verifier": verifier, "again": again,
+                                           "name": str(b.get("name") or "")})
+        self._send({"url": services.Google.sign_in_url(cid, redirect, state, verifier), "state": state})
+
+    def service_finish(self, b, ident):
+        """The address the browser landed on, pasted: for a phone, or a browser that couldn't reach this box."""
+        self._operator(ident)
+        q = {k: v[0] for k, v in parse_qs(urlsplit(str(b.get("pasted") or "").strip()).query).items()}
+        if q.get("state") != b.get("state"):
+            raise Oops("That address is from another sign-in. Paste the one the browser shows after Google.")
+        self.server.sign_ins.finish(self.server.places, q.get("state"), q.get("code"), q.get("error"), ident["user"])
+        self.service_wait({"state": q.get("state")}, ident)
+
+    def service_wait(self, q, ident):
+        trip = self.server.sign_ins.look(q.get("state"), ident["user"])
+        place = trip.get("place") and self.server.places.get(trip["place"])
+        self._send({"place": self._place(place) if place else None, "error": trip.get("error")})
+
+    def oauth_google(self, q):
+        """Where Google sends the browser back. A small page, not the window."""
+        try:
+            self.server.sign_ins.finish(self.server.places, q.get("state"), q.get("code"), q.get("error"))
+            text, good = "Google Tasks is connected. Go back to the Hi Hi window; you can close this tab.", True
+        except Oops as e:
+            text, good = str(e), False
+        page = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                "<title>Hi Hi</title><body style='font:18px system-ui;max-width:32em;margin:3em auto;padding:0 1em'>"
+                f"<h1>{'Connected' if good else 'Not connected'}</h1><p>{html_escape(text)}</p>").encode()
+        self._head(200 if good else 400, "text/html; charset=utf-8", len(page),
+                   {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        if self.command != "HEAD":
+            self.wfile.write(page)
 
     def remove_place(self, b, ident):
         self._operator(ident)
@@ -2021,10 +2283,13 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
         "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain,
         "/api/task": Handler.task, "/api/week": Handler.week, "/api/weather": Handler.weather_brief,
-        "/api/room": Handler.room, "/api/log": Handler.window_log}
+        "/api/room": Handler.room, "/api/log": Handler.window_log,
+        "/api/services/wait": Handler.service_wait}
+OAUTH = {"/oauth/google": Handler.oauth_google}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
+         "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
          "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
          "/api/weather/set": Handler.weather_set, "/api/room": Handler.room_set,
@@ -2035,12 +2300,60 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
 OWN_BODY = {Handler.brain_restore}
 
 
+class SignIns:
+    """Trips to Google and back, by their one-time state. 10 minutes each."""
+    KEEP_S = 600
+
+    def __init__(self):
+        self.lock, self.trips = threading.Lock(), {}
+
+    def begin(self, state, trip):
+        with self.lock:
+            now = time.time()
+            self.trips = {k: v for k, v in self.trips.items() if now - v["at"] < self.KEEP_S}
+            if len(self.trips) > 20:
+                raise Oops("Too many sign-ins at once. Wait a few minutes.", 429)
+            self.trips[state] = {**trip, "at": now}
+
+    def _get(self, state, user=None):
+        trip = self.trips.get(str(state or ""))
+        if trip is None or time.time() - trip["at"] > self.KEEP_S or (user is not None and trip["user"] != user):
+            raise Oops("That sign-in ran out or was never started here. Start it again from the window.", 404)
+        return trip
+
+    def look(self, state, user):
+        with self.lock:
+            trip = self._get(state, user)
+            return {"place": trip.get("place"), "error": trip.get("error")}
+
+    def finish(self, places, state, code, error=None, user=None):
+        with self.lock:
+            trip = self._get(state, user)
+            if trip.get("used"):
+                raise Oops("This sign-in is already done." if trip.get("place") else trip.get("error") or "Start it again.")
+            trip["used"] = True
+        try:
+            if error or not code:
+                raise Oops("Google didn't let Hi Hi in" + (f" ({str(error)[:60]})." if error else ". Try again."))
+            try:
+                client = services.Google.finish(trip["client_id"], trip["client_secret"], code, trip["redirect"], trip["verifier"])
+                client.lists()                          # the key works for Tasks, not only for signing in
+            except services.Trouble as e:
+                raise Oops(str(e), 502)
+            place = places.sign_in_again(trip["again"], client) if trip["again"] else places.add_service(client, trip["name"])
+            trip["place"] = place.id
+        except Oops as e:
+            trip["error"] = str(e)
+            raise
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, addr):
         super().__init__(addr, Handler)
         self.places = Places()
+        self.sign_ins = SignIns()
         self.throttle = Throttle()
         self.at_work = LoydAtWork()
         most = int(os.getenv("LOYD_CHATS_PER_HOUR", "").strip() or 0)
