@@ -267,6 +267,10 @@ def run_case(case, url, model, system, menu, timeout=120):
 WITHHELD = "(eval: this tool is not available in this exercise)"
 
 
+class _CaseOver(Exception):
+    """A one-call case ends at its first call: there is no canned output to go on with."""
+
+
 def run_case_loop(case, url, model, system, menu, timeout=120, max_iters=8):
     """Play one case through Loyd's REAL agent loop (loyd_core.LoydAgent), with canned
     results as the executor. Unlike run_case, an extra call does not end the case: the
@@ -276,7 +280,8 @@ def run_case_loop(case, url, model, system, menu, timeout=120, max_iters=8):
                  for a no-tool case: no call at all
       args_ok    ...each with its must-have args
       answer_ok  the loop ended with a final answer that holds the expected facts
-      extra_calls  calls that were not the next expected one (each got a "not available" reply)
+      extra_calls  in a multi-step case, calls that were not the next expected one (each got
+                 a "not available" reply). A one-call case stops at its first call.
       outcome    how the loop ended: final | empty | step_limit | error"""
     steps = case["steps"] if "steps" in case else ([case] if case.get("tool") else [])
     row = {"id": case["id"], "task": case["task"], "kind": "steps" if "steps" in case else
@@ -288,6 +293,13 @@ def run_case_loop(case, url, model, system, menu, timeout=120, max_iters=8):
     def execute(name, args):
         row["calls"].append(name)
         i = row["steps_done"]
+        if row["kind"] == "call":                        # scored on the first call alone, as in strict mode
+            t_ok, a_ok = score(case, name, args)
+            row["steps_done"] = 1 if t_ok else 0
+            row["args_ok"] &= a_ok
+            row["alt"] |= t_ok and name != case["tool"]
+            row["got"], row["got_args"] = name, args
+            raise _CaseOver()
         if i < len(steps):
             t_ok, a_ok = score(steps[i], name, args)
             if t_ok:
@@ -306,6 +318,8 @@ def run_case_loop(case, url, model, system, menu, timeout=120, max_iters=8):
                       max_iters=max_iters, timeout=timeout)
     try:
         answer = agent.run(case["task"])
+    except _CaseOver:
+        answer = ""
     except Exception as e:                               # noqa: BLE001 — one dead case is a miss, not a crash
         answer, row["error"] = "", f"{type(e).__name__}: {e}"
     row["outcome"] = agent.last_outcome

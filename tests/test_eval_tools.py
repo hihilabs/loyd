@@ -496,3 +496,26 @@ def test_openai_style_server_works_in_both_modes(hardset, monkeypatch, loop):
     last = [b for _, b in s.requests if b["messages"][1]["content"].startswith("which")][-1]["messages"]
     assert last[-1]["role"] == "tool" and last[-1]["tool_call_id"] and last[-1]["content"] == "cannot reach redis"
     assert isinstance(last[-2]["tool_calls"][0]["function"]["arguments"], str)      # OpenAI wants a string
+
+
+def test_loop_mode_one_call_case_stops_at_its_first_call(stub, tmp_path):
+    d = tmp_path / "evals"
+    d.mkdir()
+    (d / "ops.jsonl").write_text("\n".join(json.dumps(c) for c in [
+        {"id": "right", "task": "ram?", "tool": "ops_memory"},
+        {"id": "alt", "task": "image of web?", "tool": "ops_containers", "accept": ["ops_container_logs"]},
+        {"id": "wrong", "task": "gpus?", "tool": "ops_gpu_status"},
+        {"id": "args", "task": "disk on /data?", "tool": "ops_disk_usage", "args": {"path": "/data"}},
+    ]) + "\n")
+    s = stub(_seq({"ram?": [_native("ops_memory")],
+                   "image of web?": [_native("ops_container_logs", name="web")],
+                   "gpus?": [_native("ops_memory")],
+                   "disk on /data?": [_native("ops_disk_usage", path="/")]}))
+    r = ev.run("m", s.url, ["ops"], core=False, eval_dir=str(d), loop=True)
+    k = r["kits"]["ops"]
+    assert len(s.requests) == 4                                          # one request each: nothing after the call
+    assert (k["tool_ok"], k["args_ok"], k["extra_calls"]) == (3, 1, 0)
+    text = ev.render(r)
+    assert "~ alt accepted alternative: ops_container_logs" in text
+    assert "✗ wrong wrong tool: wanted ops_gpu_status, got ops_memory({})" in text
+    assert '✗ args wrong args: wanted ops_disk_usage, got ops_disk_usage({"path": "/"})' in text
