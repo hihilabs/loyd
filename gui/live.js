@@ -1,0 +1,181 @@
+// The live terminal in a room (liveterm.py on the server, xterm.js to draw it). binsky 2027-01-01:
+// each room holds its tasks, talk, code and a terminal, combined. On this computer the Shell
+// mode is a real terminal: vim, htop, Ctrl-C and Tab all work, and it keeps running when the
+// window closes. Another machine keeps the one-command shell. Uses app.js's el, api, q, $, me,
+// places, sessions, cur and phone; colours come from the theme (app.css variables).
+'use strict';
+
+// xterm.js writes its colours and cell sizes into <style> elements, which this page's CSP
+// (style-src 'self') refuses. The same rules go in through CSSOM instead, which CSP allows, so the
+// policy stays as strict as it was. Nothing else on the page makes <style> elements.
+(() => {
+  const real = Document.prototype.createElement;
+  Document.prototype.createElement = function (tag, ...rest) {
+    if (String(tag).toLowerCase() !== 'style' || !('adoptedStyleSheets' in Document.prototype)) return real.call(this, tag, ...rest);
+    const stand = real.call(this, 'template'), sheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    const put = t => { try { sheet.replaceSync(String(t ?? '')); } catch { /* a rule this browser doesn't know */ } };
+    for (const k of ['textContent', 'innerText', 'innerHTML']) Object.defineProperty(stand, k, { get: () => '', set: put });
+    const gone = stand.remove.bind(stand);
+    stand.remove = () => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet); gone(); };
+    return stand;
+  };
+})();
+
+const LIVE = new Map();                 // session key -> { s, box, term, fit, id, at, out, busy, ended }
+const liveOk = s => !!(s && me && me.live && !me.hosted && (places.get(s.place) || {}).kind === 'local' && window.Terminal);
+const isLive = s => liveOk(s) && s.mode === 'sh';
+
+function liveTheme() {
+  const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
+  return {
+    background: v('--bg'), foreground: v('--text'), cursor: v('--pink'), cursorAccent: v('--bg'),
+    selectionBackground: v('--line'), selectionForeground: v('--text'),
+    black: v('--raise'), red: v('--red'), green: v('--mint'), yellow: v('--amber'), blue: v('--blue'),
+    magenta: v('--pink'), cyan: v('--blue'), white: v('--out'),
+    brightBlack: v('--faint'), brightRed: v('--red'), brightGreen: v('--mint'), brightYellow: v('--amber'),
+    brightBlue: v('--blue'), brightMagenta: v('--pink-hover'), brightCyan: v('--blue'), brightWhite: v('--text'),
+  };
+}
+// A theme picked later repaints every open terminal.
+new MutationObserver(() => { for (const L of LIVE.values()) L.term.options.theme = liveTheme(); })
+  .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+function liveBox(s) {
+  let L = LIVE.get(s.key);
+  if (L) return L;
+  const box = el('div', { class: 'liveterm', hidden: true });
+  const screen = el('div', { class: 'live-screen', role: 'region', 'aria-label': `Terminal for ${s.title}` });
+  const bar = el('div', { class: 'live-bar' });
+  box.append(bar, screen, liveKeys(s));
+  $('screens').append(box);
+  const term = new Terminal({
+    cursorBlink: true, scrollback: 5000, fontSize: phone.matches ? 13 : 13.5, lineHeight: 1.15,
+    fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace',
+    theme: liveTheme(), macOptionIsMeta: true, rightClickSelectsWord: true,
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(screen);
+  L = { s, box, bar, term, fit, id: null, at: 0, out: '', busy: false, ended: false, ctrl: false };
+  LIVE.set(s.key, L);
+  term.onData(d => {
+    if (L.replay) return;
+    if (L.ctrl && d.length === 1) { d = String.fromCharCode(d.toUpperCase().charCodeAt(0) & 31); L.ctrl = false; drawKeys(L); }
+    type(L, d);
+  });
+  term.onResize(({ cols, rows }) => { if (L.id) api('term/size', { id: L.id, cols, rows }).catch(() => {}); });
+  new ResizeObserver(() => { if (!box.hidden) try { fit.fit(); } catch { /* not drawn yet */ } }).observe(screen);
+  return L;
+}
+
+// Keys a phone's keyboard lacks. Ctrl waits for the next key.
+const KEYS = [['Esc', '\x1b'], ['Tab', '\t'], ['Ctrl', null], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'], ['|', '|'], ['~', '~'], ['/', '/']];
+function liveKeys(s) {
+  return el('div', { class: 'live-keys', 'aria-label': 'Extra keys' }, ...KEYS.map(([name, send]) => el('button', { type: 'button', 'data-k': name,
+    'aria-pressed': send === null ? 'false' : null, onpointerdown: e => e.preventDefault(),   // the keyboard stays up
+    onclick: () => { const L = LIVE.get(s.key); if (!L) return; if (send === null) { L.ctrl = !L.ctrl; drawKeys(L); } else type(L, send); L.term.focus(); } }, name)));
+}
+function drawKeys(L) { const c = L.box.querySelector('[data-k="Ctrl"]'); if (c) c.setAttribute('aria-pressed', String(L.ctrl)); }
+
+function drawLiveBar(L) {
+  const s = L.s, p = places.get(s.place) || {};
+  L.bar.replaceChildren(
+    el('span', { class: 'open-tag', title: 'A real shell on this computer: what you type runs at once' }, 'Live'),
+    el('span', { class: 'meta' }, ` ${p.acts || p.name}${L.cwd ? ' · ' + L.cwd : ''}`),
+    el('span', { class: 'grow' }),
+    L.ended ? el('button', { type: 'button', class: 'go', onclick: () => { L.term.reset(); startLive(L); } }, 'Start again')
+      : el('button', { type: 'button', title: 'End this shell and whatever runs in it', onclick: () => endLive(s) }, 'End'));
+}
+
+// Where a project's terminal opens: its folder (from the code view), else where its shell was.
+async function liveFolder(s) {
+  if (s.project) {
+    try {
+      const r = await api('code/folder' + q({ place: s.place, id: s.project }));
+      if (r.folder && r.folder.on === s.place) return r.folder.path;
+    } catch { /* no folder kept */ }
+  }
+  return s.cwd || '';
+}
+async function startLive(L) {
+  const s = L.s;
+  if (L.busy) return;
+  L.busy = true; L.ended = false; L.at = 0;
+  try { L.fit.fit(); } catch { /* hidden */ }
+  try {
+    const r = await api('term/open', { place: s.place, tab: s.key, title: s.title, cwd: await liveFolder(s), cols: L.term.cols, rows: L.term.rows });
+    L.id = r.id; L.cwd = r.cwd; L.replay = !r.new;       // a shell that ran before: its old output is only shown
+    if (r.cols !== L.term.cols || r.rows !== L.term.rows) api('term/size', { id: r.id, cols: L.term.cols, rows: L.term.rows }).catch(() => {});
+  } catch (x) {
+    L.busy = false; L.ended = true;
+    L.term.write(`\r\n\x1b[31m${x.message}\x1b[0m\r\n`);
+    return drawLiveBar(L);
+  }
+  L.busy = false;
+  drawLiveBar(L);
+  pull(L, L.id);
+}
+async function pull(L, id) {
+  let fails = 0;
+  while (L.id === id && !s_gone(L)) {
+    let r;
+    try { r = await api('term' + q({ id, at: L.at })); fails = 0; } catch (x) {
+      if (L.id !== id) return;
+      if (/isn't open any more/.test(x.message)) { r = { data: '', done: true, code: null }; }
+      else { if (++fails > 3) L.term.write('\r\n\x1b[33mCan\u2019t reach this computer. Still trying\u2026\x1b[0m\r\n'); await new Promise(w => setTimeout(w, Math.min(15000, 1000 * fails))); continue; }
+    }
+    if (L.id !== id) return;
+    if (r.missed) L.term.write(`\r\n\x1b[2m[${r.missed} characters from before are no longer kept]\x1b[0m\r\n`);
+    // Old output can hold a program's questions to the terminal (vim asks for its colours); the
+    // answers would land in the shell as typing, so while it is replayed nothing is sent.
+    if (r.data) { if (L.replay) { const last = r.data.length < 64000; L.term.write(r.data, () => { if (last) L.replay = false; }); } else L.term.write(r.data); }
+    else L.replay = false;
+    L.at = r.at ?? L.at;
+    if (r.done) {
+      L.id = null; L.ended = true;
+      L.term.write(`\r\n\x1b[2m[the shell ended${r.code !== null && r.code !== undefined ? `, code ${r.code}` : ''}]\x1b[0m\r\n`);
+      return drawLiveBar(L);
+    }
+  }
+}
+const s_gone = L => !!L.s.gone;
+
+// What you type goes out in order, one request at a time, with keys pressed meanwhile joined.
+async function type(L, d) {
+  if (!L.id) { if (L.ended && (d === '\r' || d === ' ')) { L.term.reset(); startLive(L); } return; }
+  L.out += d;
+  if (L.sending) return;
+  L.sending = true;
+  while (L.out && L.id) {
+    const data = L.out.slice(0, 8000); L.out = L.out.slice(data.length);
+    try { await api('term/write', { id: L.id, data }); } catch (x) { L.term.write(`\r\n\x1b[31m${x.message}\x1b[0m\r\n`); L.out = ''; }
+  }
+  L.sending = false;
+}
+
+function endLive(s) {
+  const L = LIVE.get(s.key);
+  if (!L || !L.id) return;
+  api('term/end', { id: L.id }).catch(() => {});
+}
+function dropLive(s) {                   // its tab closed: end the shell with it
+  const L = LIVE.get(s.key);
+  if (!L) return;
+  endLive(s); L.id = null;
+  L.term.dispose(); L.box.remove(); LIVE.delete(s.key);
+}
+
+// app.js's drawMode calls this: the live terminal shows in place of the lines, or goes away.
+function drawLive() {
+  const on = isLive(cur);
+  document.body.classList.toggle('live-on', on);
+  for (const [k, L] of LIVE) L.box.hidden = !(on && cur.key === k);
+  if (!on) { if (cur) cur.screen.hidden = false; return; }
+  cur.screen.hidden = true;
+  const L = liveBox(cur);
+  L.box.hidden = false;
+  requestAnimationFrame(() => { try { L.fit.fit(); } catch { /* */ } if (!phone.matches || document.body.dataset.view === 'term') L.term.focus(); });
+  drawLiveBar(L);
+  if (!L.id && !L.ended && !L.busy) startLive(L);
+}

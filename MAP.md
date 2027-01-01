@@ -90,6 +90,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `deploy/desktop/hihi-alerts` | Hi Hi's reminders as desktop notifications, window open or not; `hihi-window alerts` turns it on |
 | `gui.py`, `gui/` | the Loyd window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
 | `codeview.py`, `gui/code.js` | the window's code view: a folder, a file, or what changed, on any machine open to Loyd; looks only |
+| `liveterm.py`, `gui/live.js` | the live terminal in a room: a real shell on this computer (xterm.js, `gui/xterm*`, MIT), for an operator with changing things on |
 | `services.py` | task services in the window (Connect a service): Google Tasks and Todoist lists as projects, one shape for adding more |
 | `profiles.py`, `profiles/` | device profiles |
 | `gpuload.py` | "is the GPU busy?" without counting Loyd's own model |

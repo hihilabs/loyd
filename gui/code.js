@@ -125,7 +125,9 @@ function shellHere() {
   if (s.place === on) open(s.place, s.project ? { id: s.project, name: s.title } : null); else open(on);
   cur.cwd = path; cur.mode = 'sh';
   drawMode(); drawStatus(); keep(); show('term');
-  if (!phone.matches) $('input').focus();
+  const L = isLive(cur) && LIVE.get(cur.key);
+  if (L && L.id) type(L, `cd '${path.replace(/'/g, "'\\''")}'\r`);      // the live shell goes there too
+  else if (!isLive(cur) && !phone.matches) $('input').focus();
 }
 $('codeview').addEventListener('close', () => {
   const was = code;

@@ -311,6 +311,7 @@ async function hear(s) {
 function closeTab(s) {
   if (s.chat) api('stop', { chat: s.chat }).catch(() => {});
   if (s.job) api('job/stop', { id: s.job }).catch(() => {});
+  if (typeof dropLive === 'function') dropLive(s);
   s.gone = true;
   s.screen.remove(); sessions.delete(s.key);
   if (cur === s) {
@@ -339,13 +340,16 @@ function drawMode() {
   if (!cur) return;
   const p = places.get(cur.place) || {};
   if (cur.mode === 'sh' && p.state === 'up' && !p.shell) cur.mode = 'loyd';
-  $('mode').textContent = cur.mode === 'sh' ? 'Shell $' : 'Loyd >';
+  const live = typeof liveOk === 'function' && liveOk(cur);
+  $('mode').textContent = cur.mode === 'sh' ? (live ? 'Terminal $' : 'Shell $') : 'Loyd >';
+  $('mode').title = live ? 'Switch between Loyd and the live terminal' : 'Switch between Loyd and the shell';
   $('mode').className = cur.mode;
   $('mode').disabled = p.state === 'up' && !p.shell;
   $('input').placeholder = cur.mode === 'sh' ? `A command for ${p.acts || p.name}` : cur.focus ? `Ask about ${cur.focus.title}` :
     cur.project ? `Ask about ${cur.title}` : 'Ask Loyd';
   $('send').textContent = cur.busy ? 'Stop' : 'Send';
   drawFocus();
+  if (typeof drawLive === 'function') drawLive();
 }
 
 // The task Loyd was brought in on: what is asked here is about it until it is let go.
@@ -365,7 +369,7 @@ function setFocus(s, t) {
   if (s === cur) drawMode();
   if (was !== t.id) row(s, 'note', `Loyd is on task #${t.id}, ${t.title}. He has read its notes, and what you ask now is about it. The × by its name lets go.`);
 }
-$('mode').addEventListener('click', () => { cur.mode = cur.mode === 'sh' ? 'loyd' : 'sh'; drawMode(); drawStatus(); $('input').focus(); });
+$('mode').addEventListener('click', () => { cur.mode = cur.mode === 'sh' ? 'loyd' : 'sh'; drawMode(); drawStatus(); if (!isLive(cur)) $('input').focus(); });
 
 function drawStatus() {
   if (!cur) return;
@@ -1292,7 +1296,7 @@ function goBar(s, p) {
   const to = mode => { if (s !== cur) open(s.place, s.project ? { id: s.project, name: s.title } : null); if (mode && cur.mode !== mode) { cur.mode = mode; drawMode(); drawStatus(); } show('term'); if (!phone.matches) $('input').focus(); };
   return el('div', { class: 'quick go-on' },
     el('button', { type: 'button', class: 'go', onclick: () => to('loyd') }, 'Talk to Loyd'),
-    p.shell && !me.hosted && el('button', { type: 'button', onclick: () => to('sh') }, 'Shell'),
+    p.shell && !me.hosted && el('button', { type: 'button', onclick: () => to('sh') }, typeof liveOk === 'function' && liveOk(s) ? 'Terminal' : 'Shell'),
     canCode() && (p.shell || s.project) && el('button', { type: 'button', onclick: () => codeFor(s) }, 'Code'));
 }
 // Who else sees it, and what it runs on: the room, where its commands go, Loyd's model, your access.
@@ -1941,7 +1945,7 @@ function show(view, back = false) {
   $('back').hidden = view === 'side';
   const to = backTo(view), label = to === 'detail' && cur ? `Back to ${cur.title}` : 'Back to projects';
   $('back').setAttribute('aria-label', label); $('back').title = label;
-  if (view === 'term') grow();
+  if (view === 'term') { grow(); if (typeof drawLive === 'function' && cur) drawLive(); }
   if (view === 'detail' && cur && cur.project) drawSeen();
   if (!back && phone.matches && was !== view) {
     const st = history.state && history.state.view ? history.state : { view: 'side', n: 0 }, n = st.n || 0;
