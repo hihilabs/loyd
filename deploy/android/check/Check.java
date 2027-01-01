@@ -11,6 +11,7 @@ import java.util.List;
  * Never point it at a live server: it replaces both accounts' keys.
  *   Check room
  *   Check invite <server> <codeA>
+ *   Check files <server> <codeA>
  *   Check two <server1> <server2> <codeA@1> <codeA@2> <codeB@2> <codeB@2 again>
  *   Check vectors <locked-vectors.json>
  *   Check server <http://host:port/> <codeA> <codeB> <codeA2> <codeB2>
@@ -44,6 +45,7 @@ final class Check {
     public static void main(String[] args) throws Exception {
         if (args[0].equals("room")) room();
         else if (args[0].equals("invite")) invite(args[1], args[2]);
+        else if (args[0].equals("files")) files(args[1], args[2]);
         else if (args[0].equals("two")) two(args[1], args[2], args[3], args[4], args[5], args[6]);
         else if (args[0].equals("vectors")) vectors(args[1]);
         else server(args[1], args[2], args[3], args[4], args[5]);
@@ -88,6 +90,61 @@ final class Check {
         ok(room.talk.size() == 7, "a loop of replies loses nothing");
         ok(Locked.firstLink("look https://x.com/a?b=1, nice").equals("https://x.com/a?b=1"), "a pasted link is found");
         ok(Locked.firstLink("no link here").isEmpty(), "no link, no link");
+    }
+
+    /** Files and buttons in a room: sealed in pieces, read back whole, and refused when changed. */
+    static void files(String url, String codeA) throws Exception {
+        Memory am = new Memory();
+        Locked a = new Locked(new Wire(), am);
+        a.pair(url, codeA, "A");
+        a.newKeys(false);
+        String board = a.createBoard("Band");
+        String link = a.invite(board);
+        java.util.Map<String, String> q = new java.util.HashMap<>();
+        for (String kv : link.substring(link.indexOf('#') + 1).split("&")) q.put(kv.split("=")[0], kv.split("=")[1]);
+        Locked g = new Locked(new Wire(), new Memory());
+        g.pairInvite(url, q.get("j"), q.get("k"), q.get("f"), "Geoff", "Pixel");
+        g.newKeys(false);
+        g.sync();
+        a.sync();
+        g.sync();
+        byte[] song = Crypto.random(500_000), empty = new byte[0];
+        a.putFile(board, "demo/take 2.mp3", "audio/mpeg", song, "new take", "2027-01-01T00:00:00Z");
+        a.putFile(board, "empty.txt", "text/plain", empty, "", "2027-01-01T00:00:01Z");
+        a.flush();
+        g.sync();
+        List<Locked.Item> seen = g.items(board);
+        Locked.Item f = null, e = null;
+        for (Locked.Item it : seen) if (it.isFile()) { if (it.title.startsWith("demo")) f = it; else e = it; }
+        ok(f != null && e != null && f.title.equals("demo_take 2.mp3") && f.text.contains("488 KB"),
+                "a file arrives as a note, with its name made safe and its size");
+        ok(f.file.getInt("pieces") == 3, "in sealed pieces of 192 KB");
+        ok(java.util.Arrays.equals(g.getFile(f), song), "the friend opens it whole");
+        ok(g.getFile(e).length == 0, "an empty file works too");
+        // Someone on the server swaps two pieces: the phone notices and opens nothing.
+        String token = new JSONObject(am.saved).getString("token"), fid = f.file.getString("id");
+        Wire w = new Wire();
+        String p1 = new JSONObject(w.call("GET", url + "ideas/api/boards/" + board + "/files/" + fid + "/1", token, null).body)
+                .getString("data");
+        w.call("PUT", url + "ideas/api/boards/" + board + "/files/" + fid + "/0", token, new JSONObject().put("data", p1).toString());
+        Locked.Item swapped = f;
+        ok(refused(() -> g.getFile(swapped)).contains("changed"), "a swapped piece is refused");
+        ok(refused(() -> a.putFile(board, "big", "", new byte[Locked.MAX_FILE + 1], "", "x")).contains("25 MB"),
+                "files go up to 25 MB");
+        a.delete(board, f.id);
+        g.sync();
+        ok(refused(() -> g.getFile(swapped)).contains("isn't here"), "deleting the note takes the file away");
+        a.writeButton(board, "Geoff", Locked.CALL, "+1 (503) 555-0100", "2027-01-01T00:00:02Z");
+        a.writeButton(board, "Practice space", Locked.MAP, "1 Main St, Portland", "2027-01-01T00:00:03Z");
+        ok(refused(() -> a.writeButton(board, "x", Locked.CALL, "not a number", "x")).contains("phone number"),
+                "a call button needs a number");
+        ok(refused(() -> a.writeButton(board, "x", "run", "rm -rf /", "x")).contains("calls"), "and only does what a phone does");
+        a.flush();
+        g.sync();
+        Locked.Room room = Locked.room(g.items(board));
+        ok(room.pins.size() == 2 && room.pins.get(0).button() && room.pins.get(0).act.equals(Locked.CALL)
+                && room.pins.get(1).value.equals("1 Main St, Portland"), "buttons sit up top for everyone");
+        ok(room.pins.get(0).text.equals("Geoff: Call +1 (503) 555-0100"), "an older app reads a button as a plain note");
     }
 
     /** A board's maker texts an invite; a friend with no account joins by the link alone. */

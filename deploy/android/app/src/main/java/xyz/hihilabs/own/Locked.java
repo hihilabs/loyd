@@ -62,14 +62,24 @@ final class Locked {
     }
 
     /** What a note is for. Old notes, and notes from older apps, carry no kind and are talk. */
-    static final String TALK = "talk", PIN = "pin";
+    static final String TALK = "talk", PIN = "pin", BUTTON = "button", FILE = "file";
+    // What a button does on the phone that taps it. Nothing runs on anyone else's machine.
+    static final String CALL = "call", MAP = "map", TEXT = "text";
+    static final int MAX_FILE = 25 * 1024 * 1024, PIECE = 192 * 1024;
 
     static final class Item {
         String id, board, kind = TALK, text = "", url = "", title = "", replyTo, at = "";
+        String act = "", value = "";    // a button: call, map or text, and the number or address
+        JSONObject file;                // a file: id, key, size, pieces, type, sha256 (inside the sealed note)
         int author;
         boolean waiting, unreadable;    // waiting: still in the outbox
 
-        boolean pin() { return PIN.equals(kind); }
+        /** Up top with the hot links: a pinned link or a button. */
+        boolean pin() { return PIN.equals(kind) || BUTTON.equals(kind); }
+
+        boolean button() { return BUTTON.equals(kind); }
+
+        boolean isFile() { return FILE.equals(kind); }
     }
 
     /** A board read as a room: its hot links, and its talk with each reply under the note it answers. */
@@ -79,7 +89,7 @@ final class Locked {
         final java.util.Map<String, Item> byId = new java.util.HashMap<>();
 
         boolean pinned(String url) {
-            for (Item p : pins) if (p.url.equals(url)) return true;
+            for (Item p : pins) if (!p.button() && p.url.equals(url)) return true;
             return false;
         }
     }
@@ -794,14 +804,110 @@ final class Locked {
      * fine there too. */
     void write(String board, String kind, String text, String url, String title, String replyTo, String at)
             throws Exception {
+        write(board, kind, text, url, title, replyTo, at, null);
+    }
+
+    private void write(String board, String kind, String text, String url, String title, String replyTo, String at,
+                       JSONObject more) throws Exception {
         board(board);
         JSONObject plain = new JSONObject().put("v", 1).put("text", text).put("url", url).put("title", title)
                 .put("reply_to", replyTo == null ? JSONObject.NULL : replyTo).put("at", at);
         if (!TALK.equals(kind)) plain.put("kind", kind);
+        if (more != null) for (String k : keys(more)) plain.put(k, more.get(k));
         if (Crypto.utf8(plain.toString()).length > 150000) throw new Refused("That is too long for one note.", 413);
         s.getJSONArray("outbox").put(new JSONObject().put("board", board)
                 .put("id", UUID.randomUUID().toString()).put("plain", plain));
         save();
+    }
+
+    static boolean buttonKind(String act) { return CALL.equals(act) || MAP.equals(act) || TEXT.equals(act); }
+
+    /**
+     * A button for everyone on the board: Call, Directions or Text, with the number or address. An older
+     * app shows it as a note that says the same.
+     */
+    void writeButton(String board, String label, String act, String value, String at) throws Exception {
+        label = label.trim();
+        value = value.trim();
+        if (!buttonKind(act)) throw new Refused("A button calls, gives directions or sends a text.", 400);
+        if (label.isEmpty() || value.isEmpty()) throw new Refused("A button needs a name and a number or address.", 400);
+        if (label.length() > 60 || value.length() > 300) throw new Refused("That is too long for a button.", 400);
+        if (!MAP.equals(act) && !value.matches("[+0-9 ()*#.-]{3,40}"))
+            throw new Refused("That doesn't look like a phone number.", 400);
+        String says = (CALL.equals(act) ? "Call " : MAP.equals(act) ? "Directions to " : "Text ") + value;
+        write(board, BUTTON, label + ": " + says, "", label, null, at, new JSONObject().put("do", act).put("value", value));
+    }
+
+    // ---- files: sealed here in pieces with a key of their own; the key, name and hash ride in a sealed note
+
+    private static boolean fileOk(JSONObject f) {
+        if (f == null) return false;
+        try {
+            return f.getString("id").matches("[0-9a-f-]{36}") && Crypto.unb64(f.getString("key")).length == 32
+                    && f.getLong("size") >= 0 && f.getLong("size") <= MAX_FILE && f.getInt("pieces") >= 1
+                    && f.getInt("pieces") <= MAX_FILE / PIECE + 1 && f.getString("sha256").matches("[0-9a-f]{64}");
+        } catch (JSONException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static String pieceAad(String board, String file, int n, int pieces) {
+        return "hihi-locked-v1|file|" + board + "|" + file + "|" + n + "|" + pieces;
+    }
+
+    /** Seals a file, sends its pieces, then posts the note that carries its key. Needs the network. */
+    void putFile(String board, String name, String type, byte[] bytes, String text, String at) throws Exception {
+        board(board);
+        if (bytes.length > MAX_FILE) throw new Refused("Files go up to 25 MB.", 413);
+        name = name.replaceAll("[\\/\u0000-\u001f]", "_").trim();
+        if (name.isEmpty()) name = "file";
+        if (name.length() > 120) name = name.substring(0, 120);
+        byte[] key = Crypto.random(32);
+        String id = UUID.randomUUID().toString();
+        int pieces = Math.max(1, (bytes.length + PIECE - 1) / PIECE);
+        List<byte[]> sealed = new ArrayList<>();
+        long size = 0;
+        for (int n = 0; n < pieces; n++) {
+            int from = n * PIECE, to = Math.min(bytes.length, from + PIECE);
+            byte[] piece = Crypto.seal(key, java.util.Arrays.copyOfRange(bytes, from, to), pieceAad(board, id, n, pieces));
+            sealed.add(piece);
+            size += piece.length;
+        }
+        api("POST", "boards/" + board + "/files", new JSONObject().put("id", id).put("size", size).put("chunks", pieces));
+        for (int n = 0; n < pieces; n++)
+            api("PUT", "boards/" + board + "/files/" + id + "/" + n, new JSONObject().put("data", Crypto.b64(sealed.get(n))));
+        JSONObject file = new JSONObject().put("id", id).put("key", Crypto.b64(key)).put("size", bytes.length)
+                .put("pieces", pieces).put("type", type == null ? "" : type).put("sha256", Crypto.sha256hex(bytes));
+        String says = (text == null || text.trim().isEmpty() ? "" : text.trim() + "\n") + "File: " + name + " (" + sizeOf(bytes.length) + ")";
+        write(board, FILE, says, "", name, null, at, new JSONObject().put("file", file));
+    }
+
+    /** A file from the room, opened here: every piece checked, then the whole against its hash. */
+    byte[] getFile(Item it) throws Exception {
+        if (!it.isFile()) throw new Refused("That note has no file.", 400);
+        JSONObject f = it.file;
+        byte[] key = Crypto.unb64(f.getString("key"));
+        int pieces = f.getInt("pieces");
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (int n = 0; n < pieces; n++) {
+            byte[] piece = Crypto.unb64(api("GET", "boards/" + it.board + "/files/" + f.getString("id") + "/" + n, null)
+                    .getString("data"));
+            try {
+                out.write(Crypto.open(key, piece, pieceAad(it.board, f.getString("id"), n, pieces)));
+            } catch (GeneralSecurityException e) {
+                throw new Refused("That file was changed on the way. It wasn't opened.", 422);
+            }
+        }
+        byte[] all = out.toByteArray();
+        if (all.length != f.getLong("size") || !Crypto.sha256hex(all).equals(f.getString("sha256")))
+            throw new Refused("That file was changed on the way. It wasn't opened.", 422);
+        return all;
+    }
+
+    static String sizeOf(long n) {
+        if (n < 1024) return n + " bytes";
+        if (n < 1024 * 1024) return (n + 512) / 1024 + " KB";
+        return String.format(java.util.Locale.US, "%.1f MB", n / 1048576.0);
     }
 
     private String itemAad(String board, String item, int epoch, String author) {
@@ -859,6 +965,14 @@ final class Locked {
         }
         s.put("outbox", left);
         if (!queued) {
+            for (Item it : items(board))                    // a file goes with its note
+                if (it.id.equals(item) && it.isFile()) {
+                    try {
+                        api("DELETE", "boards/" + board + "/files/" + it.file.getString("id"), null);
+                    } catch (Refused gone) {
+                        if (gone.status != 404) throw gone;
+                    }
+                }
             api("DELETE", "boards/" + board + "/items/" + item, null);
             board(board).getJSONObject("items").remove(item);
         }
@@ -867,7 +981,12 @@ final class Locked {
 
     private static void fill(Item it, JSONObject plain) {
         it.kind = plain.optString("kind", TALK);
-        if (!PIN.equals(it.kind)) it.kind = TALK;               // kinds this app doesn't know yet read as talk
+        it.act = plain.optString("do");
+        it.value = plain.optString("value");
+        it.file = plain.optJSONObject("file");
+        if (BUTTON.equals(it.kind) && !(buttonKind(it.act) && !it.value.isEmpty())) it.kind = TALK;
+        if (FILE.equals(it.kind) && !fileOk(it.file)) it.kind = TALK;
+        if (!PIN.equals(it.kind) && !BUTTON.equals(it.kind) && !FILE.equals(it.kind)) it.kind = TALK;   // kinds this app doesn't know yet read as talk
         it.text = plain.optString("text");
         it.url = plain.optString("url");
         it.title = plain.optString("title");

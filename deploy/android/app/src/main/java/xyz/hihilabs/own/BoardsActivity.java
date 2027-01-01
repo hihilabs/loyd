@@ -382,8 +382,10 @@ public class BoardsActivity extends Screen {
         return one.length() > most ? one.substring(0, most - 1).trim() + "…" : one;
     }
 
-    /** What a hot link's button says: its name, or the site it goes to. */
+    /** What a hot link's button says: its name, or the site it goes to. A button says what it does. */
     private static String label(Locked.Item pin) {
+        if (pin.button()) return (Locked.CALL.equals(pin.act) ? "Call " : Locked.MAP.equals(pin.act) ? "Directions: " : "Text ")
+                + pin.title;
         if (!pin.title.isEmpty()) return pin.title;
         String host = Uri.parse(pin.url).getHost();
         return host == null ? pin.url : host.replaceFirst("^www\\.", "");
@@ -427,8 +429,10 @@ public class BoardsActivity extends Screen {
                 say("Waiting for someone on this board to send you its key.", 15).setTextColor(look.warn);
             }
             if (!room.pins.isEmpty()) {
-                head("Hot links");
-                for (Locked.Item p : room.pins) button(label(p), () -> link(p.url));
+                boolean buttons = false;
+                for (Locked.Item p : room.pins) buttons |= p.button();
+                head(buttons ? "Hot links and buttons" : "Hot links");
+                for (Locked.Item p : room.pins) button(label(p), () -> tap(p));
             }
             if (!room.talk.isEmpty()) head("Talk");
             for (Locked.Item it : room.talk) {
@@ -454,7 +458,8 @@ public class BoardsActivity extends Screen {
                 body.setPadding(0, dp(2), 0, 0);
                 body.setTextIsSelectable(true);
                 boolean mine = it.author == 0 || "You".equals(who) || b.mine;
-                actions(it.url.isEmpty() ? null : "Open link", (Runnable) () -> link(it.url),
+                actions(it.isFile() && !it.waiting ? "Save file" : null, (Runnable) () -> saveFile(it),
+                        it.url.isEmpty() ? null : "Open link", (Runnable) () -> link(it.url),
                         it.waiting || it.unreadable ? null : "Reply", (Runnable) () -> {
                             replyTo = it.id;
                             open(id);
@@ -485,7 +490,9 @@ public class BoardsActivity extends Screen {
                     sync(() -> open(id));
                 });
             }));
-            button("Hot links", () -> hotLinks(b));
+            button("Add a file", () -> pickFile(id));
+            button("Hot links and buttons", () -> hotLinks(b));
+            button("Files", () -> files(b));
             button("People on this board", () -> members(b));
             button("Refresh", () -> sync(() -> open(id)));
             button("Back", this::list);
@@ -521,8 +528,8 @@ public class BoardsActivity extends Screen {
             say("Big buttons at the top of the board, for everyone on it.", 14);
             if (pins.isEmpty()) say("None yet. Pin a link from the talk, or add one here.", 15);
             for (Locked.Item p : pins) {
-                say(line(p), 15).setTextIsSelectable(true);
-                actions("Open", (Runnable) () -> link(p.url),
+                say(p.button() ? label(p) + " · " + p.value : line(p), 15).setTextIsSelectable(true);
+                actions(p.button() ? "Try it" : "Open", (Runnable) () -> tap(p),
                         p.waiting || !(b.mine || p.author == me) ? null : "Take down", (Runnable) () -> confirm("Take this hot link down for everyone?",
                                 "Take down", () -> App.run(this, () -> {
                                     locked().delete(b.id, p.id);
@@ -539,6 +546,148 @@ public class BoardsActivity extends Screen {
                 }
                 pinAs(b.id, name.getText().toString().trim(), link, () -> hotLinks(b));
             });
+            button("Add a button", () -> addButton(b));
+            button("Back", () -> open(b.id));
+        });
+    }
+
+    /** A button does the same thing on every phone that taps it: call, directions or a text. */
+    private void addButton(Locked.Board b) {
+        page("A button on " + b.name);
+        say("Everyone on the board gets it. Tapping it opens their own dialer, maps or messages; it never "
+                + "calls or sends by itself.", 14);
+        EditText name = field("Name, like Geoff or Practice space", InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        EditText value = field("Phone number, or an address for directions", InputType.TYPE_CLASS_TEXT);
+        String[][] kinds = {{Locked.CALL, "Call"}, {Locked.MAP, "Directions"}, {Locked.TEXT, "Text"}};
+        for (String[] k : kinds)
+            button("Make a " + k[1] + " button", () -> App.run(this, () -> {
+                locked().writeButton(b.id, name.getText().toString(), k[0], value.getText().toString(), Instant.now().toString());
+                return true;
+            }, ok -> sync(() -> hotLinks(b))));
+        button("Back", () -> hotLinks(b));
+    }
+
+    /** A hot link opens; a button hands its number or address to the phone's own app, which asks first. */
+    private void tap(Locked.Item p) {
+        if (!p.button()) {
+            link(p.url);
+            return;
+        }
+        Intent go = Locked.CALL.equals(p.act) ? new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", p.value, null))
+                : Locked.TEXT.equals(p.act) ? new Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", p.value, null))
+                : new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(p.value)));
+        try {
+            startActivity(go);
+        } catch (ActivityNotFoundException e) {
+            android.widget.Toast.makeText(this, "Nothing on this phone does that.", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ---- files: sealed on this phone before they leave it; opened here and checked before saving
+    private static final int PICK_FILE = 41, SAVE_FILE = 42;
+    private String fileBoard;
+    private Locked.Item saving;
+
+    private void pickFile(String board) {
+        fileBoard = board;
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*"), PICK_FILE);
+        } catch (ActivityNotFoundException e) {
+            android.widget.Toast.makeText(this, "This phone has no file picker.", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void saveFile(Locked.Item it) {
+        saving = it;
+        String type = it.file.optString("type");
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(type.matches("[\\w.+-]+/[\\w.+-]+") ? type : "application/octet-stream")
+                    .putExtra(Intent.EXTRA_TITLE, it.title), SAVE_FILE);
+        } catch (ActivityNotFoundException e) {
+            android.widget.Toast.makeText(this, "This phone has nowhere to save files.", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        Uri uri = data == null ? null : data.getData();
+        if (result != RESULT_OK || uri == null) return;
+        if (request == PICK_FILE && fileBoard != null) {
+            String board = fileBoard;
+            App.run(this, () -> {
+                String name = "file";
+                long size = -1;
+                try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+                    if (c != null && c.moveToFirst()) {
+                        int n = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                        int z = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                        if (n >= 0 && !c.isNull(n)) name = c.getString(n);
+                        if (z >= 0 && !c.isNull(z)) size = c.getLong(z);
+                    }
+                }
+                if (size > Locked.MAX_FILE) throw new Locked.Refused("Files go up to 25 MB.", 413);
+                byte[] bytes;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new Locked.Refused("That file couldn't be read.", 400);
+                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[65536];
+                    for (int n; (n = in.read(buf)) > 0; ) {
+                        out.write(buf, 0, n);
+                        if (out.size() > Locked.MAX_FILE) throw new Locked.Refused("Files go up to 25 MB.", 413);
+                    }
+                    bytes = out.toByteArray();
+                }
+                locked().putFile(board, name, getContentResolver().getType(uri), bytes, "", Instant.now().toString());
+                return true;
+            }, ok -> sync(() -> open(board)));
+        } else if (request == SAVE_FILE && saving != null) {
+            Locked.Item it = saving;
+            saving = null;
+            App.run(this, () -> {
+                byte[] bytes = locked().getFile(it);
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) throw new Locked.Refused("Couldn't save there.", 400);
+                    out.write(bytes);
+                }
+                return true;
+            }, ok -> android.widget.Toast.makeText(this, "Saved " + it.title, android.widget.Toast.LENGTH_LONG).show());
+        }
+    }
+
+    /** Every file on the board, newest first. */
+    private void files(Locked.Board b) {
+        at = BOARD;
+        App.run(this, () -> {
+            Locked l = locked();
+            List<Locked.Item> out = new java.util.ArrayList<>();
+            java.util.Map<Integer, String> names = new java.util.HashMap<>();
+            for (Locked.Item it : l.items(b.id))
+                if (it.isFile()) {
+                    out.add(0, it);
+                    names.put(it.author, l.person(it.author).name);
+                }
+            return new Object[]{out, names, l.me()};
+        }, got -> {
+            @SuppressWarnings("unchecked") List<Locked.Item> list = (List<Locked.Item>) got[0];
+            @SuppressWarnings("unchecked") java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[1];
+            int me = (int) got[2];
+            page("Files on " + b.name);
+            say("Sealed on the phone that sent them: the Hi Hi keeps only locked pieces. Up to 25 MB each.", 14);
+            if (list.isEmpty()) say("None yet.", 15);
+            for (Locked.Item it : list) {
+                say(it.title + " · " + Locked.sizeOf(it.file.optLong("size")) + " · " + names.get(it.author)
+                        + (it.at.length() < 10 ? "" : " · " + it.at.substring(0, 10)), 15);
+                actions(it.waiting ? null : "Save", (Runnable) () -> saveFile(it),
+                        b.mine || it.author == me ? "Delete" : null, (Runnable) () -> confirm("Delete " + it.title + " for everyone?",
+                                "Delete", () -> App.run(this, () -> {
+                                    locked().delete(b.id, it.id);
+                                    return true;
+                                }, ok -> files(b))));
+            }
+            button("Add a file", () -> pickFile(b.id));
             button("Back", () -> open(b.id));
         });
     }

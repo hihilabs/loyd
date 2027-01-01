@@ -158,6 +158,15 @@ CREATE TABLE IF NOT EXISTS board_invites (id TEXT PRIMARY KEY, board TEXT NOT NU
 CREATE INDEX IF NOT EXISTS board_invites_board ON board_invites (board);
 """
 
+# Step 7: files in a locked board's room. Each file is sealed on the phone in pieces with a key of its
+# own, which rides inside a sealed note; this file keeps only the sealed pieces and their count.
+V7 = """
+CREATE TABLE IF NOT EXISTS board_files (board TEXT NOT NULL, file TEXT NOT NULL, author INTEGER NOT NULL,
+  size INTEGER NOT NULL, chunks INTEGER NOT NULL, created REAL, PRIMARY KEY (board, file));
+CREATE TABLE IF NOT EXISTS board_file_chunks (board TEXT NOT NULL, file TEXT NOT NULL, n INTEGER NOT NULL,
+  data BLOB NOT NULL, PRIMARY KEY (board, file, n));
+"""
+
 
 def _my_week_for_old_files(con, _sql):
     if con.execute("SELECT COUNT(*) FROM projects").fetchone()[0]:
@@ -175,6 +184,7 @@ STEPS = [
     (V4, None, "project rooms: which locked board is each project's room"),
     (V5, None, "notes on a task: a note can name the task it is about"),
     (V6, None, "invites to a locked board, sent by text: a hash, who used it, their proof"),
+    (V7, None, "files in a locked board's room: sealed pieces only"),
 ]
 LATEST = len(STEPS)
 

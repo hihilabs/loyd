@@ -139,3 +139,47 @@ def test_the_join_page_learns_which_app_to_offer_without_signing_in(server):
     w.cookie = ""
     st, got = w.ask("GET", "/api/app")
     assert st == 200 and set(got) == {"app"}
+
+
+FILE = "3c1d9a0e-7b2f-4e8a-9d61-0f5e4c3b2a19"
+
+
+def test_files_are_sealed_pieces_only_their_sender_puts(server, owner):
+    import base64
+    import time
+    maker, auth, digest = _maker(server, owner)
+    call(server, "POST", f"boards/{BOARD}/invites", {"id": INVITE, "digest": digest}, maker)
+    friend = call(server, "POST", "pair", {"invite": INVITE, "auth": auth, "name": "Geoff"})[1]
+    fa = {"Authorization": "Bearer " + friend["token"]}
+    piece = lambda n: base64.b64encode(bytes([n]) * 100).decode()
+    assert call(server, "POST", f"boards/{BOARD}/files", {"id": FILE, "size": 200, "chunks": 2}, fa)[0] == 404
+    st, got = call(server, "POST", f"boards/{BOARD}/files", {"id": FILE, "size": 200, "chunks": 2}, maker)
+    assert st == 200 and got["have"] == 0
+    assert call(server, "POST", f"boards/{BOARD}/files", {"id": FILE, "size": 200, "chunks": 2}, maker)[0] == 200
+    assert call(server, "POST", f"boards/{BOARD}/files", {"id": FILE, "size": 300, "chunks": 2}, maker)[0] == 409
+    assert call(server, "PUT", f"boards/{BOARD}/files/{FILE}/2", {"data": piece(2)}, maker)[0] == 400
+    assert call(server, "PUT", f"boards/{BOARD}/files/{FILE}/0", {"data": piece(0)}, maker)[0] == 200
+    assert call(server, "PUT", f"boards/{BOARD}/files/{FILE}/1",
+                {"data": base64.b64encode(b"x" * 101).decode()}, maker)[0] == 413          # past the size it said
+    assert call(server, "PUT", f"boards/{BOARD}/files/{FILE}/1", {"data": piece(1)}, maker)[0] == 200
+    boards._q("INSERT INTO board_members (board, person, created) VALUES (?,?,?)",
+              (BOARD, friend["user"], time.time()), write=True)
+    assert call(server, "GET", f"boards/{BOARD}/files/{FILE}/1", headers=fa) == (200, {"data": piece(1)})
+    assert call(server, "PUT", f"boards/{BOARD}/files/{FILE}/1", {"data": piece(9)}, fa)[0] == 403   # not theirs
+    assert call(server, "DELETE", f"boards/{BOARD}/files/{FILE}", headers=fa)[0] == 403
+    assert call(server, "GET", f"boards/{BOARD}/files/{FILE}", headers=fa)[1]["have"] == 2
+    assert call(server, "DELETE", f"boards/{BOARD}/files/{FILE}", headers=maker)[0] == 200
+    assert call(server, "GET", f"boards/{BOARD}/files/{FILE}/0", headers=fa)[0] == 404
+
+
+def test_files_count_against_the_makers_allowance(server, owner, monkeypatch):
+    maker, _auth, _digest = _maker(server, owner)
+    assert call(server, "POST", f"boards/{BOARD}/files", {"id": FILE, "size": boards.MAX_FILE + 1, "chunks": 200},
+                maker)[0] == 413
+    monkeypatch.setattr(boards, "MAX_OWNER_TOTAL", 1000)
+    assert call(server, "POST", f"boards/{BOARD}/files", {"id": FILE, "size": 900, "chunks": 5}, maker)[0] == 200
+    other = "9d2e4f6a-1b3c-4d5e-8f70-a1b2c3d4e5f6"
+    assert call(server, "POST", f"boards/{BOARD}/files", {"id": other, "size": 200, "chunks": 1}, maker)[0] == 413
+    assert call(server, "POST", f"boards/{BOARD}/files", {"id": other, "size": 100, "chunks": 5}, maker)[0] == 400   # pieces too small
+    assert call(server, "DELETE", f"boards/{BOARD}", headers=maker)[0] == 200
+    assert boards._q("SELECT COUNT(*) n FROM board_files")[0]["n"] == 0
