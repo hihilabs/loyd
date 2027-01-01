@@ -1021,14 +1021,55 @@ window.openProject = (place, id, name) => { if (places.get(place)) { open(place,
 
 // One task: its box opens the task, so it shows what it is for and what can be done with it.
 function taskRow(s, t, can, short = false) {
-  const opener = () => openTask(s, t);
-  return el('div', { class: 'task' + (short ? ' short' : '') },
-    el('button', { type: 'button', class: 'st ' + t.status, title: `${STATUS[t.status] || t.status}. Tap to open.`, 'aria-label': `${t.title}: ${t.status}. Open`, onclick: opener }, MARK[t.status] || '[ ]'),
-    el('button', { type: 'button', class: 'tt', onclick: opener }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`), t.loyd && short && el('span', { class: 'meta' }, '  Loyd has it'),
+  const opener = () => openTask(s, t), moves = !!mover(s);
+  return el('div', { class: 'task' + (short ? ' short' : '') + (t.status === 'done' ? ' done' : '') },
+    el('button', { type: 'button', class: 'st ' + t.status, title: moves ? `${STATUS[t.status] || t.status}. Tap to mark it done or move it.` : `${STATUS[t.status] || t.status}. Tap to open.`,
+      'aria-label': moves ? `${t.title}: ${t.status}. Mark done or move` : `${t.title}: ${t.status}. Open`, onclick: () => moves ? quickMove(s, t) : opener() }, MARK[t.status] || '[ ]'),
+    el('button', { type: 'button', class: 'tt', onclick: opener }, t.title, t.due && el('span', { class: 'meta' }, `  due ${t.due}`), t.loyd && (short || phone.matches) && el('span', { class: 'meta' }, '  Loyd has it'),
       t.notes > 0 && el('span', { class: 'meta' }, `  ${t.notes} note${t.notes > 1 ? 's' : ''}`)),
-    !short && can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && el('button', { type: 'button', class: 'give' + (t.loyd ? ' his' : ''), disabled: !!(s.giving && s.giving.has(t.id)),
+    !short && !phone.matches && can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && el('button', { type: 'button', class: 'give' + (t.loyd ? ' his' : ''), disabled: !!(s.giving && s.giving.has(t.id)),
       title: t.loyd ? 'Loyd has this task. Tap to take it back.' : 'Hand this task to Loyd', 'aria-label': `${t.title}: ${t.loyd ? 'Loyd has it. Take it back' : 'Give to Loyd'}`,
       onclick: () => giveTask(s, t) }, s.giving && s.giving.has(t.id) ? '…' : t.loyd ? 'Loyd has it' : 'Give to Loyd'));
+}
+// Moving a task: Done first, then the rest. Loyd's own memory moves it with update_task; Hi Hi
+// with move_task, which changes the status only and may ask when it counts as done.
+const mover = s => { const c = new Set((s.info && s.info.can) || []); return c.has('move_task') ? 'move_task' : c.has('update_task') ? 'update_task' : null; };
+const MOVES = t => t.status === 'done' ? ['todo', 'doing', 'blocked'] : ['done', ...['doing', 'blocked', 'todo'].filter(x => x !== t.status)];
+const MOVE_SAY = { done: 'Done', doing: 'Start it', blocked: 'Blocked', todo: 'Back to do' };
+function moveButtons(s, t) {
+  return el('div', { class: 'quick moves' }, ...MOVES(t).map(st =>
+    el('button', { type: 'button', class: st === 'done' ? 'go' : '', onclick: () => { $('dialog').close(); moveTask(s, t, st); } },
+      t.status === 'done' && st === 'todo' ? 'Not done yet' : MOVE_SAY[st])));
+}
+function quickMove(s, t) {
+  dialog(t.title, el('p', { class: 'meta' }, STATUS[t.status] || t.status), moveButtons(s, t),
+    el('div', { class: 'quick' }, el('button', { type: 'button', class: 'linkish', onclick: () => openTask(s, t) }, 'Open the task')));
+}
+async function moveTask(s, t, st, more = {}) {
+  const tool = mover(s);
+  if (!tool || st === t.status) return;
+  const x = await runTool(s, tool, { task_id: t.id, status: st, ...more });
+  if (x === null) return;
+  let r = null;
+  try { r = JSON.parse(x); } catch { }
+  const later = fn => v => { setTimeout(() => fn(v)); };        // after this dialog closes
+  if (r && r.needs_acceptance)
+    return form('How will you know it\'s done?', [['done', 'Done when…', true]], 'Start it', later(v => moveTask(s, t, st, { done_when: v.done })),
+      'A task starts once it says when it is done, like "the shelves hold the paint cans".');
+  if (r && r.needs_evidence)
+    return form('How did you check it?', [['ev', 'What you saw or did', true]], 'Mark it done', later(v => moveTask(s, t, st, { ...more, evidence: v.ev })),
+      `It is done when: ${r.done_when || 'its done-when is met'}`);
+  if (refused(x) || (r && r.error)) {
+    const msg = /unknown tool|not a hihilabs brain tool|not offered/i.test(x)
+      ? `${(places.get(s.place) || {}).name} can't move tasks from the window until hihilabs.xyz has its next update.` : (r && r.error) || x;
+    return dialog('Not moved', el('p', { class: 'err' }, msg));
+  }
+  const now = s.info && s.info.tasks.find(y => y.id === t.id);
+  if (now) now.status = st;                                  // shown at once; the refresh confirms it
+  s.infoNo = (s.infoNo || 0) + 1;
+  drawFront(s); if (s === cur) drawDetail();
+  row(s, 'note', `${t.title}: ${STATUS[st].toLowerCase()}.`);
+  refreshProject(s, true); loadPlace(places.get(s.place), true);
 }
 async function openTask(s, t) {
   const can = new Set((s.info && s.info.can) || []), about = el('p', { class: 'about meta' }, 'Loading…'), notes = el('div', { class: 'task-notes' });
@@ -1036,7 +1077,10 @@ async function openTask(s, t) {
   let kept = null;                       // notes on the task, once read: a Loyd keeps them, Hi Hi doesn't say
   const bring = text => { $('dialog').close(); say(s, text, { ...t, keeps: kept !== null }); };
   const open_ = t.status !== 'done';
-  dialog(t.title, el('p', { class: 'meta' }, meta.filter(Boolean).join(' · ')), about, notes,
+  const tool = mover(s);
+  dialog(t.title, el('p', { class: 'meta' }, meta.filter(Boolean).join(' · ')),
+    tool ? moveButtons(s, t) : me.operator && el('p', { class: 'meta' }, `${(places.get(s.place) || {}).name || 'This place'} doesn't let the window move its tasks. Change it there, or ask Loyd.`),
+    about, notes,
     el('h3', {}, 'Bring Loyd in'),
     el('p', { class: 'hint' }, 'He reads the task and its notes first, and what you ask after is about it.'),
     el('div', { class: 'quick' },
@@ -1047,15 +1091,6 @@ async function openTask(s, t) {
       el('button', { type: 'button', onclick: () => bring("What is this task for, and how will I know it's done?") }, 'Explain it')),
     can.has('give_to_loyd') && me.operator && typeof t.loyd === 'boolean' && open_ && el('div', { class: 'quick' },
       el('button', { type: 'button', onclick: () => { $('dialog').close(); giveTask(s, t); } }, t.loyd ? 'Take it back from Loyd' : 'Let Loyd do it himself')),
-    can.has('update_task') && el('h3', {}, 'Move it to'),
-    can.has('update_task') && el('div', { class: 'quick' }, ...Object.keys(STATUS).map(st =>
-      el('button', { type: 'button', class: st === t.status ? 'go' : '', 'aria-pressed': String(st === t.status), onclick: async () => {
-        $('dialog').close();
-        if (st === t.status) return;
-        const r = await runTool(s, 'update_task', { task_id: t.id, status: st });
-        if (r !== null && refused(r)) row(s, 'bad', r);
-        refreshProject(s); loadPlace(places.get(s.place));
-      } }, STATUS[st]))),
     t.url && /^https:\/\//.test(t.url) && el('p', {}, el('a', { href: t.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Hi Hi')));
   let r;
   try { r = await api('task' + q({ place: s.place, id: t.id })); }
@@ -1300,7 +1335,9 @@ function drawDetail(wait) {
     ...i.stops.map(x => el('div', { class: 'stop' }, el('b', {}, x.title), el('p', {}, x.text))),
     head('Tasks', 'create_task', [['title', 'What needs doing']], v => write('create_task', v, v.title)),
     ...left.map(t => taskRow(s, t, can)),
-    !left.length && el('p', { class: 'meta' }, 'Nothing open.'), done > 0 && el('p', { class: 'meta' }, `${done} done`),
+    !left.length && el('p', { class: 'meta' }, 'Nothing open.'),
+    done > 0 && el('details', { class: 'card done-list', open: !!s.doneOpen, ontoggle: e => { s.doneOpen = e.currentTarget.open; } }, el('summary', { class: 'meta' }, `${done} done`),
+      ...i.tasks.filter(t => t.status === 'done').map(t => taskRow(s, t, can))),
     head('Memory', 'create_project_memory', [['title', 'Short title'], ['content', 'The fact', true]], v => write('create_project_memory', v, v.content)),
     ...i.memory.map(m => card(m.title, m.updated, m.text, String(m.id))),
     !i.memory.length && el('p', { class: 'meta' }, 'Nothing saved yet.'),

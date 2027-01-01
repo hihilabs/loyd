@@ -50,10 +50,13 @@ import threading
 # give_to_loyd (2026-12-28): the window's "Give to Loyd" button. Hands one task to Loyd or
 # takes it back, nothing else, so update_task still stays off the door. It sets him to work,
 # so read-only tokens do not get it.
+# move_task (2027-01-01): binsky on the Pixel, "No way to complete / alt task on tap". The
+# window's task buttons move one task's status, nothing else, through update_task's own rules
+# in hihilabs. update_task still stays off the door. It changes real records, so operator only.
 ALLOWED = ("project_brief", "create_project_memory", "create_project_note", "create_task", "list_projects",
            "get_project", "task_brief", "log_handoff", "list_open_gaps", "search_history", "calendar_agenda",
-           "project_admin", "loyd_status", "give_to_loyd")
-OPERATOR_ONLY = ("project_admin", "give_to_loyd")
+           "project_admin", "loyd_status", "give_to_loyd", "move_task")
+OPERATOR_ONLY = ("project_admin", "give_to_loyd", "move_task")
 # hihi_rules.md (2026-12-27): Andrew wants every LLM that works with hihi to start the
 # same way, not only the Claude accounts where he pasted the rules by hand. MCP servers
 # hand clients an `instructions` text on connect; this file is that text. Clients may use
@@ -63,7 +66,7 @@ RULES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hihi_rule
 # and leaves them alone when nobody is there to ask (2026-12-27): a small model writing
 # unwatched into the memory every agent reads is how a wrong "fact" spreads.
 WRITES = ("create_project_memory", "create_project_note", "create_task", "log_handoff", "project_admin",
-          "give_to_loyd")
+          "give_to_loyd", "move_task")
 _PROTOCOL = "2024-11-05"
 
 
@@ -256,7 +259,7 @@ def _guarded(name, args, readonly):
     """Read-only tokens may leave notes, never a hard stop: a memory titled 'STOP: …' is
     read by every agent as an order to halt, which is an operator's call (red team 2026-11-20)."""
     if readonly and name in OPERATOR_ONLY:
-        what = {"give_to_loyd": "sets Loyd to work"}.get(name, "changes a project's status, client or place")
+        what = {"give_to_loyd": "sets Loyd to work", "move_task": "changes a task"}.get(name, "changes a project's status, client or place")
         return f"DENIED: {name} {what}, so it needs an operator token."
     if readonly and name == "create_project_memory" and str((args or {}).get("title") or "").strip().upper().startswith("STOP"):
         return "DENIED: a hard stop ('STOP: …' memory) needs an operator token. Save it as an ordinary memory, or ask an operator."
