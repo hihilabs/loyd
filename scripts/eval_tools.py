@@ -337,8 +337,8 @@ def run_case_loop(case, url, model, system, menu, timeout=120, max_iters=8):
     row["tool_ok"] = ("error" not in row and row["steps_done"] == len(steps)
                       and (bool(steps) or not row["calls"]))
     row["args_ok"] &= row["tool_ok"]
-    if row["got"] is None and row["calls"]:
-        row["got"] = row["calls"][-1]
+    if row["kind"] == "steps" and not row["tool_ok"] and row["got"] is None and "error" not in row:
+        row["stopped_early"] = steps[row["steps_done"]]["tool"]       # it answered instead of making this call
     if case.get("answer_has"):
         row["answer_ok"] = bool(row["tool_ok"] and agent.last_outcome == "final" and answer_ok(case, answer))
     return row
@@ -412,7 +412,10 @@ def render(report):
         for r in k["cases"]:
             got = r.get("error") or (f"{r['got']}({json.dumps(r['got_args'] or {})})" if r["got"] else "no tool call")
             at = f" at step {r['steps_done'] + 1}" if r["kind"] == "steps" else ""
-            if not r["tool_ok"]:
+            if r.get("stopped_early"):
+                out.append(f"  ✗ {r['id']} stopped after step {r['steps_done']}: answered without calling "
+                           f"{r['stopped_early']} (wanted {r['expected']})")
+            elif not r["tool_ok"]:
                 out.append(f"  ✗ {r['id']} wrong tool{at}: wanted {r['expected']}, got {got}")
             elif r["alt"]:                               # a fair alternative: counts for tool, not tool+args
                 out.append(f"  ~ {r['id']} accepted alternative: {r['got']} (wanted {r['expected']})")

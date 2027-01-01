@@ -116,12 +116,44 @@ Scored on qwen4 (Basalt), same code before and after except the wording.
   on every run. Kept because it does no harm; a better fix may be fewer overlapping
   container tools on the menu.
 - One multi-step case (hard-step-04, "port closed, then is the host up?") failed once in
-  three passes both before and after: after the port check it called the port tool again
-  with no arguments. Worth a guard (rung 3), not a wording change.
+  three passes both before and after. (First read as "it called the port tool again with
+  no arguments"; that was the report mislabelling it. See the next section.)
 - Counting fix found on the way: `--loop` used to keep a one-call case running after the
   right call, and the model then tried other tools; such cases now stop at the first
   call, so "extra calls" means multi-step cases only. (The 16 extra calls in the table
   above were counted the old way.)
+
+## Missing-arguments guard (rung 3, 2026-12-31)
+`tools.execute_tool` now refuses, before running anything, a call that leaves out an
+argument the tool's schema requires. Every tool and every caller (CLI, MCP, no-model)
+gets the same reply: it names every missing argument with its description, says nothing
+was run, and tells the model to call again or answer. Before this, kit tools answered
+with a terse `ERROR: netdiag.port.host: required` for the first one only, and some core
+tools ran anyway (`search_kb` with no query listed the shelves; `get_container_status`
+with no name said "no container matching ''").
+
+**What the measurement showed: nothing, because the failure it was built for does not
+happen.** Hard set through the loop on qwen4, four passes each:
+
+| | answer | calls missing arguments |
+|---|---|---|
+| without the guard | 11, 11, 11, 11 /11 | (not counted) |
+| with the guard | 10, 11, 10, 11 /11 | 0, 0, 0, 0 |
+
+- qwen4 made **no** call with missing arguments in 88 tasks. The earlier "it called
+  `netdiag_port({})`" was the eval report filling in the last tool the model had called;
+  the report now says what happened instead: *stopped after step 1: answered without
+  calling netdiag_ping*.
+- So the real failure on hard-step-04 is different: told "check the port; if it isn't
+  open, find out whether the host is up", the model sometimes answers as soon as the port
+  check says "closed" and never checks the host. It happened in 2 of 4 passes with the
+  guard and 0 of 4 without, and 1 of 3 each way the hour before: run-to-run noise, since
+  the guard never fired. Roughly one run in three overall.
+- The guard is kept for what it does on its own: no tool runs on an empty required
+  argument, and the reply is the same everywhere. It is a correctness fix, not a measured
+  gain for this model. Smaller models, which do drop arguments (see the 2026-12-05
+  scores), are where it should show; that is not measured yet.
+- Lesson for reading reports: a ✗ line names a call only if the model really made it.
 
 ## The tuning ladder (cheapest first)
 Each rung is tried only after the one before it has been measured.

@@ -405,7 +405,8 @@ def test_loop_mode_still_fails_what_really_failed(stub, hardset):
     assert (k["tool_ok"], k["answer_ok"]) == (0, 0)
     text = ev.render(r)
     assert "✗ none wrong tool: wanted (no tool), got ops_memory" in text
-    assert "✗ steps wrong tool at step 2" in text
+    assert ("✗ steps stopped after step 1: answered without calling ops_container_logs "
+            "(wanted ops_containers -> ops_container_logs)") in text           # not blamed on the last tool it did call
 
 
 def test_loop_mode_step_limit_is_not_an_answer(stub, hardset):
