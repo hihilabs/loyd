@@ -358,3 +358,84 @@ def test_a_set_with_meta_loads_its_kits_and_a_missing_set_is_an_error(stub, hard
     assert r["tools_in_menu"] == len(ev.kit_schemas(["ops"]))            # the meta line picked the kit
     with pytest.raises(ev.EvalError, match="no eval set nope"):
         ev.run("m", s.url, ["nope"], eval_dir=hardset)
+
+
+# ---- --loop: the same cases through Loyd's real agent loop ----
+
+def _seq(replies):
+    """A stub that answers each case's requests in order, whatever the messages look like."""
+    left = {task: list(r) for task, r in replies.items()}
+    return lambda body: left[body["messages"][1]["content"]].pop(0)
+
+
+def test_loop_mode_forgives_an_extra_call_and_uses_the_repeat_guard(stub, hardset):
+    s = stub(_seq({
+        "what is RAM?": [{"content": "RAM is working memory."}],
+        "which container restarts and why?": [
+            _native("ops_containers"),
+            _native("ops_memory"),                                       # a detour: not fatal in loop mode
+            _native("ops_container_logs", name="worker"),
+            _native("ops_container_logs", name="worker"),                # a repeat: the guard takes the tools away
+            {"content": "The worker restarts because it cannot reach Redis."}]}))
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset, loop=True)
+    k = r["kits"]["mix"]
+    assert r["mode"] == "loop"
+    assert (k["tool_ok"], k["args_ok"], k["answer_ok"], k["extra_calls"]) == (2, 2, 2, 1)
+    row = [c for c in k["cases"] if c["id"] == "steps"][0]
+    assert row["calls"] == ["ops_containers", "ops_memory", "ops_container_logs"]   # the repeat was served from cache
+    assert row["outcome"] == "final"
+    last = [q for q in s.requests if q["messages"][1]["content"].startswith("which")][-1]
+    assert last["tools"] == []                                           # the real repeat guard fired
+    text = ev.render(r)
+    assert "through Loyd's real loop" in text and "1 extra call(s)" in text and "✗" not in text
+    strict = ev.run("m", stub(_seq({
+        "what is RAM?": [{"content": "RAM is working memory."}],
+        "which container restarts and why?": [_native("ops_containers"), _native("ops_memory")]})).url,
+        ["mix"], core=False, eval_dir=hardset)
+    assert strict["kits"]["mix"]["tool_ok"] == 1                         # the same detour fails the strict run
+
+
+def test_loop_mode_still_fails_what_really_failed(stub, hardset):
+    s = stub(_seq({
+        "what is RAM?": [_native("ops_memory"), {"content": "You have 64 GB of memory."}],   # a tool for a chat question
+        "which container restarts and why?": [
+            _native("ops_containers"), {"content": "One of them is restarting."}]}))         # gave up after step 1
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset, loop=True)
+    k = r["kits"]["mix"]
+    assert (k["tool_ok"], k["answer_ok"]) == (0, 0)
+    text = ev.render(r)
+    assert "✗ none wrong tool: wanted (no tool), got ops_memory" in text
+    assert "✗ steps wrong tool at step 2" in text
+
+
+def test_loop_mode_step_limit_is_not_an_answer(stub, hardset):
+    calls = [_native("ops_containers"), _native("ops_container_logs", name="worker")]
+    wander = [_native("ops_disk_usage", path=f"/{i}") for i in range(5)]
+    s = stub(_seq({
+        "what is RAM?": [{"content": "memory"}],
+        "which container restarts and why?": calls + wander + [{"content": "worker cannot reach redis"}]}))
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset, loop=True)
+    row = [c for c in r["kits"]["mix"]["cases"] if c["id"] == "steps"][0]
+    assert row["tool_ok"] and row["outcome"] == "step_limit" and row["answer_ok"] is False
+    assert row["extra_calls"] == 5
+    assert "✗ steps ended as step_limit without a usable answer" in ev.render(r)
+
+
+def test_loop_mode_reports_wrong_args_and_dead_servers(stub, hardset):
+    s = stub(_seq({
+        "what is RAM?": [{"content": "memory"}],
+        "which container restarts and why?": [
+            _native("ops_containers"), _native("ops_container_logs", name="web"),
+            {"content": "worker cannot reach redis"}]}))
+    r = ev.run("m", s.url, ["mix"], core=False, eval_dir=hardset, loop=True)
+    k = r["kits"]["mix"]
+    assert (k["tool_ok"], k["args_ok"]) == (2, 1)
+    assert '✗ steps wrong args' in ev.render(r) and '"name": "web"' in ev.render(r)
+    dead = ev.run("m", "http://127.0.0.1:9", ["mix"], core=False, eval_dir=hardset, loop=True, timeout=2)
+    assert dead["total"]["errors"] == 2 and dead["total"]["tool_ok"] == 0
+
+
+def test_main_loop_flag(stub, capsys):
+    s = stub(lambda body: {"content": "memory"})
+    assert ev.main(["--model", "m", "--url", s.url, "--sets", "ops", "--no-core", "--loop"]) == 0
+    assert "through Loyd's real loop" in capsys.readouterr().out

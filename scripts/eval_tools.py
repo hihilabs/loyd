@@ -21,6 +21,13 @@ plus optional "answer_has": words the final answer must contain. Scores per set:
   answer  for cases with answer_has: finished with a text answer that contains them.
 Per-kit sets (ops, netdiag) are easy on purpose; evals/hard.jsonl has the ambiguous,
 no-tool and multi-step ones.
+
+Two ways to play a case. The default is strict: one reply per step, and any call that is
+not the expected one ends the case. --loop plays it through Loyd's real agent loop
+(loyd_core.LoydAgent) with the canned results as its executor, so the repeat guard and
+the step limit apply as they do in use: extra calls are counted, not fatal, and the
+answer is whatever the loop ends with. Strict says how clean the model is; loop says
+whether Loyd gets there.
 The menu is the evaluated kits' tools plus Loyd's core tools (run_shell, read_file, ...),
 because that is the menu Loyd really shows; --no-core measures the kits alone, and
 --max-tools N cuts the menu to N (the expected tool is always kept) to see what a smaller
@@ -41,7 +48,7 @@ import profiles  # noqa: E402
 profiles.apply()   # LOYD_PROFILE=pocket scores the menu that profile really shows
 
 import kits  # noqa: E402
-from loyd_core import _extract_call, build_system  # noqa: E402
+from loyd_core import LoydAgent, _extract_call, build_system  # noqa: E402
 
 EVAL_DIR = os.path.join(ROOT, "evals")
 
@@ -253,7 +260,65 @@ def run_case(case, url, model, system, menu, timeout=120):
     return row
 
 
-def run(model, url, set_names, core=True, max_tools=0, eval_dir=EVAL_DIR, kits_directory=None, timeout=120):
+WITHHELD = "(eval: this tool is not available in this exercise)"
+
+
+def run_case_loop(case, url, model, system, menu, timeout=120, max_iters=8):
+    """Play one case through Loyd's REAL agent loop (loyd_core.LoydAgent), with canned
+    results as the executor. Unlike run_case, an extra call does not end the case: the
+    loop's own guards (repeat guard, step limit) decide how it ends, as in real use.
+
+      tool_ok    every expected call was made, in order (other calls may come between);
+                 for a no-tool case: no call at all
+      args_ok    ...each with its must-have args
+      answer_ok  the loop ended with a final answer that holds the expected facts
+      extra_calls  calls that were not the next expected one (each got a "not available" reply)
+      outcome    how the loop ended: final | empty | step_limit | error"""
+    steps = case["steps"] if "steps" in case else ([case] if case.get("tool") else [])
+    row = {"id": case["id"], "task": case["task"], "kind": "steps" if "steps" in case else
+           ("no-tool" if case.get("tool") is None else "call"),
+           "expected": " -> ".join(_expected_tools(case)) or "(no tool)",
+           "got": None, "got_args": None, "tool_ok": True, "args_ok": True, "alt": False,
+           "steps_done": 0, "extra_calls": 0, "calls": []}
+
+    def execute(name, args):
+        row["calls"].append(name)
+        i = row["steps_done"]
+        if i < len(steps):
+            t_ok, a_ok = score(steps[i], name, args)
+            if t_ok:
+                row["steps_done"] += 1
+                row["args_ok"] &= a_ok
+                row["alt"] |= name != steps[i]["tool"]
+                if not a_ok:
+                    row["got"], row["got_args"] = name, args
+                return steps[i].get("result", WITHHELD)
+        row["extra_calls"] += 1
+        if row["got"] is None:                           # remember the first call that went astray
+            row["got"], row["got_args"] = name, args
+        return WITHHELD
+
+    agent = LoydAgent(model=model, ollama_url=url, tool_schemas=menu, execute=execute, system=system,
+                      max_iters=max_iters, timeout=timeout)
+    try:
+        answer = agent.run(case["task"])
+    except Exception as e:                               # noqa: BLE001 — one dead case is a miss, not a crash
+        answer, row["error"] = "", f"{type(e).__name__}: {e}"
+    row["outcome"] = agent.last_outcome
+    if agent.last_outcome == "error":
+        row.setdefault("error", answer)
+    row["tool_ok"] = ("error" not in row and row["steps_done"] == len(steps)
+                      and (bool(steps) or not row["calls"]))
+    row["args_ok"] &= row["tool_ok"]
+    if row["got"] is None and row["calls"]:
+        row["got"] = row["calls"][-1]
+    if case.get("answer_has"):
+        row["answer_ok"] = bool(row["tool_ok"] and agent.last_outcome == "final" and answer_ok(case, answer))
+    return row
+
+
+def run(model, url, set_names, core=True, max_tools=0, eval_dir=EVAL_DIR, kits_directory=None, timeout=120,
+        loop=False):
     """Run every case of the named eval sets. Returns {"model", "kits": {set: {...}}, "total": {...}}
     ("kits" because most sets are one kit's; a set's meta line can name several kits)."""
     paths = {name: os.path.join(eval_dir, f"{name}.jsonl") for name in set_names}
@@ -270,12 +335,14 @@ def run(model, url, set_names, core=True, max_tools=0, eval_dir=EVAL_DIR, kits_d
     gone = set(tools.MISSING_TOOLS)       # LOYD_HIDE_MISSING: score the menu this box really shows
     schemas = [s for s in schemas if s["function"]["name"] not in gone]
     known += [s for s in tools.ALL_SCHEMAS if s["function"]["name"] in gone - {k["function"]["name"] for k in known}]
-    report = {"model": model, "tools_in_menu": len(schemas), "max_tools": max_tools, "kits": {}, "skipped": 0}
+    report = {"model": model, "tools_in_menu": len(schemas), "max_tools": max_tools, "kits": {}, "skipped": 0,
+              "mode": "loop" if loop else "strict"}
+    play = run_case_loop if loop else run_case
     for name in set_names:
         every = load_evals(paths[name], known, strict_accept=False)
         cases = [c for c in every if not gone & set(_expected_tools(c))]
         report["skipped"] += len(every) - len(cases)
-        report["kits"][name] = _tally([run_case(c, url, model, system, menu_for(c, schemas, max_tools), timeout)
+        report["kits"][name] = _tally([play(c, url, model, system, menu_for(c, schemas, max_tools), timeout)
                                        for c in cases])
     report["total"] = _tally([r for k in report["kits"].values() for r in k["cases"]])
     del report["total"]["cases"]
@@ -291,6 +358,7 @@ def _tally(rows):
             "tool_acc": round(sum(r["tool_ok"] for r in rows) / n, 3) if n else 0.0,
             "args_acc": round(sum(r["args_ok"] and not r["alt"] for r in rows) / n, 3) if n else 0.0,
             "answer_n": len(answered), "answer_ok": sum(r["answer_ok"] for r in answered),
+            "extra_calls": sum(r.get("extra_calls", 0) for r in rows),
             "errors": sum(1 for r in rows if r.get("error"))}
 
 
@@ -299,13 +367,16 @@ def _line(label, k):
            f"tool+args {k['args_ok']}/{k['n']} ({k['args_acc']:.0%})")
     if k["answer_n"]:
         out += f"   answer {k['answer_ok']}/{k['answer_n']}"
+    if k.get("extra_calls"):
+        out += f"   {k['extra_calls']} extra call(s)"
     return out
 
 
 def render(report):
     out = [f"model {report['model']} · {report['tools_in_menu']} tools in the menu"
            + (f" (cut to {report['max_tools']})" if report["max_tools"] else "")
-           + (f" · {report['skipped']} cases skipped: their tool can't run here" if report.get("skipped") else "")]
+           + (f" · {report['skipped']} cases skipped: their tool can't run here" if report.get("skipped") else "")
+           + (" · through Loyd's real loop" if report.get("mode") == "loop" else "")]
     for name, k in report["kits"].items():
         out.append(_line(name, k))
         for r in k["cases"]:
@@ -318,7 +389,9 @@ def render(report):
             elif not r["args_ok"]:
                 out.append(f"  ✗ {r['id']} wrong args{at}: wanted {r['expected']}, got {got}")
             if r["tool_ok"] and r.get("answer_ok") is False:
-                why = f"called {r['extra_call']} instead of answering" if r.get("extra_call") else "answer missed the point"
+                why = (f"called {r['extra_call']} instead of answering" if r.get("extra_call")
+                       else f"ended as {r['outcome']} without a usable answer"
+                       if r.get("outcome") not in (None, "final") else "answer missed the point")
                 out.append(f"  ✗ {r['id']} {why}")
     t = report["total"]
     out.append(_line("total", t) + (f"   {t['errors']} call(s) failed" if t["errors"] else ""))
@@ -338,6 +411,9 @@ def main(argv=None):
     ap.add_argument("--no-core", action="store_true", help="menu = the kits' tools only")
     ap.add_argument("--max-tools", type=int, default=0, help="cut the menu to N tools (expected tool kept)")
     ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument("--loop", action="store_true",
+                    help="play each case through Loyd's real agent loop (repeat guard, step limit) "
+                         "instead of failing on the first extra call")
     ap.add_argument("--json", action="store_true", help="print the full report as JSON")
     ap.add_argument("--num-ctx", type=int, default=0, help="context window (default: LOYD_NUM_CTX, else 8192)")
     ap.add_argument("--think", choices=["on", "off", "default"], help="ask the model to think (default: LOYD_LLM_THINK)")
@@ -348,7 +424,8 @@ def main(argv=None):
         os.environ["LOYD_LLM_THINK"] = a.think
     names = [k.strip() for k in a.kits.split(",") if k.strip()] or available_kits()
     try:
-        report = run(a.model, a.url, names, core=not a.no_core, max_tools=a.max_tools, timeout=a.timeout)
+        report = run(a.model, a.url, names, core=not a.no_core, max_tools=a.max_tools, timeout=a.timeout,
+                     loop=a.loop)
     except (EvalError, kits.KitError, OSError) as e:
         print(f"eval_tools: {e}", file=sys.stderr)
         return 2
