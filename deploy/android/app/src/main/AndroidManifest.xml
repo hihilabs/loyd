@@ -57,6 +57,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="myhihi" android:host="link" />
             </intent-filter>
+            <!-- a texted invite to a locked board, from its join page (asks for a name first) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="myhihi" android:host="join" />
+            </intent-filter>
             <!-- the other place's Connect this phone, when a browser handled it (asks first) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

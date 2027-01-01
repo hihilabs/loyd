@@ -149,6 +149,16 @@ CREATE INDEX IF NOT EXISTS notes_task ON notes (task_id, id);
 """
 
 
+# Version 6 (2027-01-01): invites to a locked board, sent by text. The board's maker keeps the
+# secret on their phone; this file keeps only a hash of the part that lets a phone pair once, who
+# used it, and that phone's proof, which only the maker's phone can check.
+V6 = """
+CREATE TABLE IF NOT EXISTS board_invites (id TEXT PRIMARY KEY, board TEXT NOT NULL, inviter INTEGER NOT NULL,
+  digest TEXT NOT NULL UNIQUE, expires REAL NOT NULL, person INTEGER, proof TEXT, created REAL);
+CREATE INDEX IF NOT EXISTS board_invites_board ON board_invites (board);
+"""
+
+
 def _my_week_for_old_files(con, _sql):
     if con.execute("SELECT COUNT(*) FROM projects").fetchone()[0]:
         import myweek
@@ -164,6 +174,7 @@ STEPS = [
     (V3, _my_week_for_old_files, "the weekly report: numbers by day, written reports, the My week project"),
     (V4, None, "project rooms: which locked board is each project's room"),
     (V5, None, "notes on a task: a note can name the task it is about"),
+    (V6, None, "invites to a locked board, sent by text: a hash, who used it, their proof"),
 ]
 LATEST = len(STEPS)
 

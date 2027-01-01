@@ -143,7 +143,7 @@ def viewer(server):
 def test_nothing_under_api_answers_without_a_session(server):
     w = Window(server.server_port)
     for path in gui.GETS:
-        if path != "/healthz":
+        if path not in ("/healthz", "/api/app"):          # the app's version, for a friend's join page
             assert w.get(path)[0] == 401, path
     for path in gui.POSTS:
         if path != "/api/login":

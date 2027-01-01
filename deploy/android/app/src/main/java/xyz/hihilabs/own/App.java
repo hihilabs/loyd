@@ -63,9 +63,21 @@ final class App {
      * none; a new one gets the same person and keys as the first.
      */
     static Locked join(Context context, String server, String code, String label) throws Exception {
+        return join(context, server, l -> l.pair(server, code, label));
+    }
+
+    /** The same, by a texted invite: a new person on that Hi Hi, named by themselves. */
+    static Locked joinInvite(Context context, String server, String id, String secret, String fingerprint,
+                             String name, String label) throws Exception {
+        return join(context, server, l -> l.pairInvite(server, id, secret, fingerprint, name, label));
+    }
+
+    interface Pairing { void on(Locked l) throws Exception; }
+
+    private static Locked join(Context context, String server, Pairing pairing) throws Exception {
         Locked first = locked(context);
         if (!first.paired() || first.server().equals(server)) {
-            first.pair(server, code, label);
+            pairing.on(first);
             return first;
         }
         Locked there = null;
@@ -73,7 +85,7 @@ final class App {
         boolean fresh = there == null;
         String name = "locked-" + java.util.UUID.randomUUID().toString().substring(0, 8) + ".bin";
         if (fresh) there = new Locked(new Wire(), new Vault(context.getApplicationContext(), name));
-        there.pair(server, code, label);
+        pairing.on(there);
         if (first.ready()) there.adopt(first);
         if (fresh) {
             java.util.Set<String> names = new java.util.HashSet<>(servers(context).getStringSet("vaults", new java.util.HashSet<>()));
