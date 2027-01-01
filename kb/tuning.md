@@ -21,7 +21,16 @@ python3 scripts/eval_tools.py --model <ollama model>                 # every set
 python3 scripts/eval_tools.py --model <m> --sets hard                # the hard set only
 python3 scripts/eval_tools.py --model <m> --max-tools 8              # a smaller menu
 LOYD_PROFILE=pocket python3 scripts/eval_tools.py --model <m>        # a profile's real menu
+python3 scripts/eval_tools.py --model <m> --sets hard --loop         # through Loyd's real loop
 ```
+Two ways to play a case. **Strict** (the default) gives the model one reply per step and
+fails the case on the first call that isn't the expected one: it shows how clean a model
+is. **`--loop`** plays the case through `loyd_core.LoydAgent` itself, so the repeat guard
+and the step limit apply as they do in use: extra calls are counted instead of fatal,
+and the answer is whatever the loop ends with. It shows whether Loyd gets there. Run
+both and compare: a model that is poor in strict but fine in loop is being rescued by
+the guards.
+
 It runs no tools (multi-step tasks get canned results), so it is safe anywhere an ollama
 answers. Three scores: **tool** (right call, or correctly none), **tool+args** (and the
 right details), **answer** (finished with text that contains the expected facts).
@@ -51,6 +60,68 @@ check the final answer.
 | llama3.1:8b | 4.9 GB | 13/22 | 10/22 | 4/11 | 37 s |
 
 \* includes loading the model. Times are for the whole set on a 16 GB GPU, not a phone.
+
+## qwen4 on Basalt, strict and loop (2026-12-31)
+Tokyo7's local model is now `qwen4`, served by Basalt over the OpenAI-style API
+(`--api openai --url http://127.0.0.1:11436`). Full 28-tool menu, default settings.
+
+| set | mode | tool | tool+args | answer | extra calls | time |
+|---|---|---|---|---|---|---|
+| ops + netdiag (34) | strict | 33/34 | 33/34 | | | 11 s |
+| hard (22) | strict | 22/22 | 19/22 | 8/11 | | 16 s |
+| hard (22) | loop | 22/22 | 18/22 | 11/11 | 16 | 39 s |
+
+- **Through the real loop it gets every answer right.** The three strict "answer" misses
+  were all one more call before answering (`search_kb`, a second DNS check, a ping). In
+  the loop those calls are allowed, and the answers that follow are correct. So the strict
+  answer column does understate real use, as suspected on 2026-12-05.
+- **It is thorough, not lost.** 16 extra calls over 22 tasks: it double-checks before it
+  answers. That costs time (39 s against 16 s), not correctness. The "answer should follow
+  once the output names the cause" wording fix is aimed at exactly this.
+- **It is fast.** The hard set takes 16 s strict; the best Ollama models on 2026-12-05
+  took 78–128 s on the same card. It also knows when not to use a tool (6 of 6).
+- **One plain miss:** "why did the container called worker crash? look at its logs" got
+  `ops_containers` first (ops-15).
+- The tool+args gaps are accepted alternatives (a fair different first tool), not errors.
+- Not comparable line for line with the 2026-12-05 table: different server, and the
+  OpenAI path sends no fixed temperature. Re-score the older models in loop mode before
+  ranking them against this.
+
+## Wording fixes, measured (rung 2, 2026-12-31)
+Four small edits, all aimed at misses the models shared: `netdiag_dns_lookup` says when
+to pass `type`; `netdiag_triage` says to pass `service` when a site is named;
+`ops_container_logs` says to go straight there for a crashed container; and system-prompt
+rule 4 says to answer once a tool's output shows the cause instead of double-checking.
+Scored on qwen4 (Basalt), same code before and after except the wording.
+
+| measure | before | after |
+|---|---|---|
+| hard, strict: tool (2 passes) | 21, 22 /22 | 22, 22 /22 |
+| hard, strict: tool+args | 17, 18 /22 | 19, 19 /22 |
+| hard, strict: answer | **8, 8 /11** | **11, 11 /11** |
+| hard, loop: answer (3 passes) | 11, 10, 11 /11 | 11, 10, 11 /11 |
+| hard, loop: extra calls in multi-step cases | 4, 3, 3 | 0, 3, 1 |
+| easy sets, strict: tool | 33, 32 /34 | 32, 33 /34 |
+
+- **Proven: "answer once you know."** In strict mode the model used to make one more call
+  before answering on three tasks; now it answers at once, in both passes. Through the
+  loop the answers were already right, and it now wanders a little less (10 extra calls
+  before, 4 after, over three passes), though three passes is thin evidence for the size
+  of that.
+- **No drop anywhere.** The easy sets move between 32 and 33 from run to run before and
+  after alike: that is this model's noise (no fixed temperature on the OpenAI path), so
+  score any change at least twice.
+- **Not proven: the crashed-container wording.** One of the two "look at its logs" tasks
+  (ops-15 / ops-16) is still answered with the container list or `get_container_status`
+  on every run. Kept because it does no harm; a better fix may be fewer overlapping
+  container tools on the menu.
+- One multi-step case (hard-step-04, "port closed, then is the host up?") failed once in
+  three passes both before and after: after the port check it called the port tool again
+  with no arguments. Worth a guard (rung 3), not a wording change.
+- Counting fix found on the way: `--loop` used to keep a one-call case running after the
+  right call, and the model then tried other tools; such cases now stop at the first
+  call, so "extra calls" means multi-step cases only. (The 16 extra calls in the table
+  above were counted the old way.)
 
 ## The tuning ladder (cheapest first)
 Each rung is tried only after the one before it has been measured.
