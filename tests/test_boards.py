@@ -183,3 +183,25 @@ def test_files_count_against_the_makers_allowance(server, owner, monkeypatch):
     assert call(server, "POST", f"boards/{BOARD}/files", {"id": other, "size": 100, "chunks": 5}, maker)[0] == 400   # pieces too small
     assert call(server, "DELETE", f"boards/{BOARD}", headers=maker)[0] == 200
     assert boards._q("SELECT COUNT(*) n FROM board_files")[0]["n"] == 0
+
+
+def test_a_guest_sees_only_the_people_they_share_a_room_with(server, owner):
+    """Dexter, in by a link, must not learn who else the owner has let onto this Loyd."""
+    import time
+    maker, auth, digest = _maker(server, owner)
+    me = call(server, "GET", "me", headers=maker)[1]
+    call(server, "POST", f"boards/{BOARD}/invites", {"id": INVITE, "digest": digest}, maker)
+    friend = call(server, "POST", "pair", {"invite": INVITE, "auth": auth, "name": "Dexter"})[1]
+    # someone else the owner let in, to another room
+    other = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+    boards._q("INSERT INTO board_people (login, name, created) VALUES ('invite:' || ?, 'Geoff', ?)", (other, time.time()),
+              write=True)
+    fa = {"Authorization": "Bearer " + friend["token"]}
+    names = lambda h: [p["name"] for p in call(server, "GET", "people", headers=h)[1]["people"]]  # noqa: E731
+    assert names(fa) == [me["name"]]                                   # only whoever invited them
+    assert sorted(names(maker)) == ["Dexter", "Geoff"]                  # the owner still sees everyone
+    geoff = boards._one("SELECT id FROM board_people WHERE name='Geoff'")["id"]
+    boards._q("INSERT INTO board_members (board, person, created) VALUES (?,?,?)", (BOARD, geoff, time.time()), write=True)
+    boards._q("INSERT INTO board_members (board, person, created) VALUES (?,?,?)", (BOARD, friend["user"], time.time()),
+              write=True)
+    assert sorted(names(fa)) == sorted([me["name"], "Geoff"])          # now they share a room

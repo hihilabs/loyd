@@ -2,11 +2,12 @@
 // Loyd goes on the page as text, never as HTML: a note on a far project must not run here.
 'use strict';
 
-const LOGO = `   _   _ _   _   _ _
-  | | | (_) | | | (_)
-  | |_| |_  | |_| |_
-  |  _  | | |  _  | |
-  |_| |_|_| |_| |_|_|`;
+const LOGO = ` _                    _
+| |    ___  _   _  __| |
+| |   / _ \\| | | |/ _\` |
+| |__| (_) | |_| | (_| |
+|_____\\___/ \\__, |\\__,_|
+            |___/`;
 const $ = id => document.getElementById(id);
 const phone = matchMedia('(max-width: 760px)');
 
@@ -1970,6 +1971,7 @@ addEventListener('popstate', e => {
 // ── go ───────────────────────────────────────────────────────────────────────
 async function start() {
   me = await api('me' + q({ ahead: -new Date().getTimezoneOffset() }));
+  if (window.locked) window.locked.reach = me.reach || '';       // room invites use the address friends can open
   const kept = me.prefs || {};
   unfolded = new Set(kept.open || []); seen = kept.seen || ''; work = null; loadWork.told = false;
   $('signin').hidden = true; $('app').hidden = false;
@@ -2042,15 +2044,19 @@ function joinPage(hash) {
   $('app').hidden = true; $('signin').hidden = false;
   $('signin-form').hidden = true;
   const get = el('p', { class: 'hint' }, 'No app yet? Install the Loyd app, then open the link again.');
+  // The Loyd app is for Android; anywhere else the browser is the way in, so it goes first.
+  const android = /Android/i.test(navigator.userAgent);
+  const inBrowser = window.locked && el('button', { type: 'button', class: android ? null : 'go',
+    onclick: () => window.locked.joinHere(hash, $('signin')) }, android ? 'Join in this browser instead' : 'Join in this browser');
   const box = el('div', { class: 'pick' },
     el('p', {}, 'You\'re invited to a room on this Loyd. Rooms are sealed, so the keys stay on your own phone or ' +
       'browser; you pick the name people see.'),
-    el('a', { class: 'go button', href: link }, 'Open in the Loyd app'), get,
-    window.locked ? el('button', { type: 'button', onclick: () => window.locked.joinHere(hash, $('signin')) }, 'Join in this browser instead') : null);
+    ...(android ? [el('a', { class: 'go button', href: link }, 'Open in the Loyd app'), get, inBrowser]
+      : [inBrowser, el('a', { class: 'button', href: link }, 'Open in the Loyd app (Android)'), get]));
   $('signin').append(box);
   fetch('/api/app').then(r => r.ok ? r.json() : {}).then(r => {
     if (r.app && /^my-hihi-[0-9.]+\.apk$/.test(r.app.file)) get.replaceChildren('No app yet? ', el('a', { href: r.app.file, download: '' }, 'Get the Loyd app ' + r.app.version),
-      ', install it, then tap the link in your text again.');
+      ', install it, then open the invite link again.');
   }).catch(() => {});
 }
 

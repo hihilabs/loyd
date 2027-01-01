@@ -197,7 +197,7 @@ def invites_(me, pk, data, method):
     """The maker's open invites to a board: make one (a hash of its pairing part), or list them."""
     b = _board(me, pk)
     if b["owner"] != me:
-        raise Refused("only the person who made the board invites people", 403)
+        raise Refused("only the person who made the room invites people", 403)
     if method == "POST":
         iid = _uuid(data.get("id"), "id")
         digest = str(data.get("digest") or "")
@@ -221,7 +221,7 @@ def invite_(me, pk, iid, method):
     """Take an invite back (the maker), or it is done."""
     b = _board(me, pk)
     if b["owner"] != me:
-        raise Refused("only the person who made the board invites people", 403)
+        raise Refused("only the person who made the room invites people", 403)
     _q("DELETE FROM board_invites WHERE board=? AND id=?", (b["id"], _uuid(iid, "invite")), write=True)
     return {"ok": True}
 
@@ -286,7 +286,7 @@ def _board(me, pk):
     b = _one("SELECT b.* FROM locked_boards b JOIN board_members m ON m.board=b.id WHERE m.person=? AND b.id=?",
              (me, pk))
     if b is None:
-        raise Refused("no such board", 404)
+        raise Refused("no such room", 404)
     return b
 
 
@@ -323,10 +323,24 @@ def key_(me, data, _q_):
     return {"ok": True}
 
 
+def _guest(me):
+    """Someone who came in by an invite link, not a person this Loyd's owner signed in or let in by Tailscale."""
+    row = _one("SELECT login FROM board_people WHERE id=?", (me,))
+    return bool(row) and row["login"].startswith("invite:")
+
+
 def people_(me, _body, _q_):
+    """Everyone's public keys, for checking who wrote what. A guest sees only the people they share a room with
+    and whoever invited them: one friend of the owner never learns the names of the owner's other friends."""
     keys = _keys()
+    rows = _q("SELECT id, name FROM board_people ORDER BY name")
+    if _guest(me):
+        near = {r["person"] for r in _q("SELECT DISTINCT b.person FROM board_members a JOIN board_members b "
+                                        "ON a.board=b.board WHERE a.person=?", (me,))}
+        near |= {r["inviter"] for r in _q("SELECT inviter FROM board_invites WHERE person=?", (me,))}
+        rows = [p for p in rows if p["id"] in near]
     return {"people": [{"id": p["id"], "name": p["name"], "key": _key(keys.get(p["id"]))}
-                       for p in _q("SELECT id, name FROM board_people ORDER BY name") if p["id"] != me]}
+                       for p in rows if p["id"] != me]}
 
 
 def _envelope(con, data, board, epoch, to, sender):
@@ -344,12 +358,12 @@ def boards_(me, data, _q_, method="GET"):
     pk = _uuid(data.get("id"), "id")
     _person_id(me)
     if _one("SELECT COUNT(*) n FROM locked_boards WHERE owner=?", (me,))["n"] >= MAX_BOARDS:
-        raise Refused("too many boards")
+        raise Refused("too many rooms")
     name = _b64(data.get("name_data"), "name_data", most=2048)
 
     def go(con):
         if con.execute("SELECT 1 FROM locked_boards WHERE id=?", (pk,)).fetchone():
-            raise Refused("that board exists", 409)
+            raise Refused("that room exists", 409)
         con.execute("INSERT INTO locked_boards (id, owner, name_data, created) VALUES (?,?,?,?)",
                     (pk, me, name, time.time()))
         con.execute("INSERT INTO board_members (board, person, created) VALUES (?,?,?)", (pk, me, time.time()))
@@ -361,7 +375,7 @@ def boards_(me, data, _q_, method="GET"):
 def board_(me, pk, method):
     b = _board(me, pk)
     if b["owner"] != me:
-        raise Refused("only the person who made the board deletes it", 403)
+        raise Refused("only the person who made the room deletes it", 403)
 
     def go(con):
         for t in ("board_items", "board_envelopes", "board_members", "board_files", "board_file_chunks",
@@ -376,7 +390,7 @@ def members_(me, pk, data, method):
     b = _board(me, pk)
     if method == "POST":
         if b["owner"] != me:
-            raise Refused("only the person who made the board adds people", 403)
+            raise Refused("only the person who made the room adds people", 403)
         wanted = _int(data.get("user"), "user")
         if not _one("SELECT 1 FROM board_people WHERE id=?", (wanted,)):
             raise Refused("they have not paired a phone with this Loyd yet", 404)
@@ -394,13 +408,13 @@ def members_(me, pk, data, method):
 def member_(me, pk, user):
     b = _board(me, pk)
     if me not in (b["owner"], user):
-        raise Refused("only the person who made the board removes people", 403)
+        raise Refused("only the person who made the room removes people", 403)
     if user == b["owner"]:
-        raise Refused("the person who made the board stays; delete the board instead")
+        raise Refused("the person who made the room stays; delete the room instead")
 
     def go(con):
         if not con.execute("SELECT 1 FROM board_members WHERE board=? AND person=?", (b["id"], user)).fetchone():
-            raise Refused("not on this board", 404)
+            raise Refused("not in this room", 404)
         con.execute("DELETE FROM board_members WHERE board=? AND person=?", (b["id"], user))
         con.execute("DELETE FROM board_envelopes WHERE board=? AND person=?", (b["id"], user))
         con.execute("UPDATE locked_boards SET needs_rotation=1 WHERE id=?", (b["id"],))
@@ -424,7 +438,7 @@ def keys_(me, pk, data, method):
         b = con.execute("SELECT b.* FROM locked_boards b JOIN board_members m ON m.board=b.id "
                         "WHERE m.person=? AND b.id=?", (me, _uuid(pk, "board"))).fetchone()
         if b is None:
-            raise Refused("no such board", 404)
+            raise Refused("no such room", 404)
         b = dict(b)
         on = {r[0] for r in con.execute("SELECT person FROM board_members WHERE board=?", (b["id"],))}
         with_keys = {r[0] for r in con.execute("SELECT person FROM board_keys")} & on
@@ -437,7 +451,7 @@ def keys_(me, pk, data, method):
             if b["epoch"] not in mine:
                 raise Refused("you do not hold the current key", 403)
             if set(targets) != with_keys:
-                raise Refused("a new key is sealed to everyone on the board", 409)
+                raise Refused("a new key is sealed to everyone in the room", 409)
             b["epoch"] = epoch
             if data.get("name_data"):
                 con.execute("UPDATE locked_boards SET name_data=?, name_epoch=? WHERE id=?",
@@ -467,9 +481,9 @@ def _iso(t):
 
 def _writable(b, epoch):
     if b["needs_rotation"]:
-        raise Refused("someone left this board: make a new key first", 409)
+        raise Refused("someone left this room: make a new key first", 409)
     if epoch != b["epoch"]:
-        raise Refused("use the current board key", 409)
+        raise Refused("use the current room key", 409)
 
 
 def _room(con, owner, data, size=None):
@@ -480,7 +494,7 @@ def _room(con, owner, data, size=None):
     used += con.execute("SELECT COALESCE(SUM(f.size),0) FROM board_files f JOIN locked_boards b "
                         "ON b.id=f.board WHERE b.owner=?", (owner,)).fetchone()[0]
     if used + (len(data) if size is None else size) > MAX_OWNER_TOTAL:
-        raise Refused("the board is full", 413)
+        raise Refused("the room is full", 413)
 
 
 def _stamp(con, board):
@@ -492,7 +506,7 @@ def _locked(con, me, pk):
     b = con.execute("SELECT b.* FROM locked_boards b JOIN board_members m ON m.board=b.id "
                     "WHERE m.person=? AND b.id=?", (me, _uuid(pk, "board"))).fetchone()
     if b is None:
-        raise Refused("no such board", 404)
+        raise Refused("no such room", 404)
     return dict(b)
 
 
