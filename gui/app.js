@@ -652,6 +652,7 @@ const COMMANDS = {
     return write('create_project_memory', { title: a.slice(0, i).trim(), content: a.slice(i + 1).trim() }, a);
   }],
   find: ['<words>', 'Search what is written down', a => find(a)],
+  code: ['', 'Look through the files here, and what changed', () => canCode() ? openCode(cur) : row(cur, 'bad', 'No machine here is open to Loyd, or you are signed in read-only.')],
   check: ['', 'Disk, memory, graphics card and containers here', () => check()],
   tools: ['', 'List the tools Loyd has here', async () => {
     const s = cur;
@@ -1291,7 +1292,8 @@ function goBar(s, p) {
   const to = mode => { if (s !== cur) open(s.place, s.project ? { id: s.project, name: s.title } : null); if (mode && cur.mode !== mode) { cur.mode = mode; drawMode(); drawStatus(); } show('term'); if (!phone.matches) $('input').focus(); };
   return el('div', { class: 'quick go-on' },
     el('button', { type: 'button', class: 'go', onclick: () => to('loyd') }, 'Talk to Loyd'),
-    p.shell && !me.hosted && el('button', { type: 'button', onclick: () => to('sh') }, 'Shell'));
+    p.shell && !me.hosted && el('button', { type: 'button', onclick: () => to('sh') }, 'Shell'),
+    canCode() && (p.shell || s.project) && el('button', { type: 'button', onclick: () => openCode(s) }, 'Code'));
 }
 // Who else sees it, and what it runs on: the room, where its commands go, Loyd's model, your access.
 function resources(s, p) {
@@ -1889,6 +1891,7 @@ for (const b of $('views').children) b.addEventListener('click', () => show(b.da
 $('back').addEventListener('click', () => { input.blur(); show(backTo(document.body.dataset.view)); });
 addEventListener('popstate', e => {
   if ($('dialog').open) $('dialog').close();
+  if ($('codeview').open) $('codeview').close();
   show((e.state && e.state.view) || 'side', true);
 });
 
