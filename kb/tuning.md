@@ -61,6 +61,32 @@ check the final answer.
 
 \* includes loading the model. Times are for the whole set on a 16 GB GPU, not a phone.
 
+## qwen4 on Basalt, strict and loop (2026-12-31)
+Tokyo7's local model is now `qwen4`, served by Basalt over the OpenAI-style API
+(`--api openai --url http://127.0.0.1:11436`). Full 28-tool menu, default settings.
+
+| set | mode | tool | tool+args | answer | extra calls | time |
+|---|---|---|---|---|---|---|
+| ops + netdiag (34) | strict | 33/34 | 33/34 | | | 11 s |
+| hard (22) | strict | 22/22 | 19/22 | 8/11 | | 16 s |
+| hard (22) | loop | 22/22 | 18/22 | 11/11 | 16 | 39 s |
+
+- **Through the real loop it gets every answer right.** The three strict "answer" misses
+  were all one more call before answering (`search_kb`, a second DNS check, a ping). In
+  the loop those calls are allowed, and the answers that follow are correct. So the strict
+  answer column does understate real use, as suspected on 2026-12-05.
+- **It is thorough, not lost.** 16 extra calls over 22 tasks: it double-checks before it
+  answers. That costs time (39 s against 16 s), not correctness. The "answer should follow
+  once the output names the cause" wording fix is aimed at exactly this.
+- **It is fast.** The hard set takes 16 s strict; the best Ollama models on 2026-12-05
+  took 78–128 s on the same card. It also knows when not to use a tool (6 of 6).
+- **One plain miss:** "why did the container called worker crash? look at its logs" got
+  `ops_containers` first (ops-15).
+- The tool+args gaps are accepted alternatives (a fair different first tool), not errors.
+- Not comparable line for line with the 2026-12-05 table: different server, and the
+  OpenAI path sends no fixed temperature. Re-score the older models in loop mode before
+  ranking them against this.
+
 ## The tuning ladder (cheapest first)
 Each rung is tried only after the one before it has been measured.
 
