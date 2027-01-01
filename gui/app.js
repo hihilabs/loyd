@@ -1366,14 +1366,18 @@ async function drawTalk(s, p, view) {
   if (!got.rooms) return view.replaceChildren(el('p', { class: 'meta' }, `${p.name} doesn't keep rooms, so this project has no talk.`));
   if (!got.room || inApp || !window.locked) return view.replaceChildren(roomBlock(s) || el('p', { class: 'meta' }, 'No room here.'));
   view.replaceChildren(el('p', { class: 'meta' }, 'Opening the room…'));
+  let ready = false;
   try {
-    if (await window.locked.ready() && await window.locked.openIn(got.room.board, view)) return;
+    ready = await window.locked.ready();
+    if (ready && await window.locked.openIn(got.room.board, view)) return;
   } catch { /* falls through to the way in */ }
   if (!view.isConnected) return;
+  if (ready) return view.replaceChildren(el('p', {}, `This window holds your room keys, but can't open ${s.title}'s room yet.`),
+    el('p', { class: 'hint' }, 'If someone just let you in, check the room on your phone first, then come back to this tab.'));
   const keys = el('div', {});
   view.replaceChildren(el('p', {}, `${s.title} has a room, but this window doesn't hold your room keys yet.`),
     el('p', { class: 'hint' }, 'Open your rooms here once, with the recovery code from the Loyd app. Then the talk shows in this tab.'), keys);
-  if (window.lockedRooms) window.lockedRooms(keys);
+  if (window.lockedRooms) window.lockedRooms(keys, () => { if (view.isConnected) drawTalk(s, p, view); });
 }
 function drawDetail(wait) {
   const s = cur, box = $('detail'), p = places.get(s.place), i = s.info;
