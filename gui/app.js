@@ -1412,17 +1412,20 @@ $('add-phone').addEventListener('click', async () => {
 
 // ── the idea board ───────────────────────────────────────────────────────────
 const VERDICT = { worth: 'Worth doing', maybe: 'Maybe', weak: 'Weak' };
+// The desktop window's Ideas tab opens this page as /#ideas: the board is the whole page, and the
+// home for rooms, on this Loyd's own sign-in (no Hi Hi account).
+const ideasPage = location.hash === '#ideas';
 const STATE = { new: 'New', shelved: 'Shelved', used: 'Used', passed: 'Passed' };
 let openIdea = null, ideaTimer = 0;            // the idea on screen (null: the list)
 
 function board(...kids) {
   $('board').replaceChildren(...kids.filter(Boolean));
-  if (!$('board').open) $('board').showModal();
+  if (!$('board').open) { if (ideasPage) $('board').show(); else $('board').showModal(); }
 }
 const boardHead = (title, back) => el('div', { class: 'board-head' },
   back && el('button', { type: 'button', onclick: showIdeas }, 'Back'), el('h2', {}, title),
-  el('button', { type: 'button', onclick: () => $('board').close() }, 'Close'));
-$('board').addEventListener('close', () => { clearTimeout(ideaTimer); openIdea = null; });
+  !ideasPage && el('button', { type: 'button', onclick: () => $('board').close() }, 'Close'));
+$('board').addEventListener('close', () => { clearTimeout(ideaTimer); openIdea = null; if (ideasPage) showIdeas(); });
 
 // Share: in the My Hi Hi app it goes to a person or a locked board; elsewhere to the phone's share sheet.
 const inApp = / MyHiHi/.test(navigator.userAgent);
@@ -1461,7 +1464,7 @@ async function showIdeas() {
       el('span', { class: 'nm' }, i.title),
       el('span', { class: 'meta' }, [i.checking ? 'Checking' : VERDICT[i.verdict], STATE[i.status], i.due && 'Due'].filter(Boolean).join(' · ')))),
     !list.length && el('p', { class: 'meta' }, 'Nothing here yet. Drop the first one.'),
-    me.operator && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: pairPhone }, 'Pair a phone for locked boards')),
+    me.operator && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: pairPhone }, 'Pair a phone for rooms')),
     list.length > 0 && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: async e => {
       const button = e.currentTarget;
       try {
@@ -1469,7 +1472,23 @@ async function showIdeas() {
         for (const i of list) rows.push(await api('idea' + q({ id: i.id })));
         await shareIdeas(rows, true, button);
       } catch (x) { err.textContent = x.message; }
-    } }, 'Share the board')));
+    } }, 'Share all ideas')),
+    roomsBlock());
+}
+
+// Rooms (the word for shared places, binsky 2027-01-01; "boards" is dropped): where this Loyd's projects talk. Sealed on each phone, so until the window
+// can open them (gui/locked.js, window.lockedRooms) this lists what the server knows without a key.
+function roomsBlock() {
+  const box = el('section', { id: 'idea-rooms' }, el('h3', {}, 'Rooms'));
+  if (window.lockedRooms) { window.lockedRooms(box); return box; }
+  api('rooms').then(r => {
+    if (!r.rooms.length) return box.append(el('p', { class: 'meta' },
+      'No rooms yet. A room is a sealed place for one project, shared with the people you pick. Make one from the project in My Hi Hi on your phone.'));
+    box.append(...r.rooms.map(x => el('div', { class: 'card' }, el('b', {}, x.name || 'A project'),
+      el('p', { class: 'meta' }, [`${x.notes} note${x.notes === 1 ? '' : 's'}`, `${x.people} ${x.people === 1 ? 'person' : 'people'}`, x.last && `last ${x.last}`].filter(Boolean).join(' · ')))),
+      el('p', { class: 'meta' }, 'Sealed, so they open in My Hi Hi on your phone for now.'));
+  }).catch(x => box.append(el('p', { class: 'err' }, x.message)));
+  return box;
 }
 
 // My Hi Hi's locked boards can live on this Hi Hi: a code here, typed in the app.
@@ -1728,6 +1747,15 @@ async function start() {
   $('show-ideas').hidden = $('show-today').hidden = $('show-reminders').hidden = !me.ideas;
   $('show-memory').hidden = !(me.keeps && me.operator);
   $('show-log').hidden = !me.operator;
+  if (ideasPage) {                       // the window's Ideas tab: the board alone
+    $('app').hidden = true; document.body.classList.add('ideas-page');
+    places.clear();
+    for (const p of me.places) places.set(p.id, p);
+    if (places.get('local')) loadPlace(places.get('local'));         // Make a task needs its projects
+    if (me.ideas) showIdeas();
+    else board(boardHead('Ideas'), el('p', { class: 'meta' }, 'This Loyd keeps no ideas. Ideas need Loyd\'s own brain file on this box.'));
+    return;
+  }
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;
