@@ -105,8 +105,8 @@ public class ShareActivity extends Screen {
             return new Object[]{all, l.people()};
         }, got -> {
             if (got == null) {
-                say("To send it encrypted to someone, set up locked boards first.", 15);
-                button("Set up locked boards", () -> {
+                say("To send it encrypted to someone, set up rooms first.", 15);
+                button("Set up rooms", () -> {
                     startActivity(new Intent(this, BoardsActivity.class));
                     finish();
                 });
@@ -125,11 +125,11 @@ public class ShareActivity extends Screen {
                 startActivity(new Intent(this, BoardsActivity.class));
                 finish();
             });
-            say(whole ? "Or put them on a board" : "Or put it on a locked board", 18);
+            say(whole ? "Or put them in a room" : "Or put it in a room", 18);
             for (Locked.Board b : boards)
                 if (!b.needsKey) button(b.name, () -> send(l -> b.id, b.name, b.id));
-            if (whole) button("A new board for these", () -> send(
-                    l -> l.createBoard("Ideas " + LocalDate.now()), "a new board. Add people to it in Locked boards", null));
+            if (whole) button("A new room for these", () -> send(
+                    l -> l.createBoard("Ideas " + LocalDate.now()), "a new room. Add people to it in Rooms", null));
         });
     }
 

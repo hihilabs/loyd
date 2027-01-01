@@ -38,7 +38,7 @@ final class Rooms {
                     for (Map.Entry<String, Integer> e : unseen.entrySet()) {
                         int n = e.getValue();
                         if (n <= l.told(e.getKey())) continue;
-                        show(c, e.getKey(), names.getOrDefault(e.getKey(), "A locked board"), n);
+                        show(c, e.getKey(), names.getOrDefault(e.getKey(), "A room"), n);
                         l.told(e.getKey(), n);
                     }
                 }
