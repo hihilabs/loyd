@@ -40,14 +40,14 @@ Try: `docker compose exec loyd loyd "what projects do you know about?"`
 curl -fsSL https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/desktop/install.sh | bash
 ```
 
-This puts **Hi Hi** in your app grid (no sudo). Click it: the first time it checks Docker
+This puts **Loyd** in your app grid (no sudo). Click it: the first time it checks Docker
 (and NVIDIA's container toolkit, for an NVIDIA card) and offers to install what is missing (asking before every
 `sudo`), then starts Loyd. After that it opens a menu: talk to Loyd, ask one thing, how to
 connect, update, logs, stop, start.
 
 ## Graphics cards
 
-`gpu.sh` picks how the model reaches the card, and `up.sh` and the Hi Hi app write the
+`gpu.sh` picks how the model reaches the card, and `up.sh` and the Loyd app write the
 choice to `.env` (`LOYD_GPU`, `LOYD_GPU_NAME`, `COMPOSE_FILE`):
 
 | Card | How | Compose file | Needs on the host |
@@ -60,22 +60,22 @@ choice to `.env` (`LOYD_GPU`, `LOYD_GPU_NAME`, `COMPOSE_FILE`):
 
 With `compose.gpu.yml`, a systemd reload (Ubuntu updates do one) can take the card away from a
 running container, and the model then falls back to the CPU: Stop and Start Loyd to get it back.
-`compose.cdi.yml` avoids that. An older install moves to it on Update in the Hi Hi app.
+`compose.cdi.yml` avoids that. An older install moves to it on Update in the Loyd app.
 
-Force a choice with `LOYD_GPU=cpu|nvidia|amd|vulkan ./up.sh` on a new install. In the Hi Hi
+Force a choice with `LOYD_GPU=cpu|nvidia|amd|vulkan ./up.sh` on a new install. In the Loyd
 app, Update (pick 4) looks again and offers a card that became usable (say ROCm was
 installed). Two cards on one box? Pick the Vulkan one by number with
 `GGML_VK_VISIBLE_DEVICES` in `compose.vulkan.yml`. Fedora and other SELinux systems may need
 `sudo setsebool container_use_devices=1` for AMD. A Proxmox VM needs the card passed through
 to it first.
 
-On Windows, Docker Desktop lends containers NVIDIA cards only, so the Hi Hi app runs the
+On Windows, Docker Desktop lends containers NVIDIA cards only, so the Loyd app runs the
 model in Ollama for Windows for an AMD Radeon or Intel Arc card (it offers to install it)
 and points Loyd at `http://host.docker.internal:11434`.
 
 ## The window, on this computer and your phone
 
-`hihi-window` (or the **Hi Hi Window** icon) opens it signed in, as an app of its own
+`hihi-window` (or the **Loyd Window** icon) opens it signed in, as an app of its own
 (`deploy/desktop/hihi-app`: GTK and WebKitGTK, which Ubuntu desktops normally have). Where
 those are missing it opens in a browser and says what to install; `HIHI_BROWSER=1` always
 uses the browser. Without a desktop:
@@ -194,7 +194,7 @@ passes on only these few actions (`hihi-synth check` says if it works).
 
 Make a read-only copy of the projects you choose and send them the file. It opens in any
 browser. They never connect to this box, so they use none of its model, shell or disk, and
-they can change nothing. In the Hi Hi app pick `a`. By hand, in this folder:
+they can change nothing. In the Loyd app pick `a`. By hand, in this folder:
 
 ```bash
 docker compose exec -T loyd python share.py --list
@@ -274,7 +274,7 @@ the box shows up among Hi Hi's machines. He keeps his own memory and his own mod
 1. In Hi Hi, add this machine as a worker. Hi Hi shows a config block once. Hi Hi's own
    machines: Workers, add a machine (any work, Loyd's chats too). A friend's machine: Your
    access, Lend my GPU (only the shared work of the project it is lent to).
-2. In the Hi Hi app pick **Join the Hi Hi hive** and give it `WORKER_NAME` and
+2. In the Loyd app pick **Join the Hi Hi hive** and give it `WORKER_NAME` and
    `HIHI_WORKER_KEY` from that block. Without the app, put these in `.env` and run
    `docker compose up -d`:
    ```
@@ -301,11 +301,11 @@ data/export.json` writes what he learned on his own as JSON.
 
 Everything he knows is `data/brain.db`. The file carries a version number, and a newer Loyd
 moves it on one step at a time, each step all or nothing. Before any step, and before every
-update from the Hi Hi menu, a checked copy goes to `data/backups/` (the newest 10 of each kind
+update from the Loyd menu, a checked copy goes to `data/backups/` (the newest 10 of each kind
 are kept). If an update ever fails half way, the file is as it was and the copy is there too.
 A file made by a newer Loyd is never touched by an older one: he says so instead.
 
-In the Hi Hi window, **Memory** (operators only) shows what is in it and the backups, and has
+In the Loyd window, **Memory** (operators only) shows what is in it and the backups, and has
 two buttons. **Export** downloads a checked copy: keep one on another device, because
 `data/backups` is on the same disk. **Restore** puts back a backup from the list or a file
 you choose (from an export, or another computer). The file is checked first, and what is
@@ -325,7 +325,7 @@ the same.
 
 ## Day to day
 
-- Stop: `docker compose down`. Update: `git pull && docker compose up -d --build` (the Hi Hi
+- Stop: `docker compose down`. Update: `git pull && docker compose up -d --build` (the Loyd
   menu's Update backs up his memory first; by hand, run the backup line below before `git pull`).
 - Back up: copy `data/`. That is everything he knows.
 - Start his memory over: stop, move `data/brain.db` away, start. `LOYD_BRAIN_SEED=off`

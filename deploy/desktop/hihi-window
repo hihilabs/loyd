@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Hi Hi Window: opens your projects, a terminal and Loyd in a window. (2026-12-26)
+# Loyd Window: opens your projects, a terminal and Loyd in a window. (2026-12-26)
 #   hihi-window          open it, signed in: as its own app, or in a browser if this computer
 #                        lacks the parts for that (HIHI_BROWSER=1 always uses the browser)
 #   hihi-window phone    put it on your phone, through Tailscale
 #   hihi-window alerts   Hi Hi's reminders as notifications here (`alerts off` to stop)
 #   hihi-window code     print a one-time sign-in code
-# Loyd has to be set up first (click Hi Hi once). HIHI_HOME as in `hihi`.
+# Loyd has to be set up first (click Loyd once). HIHI_HOME as in `hihi`.
 set -u
 HIHI_HOME="${HIHI_HOME:-$HOME/.local/share/hihi}"
 STACK="$HIHI_HOME/loyd/deploy/standalone"
@@ -15,8 +15,8 @@ say() { printf '\033[36m▸\033[0m %s\n' "$*"; }
 die() {
   printf '\033[31m✗\033[0m %s\n' "$*" >&2
   if [ ! -t 2 ]; then
-    if command -v zenity >/dev/null 2>&1; then zenity --error --title="Hi Hi" --text="$*" 2>/dev/null
-    elif command -v notify-send >/dev/null 2>&1; then notify-send -i hihi "Hi Hi" "$*"; fi
+    if command -v zenity >/dev/null 2>&1; then zenity --error --title="Loyd" --text="$*" 2>/dev/null
+    elif command -v notify-send >/dev/null 2>&1; then notify-send -i hihi "Loyd" "$*"; fi
   fi
   exit 1
 }
@@ -58,10 +58,10 @@ synth() {
 }
 
 ready() {
-  command -v docker >/dev/null 2>&1 && [ -f "$STACK/.env" ] || die "Loyd isn't set up yet. Click Hi Hi first, then come back."
+  command -v docker >/dev/null 2>&1 && [ -f "$STACK/.env" ] || die "Loyd isn't set up yet. Click Loyd first, then come back."
   local_docker
-  docker info >/dev/null 2>&1 || die "Docker isn't answering for your user. Click Hi Hi: it sorts that out."
-  dc config --services 2>/dev/null | grep -qx gui || die "This Loyd is older than the window. Click Hi Hi and pick 4 (Update), then come back."
+  docker info >/dev/null 2>&1 || die "Docker isn't answering for your user. Click Loyd: it sorts that out."
+  dc config --services 2>/dev/null | grep -qx gui || die "This Loyd is older than the window. Click Loyd and pick 4 (Update), then come back."
   PORT="$(env_get LOYD_GUI_PORT)"; PORT="${PORT:-8849}"
   helpers
   synth
@@ -69,14 +69,14 @@ ready() {
     local p="$PORT"; while taken "$p"; do p=$((p + 1)); done
     [ "$p" = "$PORT" ] || { env_set LOYD_GUI_PORT "$p"; PORT="$p"; }
     say "Starting the window…"
-    if running loyd; then dc up -d gui; else dc up -d; fi >/dev/null 2>&1 || die "The window didn't start. Click Hi Hi and pick 5 to see why."
+    if running loyd; then dc up -d gui; else dc up -d; fi >/dev/null 2>&1 || die "The window didn't start. Click Loyd and pick 5 to see why."
   fi
   local i
   for i in $(seq 1 40); do
     curl -fsS -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && return 0
     sleep 0.5
   done
-  die "The window isn't answering on port $PORT. Click Hi Hi and pick 5 to see why."
+  die "The window isn't answering on port $PORT. Click Loyd and pick 5 to see why."
 }
 code() { dc exec -T gui python gui.py code || die "Couldn't make a sign-in code."; }
 
@@ -104,7 +104,7 @@ phone() {
   name="$(tailscale status --json 2>/dev/null | sed -n 's/^ *"DNSName": "\([^"]*[^".]\)\.\{0,1\}",*$/\1/p' | head -1)"
   [ -n "$name" ] || die "Tailscale is installed but not signed in. Run: sudo tailscale up"
   if ! tailscale serve status 2>/dev/null | grep -qF "http://127.0.0.1:$PORT"; then
-    echo "This lets your own Tailscale devices open Hi Hi at https://$name:8849"
+    echo "This lets your own Tailscale devices open Loyd at https://$name:8849"
     echo "Nobody else can reach it, and signing in still needs a code."
     local a; read -r -p "Turn that on? [y/N] " a </dev/tty
     [[ "$a" =~ ^[Yy] ]] || exit 0
@@ -121,7 +121,7 @@ phone() {
 # Reminders come from hihilabs.xyz, not from the local Loyd, so none of Loyd has to be running.
 alerts() {
   local a; a="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/hihi-alerts"
-  [ -x "$a" ] || die "This Hi Hi is older than its reminders. Click Hi Hi and pick 4 (Update), then come back."
+  [ -x "$a" ] || die "This Loyd is older than its reminders. Click Loyd and pick 4 (Update), then come back."
   "$a" "${1:-setup}"
 }
 

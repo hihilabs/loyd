@@ -9,7 +9,7 @@ Bedrock 3, "data that survives updates": a friend's whole life with Loyd is in b
   * Before a step runs on a file that holds anything, the file is copied to backups/ beside it
     and the copy is checked. No good copy, no update.
   * A file made by a newer Loyd is left alone. This one says so and stops, rather than guess.
-  * backup, restore and check, from the command line (localbrain.py) or the Hi Hi window
+  * backup, restore and check, from the command line (localbrain.py) or the Loyd window
     (Memory: Export and Restore). A restore checks the file first and backs up what is there.
 
 Changing the file's shape (a new table, a new column): never edit a step that has shipped.

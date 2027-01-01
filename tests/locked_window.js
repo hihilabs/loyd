@@ -1,5 +1,5 @@
 // The window's side of locked boards (gui/locked.js), run by Node against a real board server with the
-// phone's side (deploy/android/check Check desktop) playing My Hi Hi. Also checks the test vectors.
+// phone's side (deploy/android/check Check desktop) playing the Loyd app. Also checks the test vectors.
 //   node tests/locked_window.js <vectors.json>        the vectors and the room layout only (pytest runs this)
 //   node tests/locked_window.js <vectors.json> <server> <browser pairing code> <java command...>
 const fs = require('fs');

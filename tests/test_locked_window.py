@@ -1,4 +1,4 @@
-"""Rooms in the Hi Hi window (gui/locked.js): its crypto against the boards' test vectors
+"""Rooms in the Loyd window (gui/locked.js): its crypto against the boards' test vectors
 (tests/locked-vectors.json, copied from hihi.labs apps/ideas), and its room layout. The whole
 round trip with the phone's code runs by hand: see tests/locked_window.js."""
 import os

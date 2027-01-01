@@ -1,8 +1,8 @@
-// Locked boards (rooms) in the Hi Hi window: this browser joins as one more device of yours.
+// Locked boards (rooms) in the Loyd window: this browser joins as one more device of yours.
 //
 // The boards are sealed end to end (hihi.labs apps/ideas/LOCKED_BOARDS.md): only devices holding the
-// person's keys can read them. My Hi Hi on the phone makes those keys; this page takes the same keys
-// from the recovery copy on this Hi Hi, opened with the recovery code that was shown once on the
+// person's keys can read them. Loyd on the phone makes those keys; this page takes the same keys
+// from the recovery copy on this Loyd, opened with the recovery code that was shown once on the
 // phone. The code is never kept. The keys stay in this browser's own storage as keys it can use
 // but not hand out (WebCrypto, not extractable), and "Forget this browser" wipes them.
 //
@@ -205,7 +205,7 @@
 
   // ── the device ─────────────────────────────────────────────────────────
   const L = {
-    base: '',                 // '' = this Hi Hi; the checks point it at a test server
+    base: '',                 // '' = this Loyd; the checks point it at a test server
     store: typeof indexedDB === 'undefined' ? null : idb,
     dev: null,                // {token, user, person, enc: CryptoKey, encPublic, signPublic, verified}
     cache: new Map(),         // board id -> {keys: {epoch: bytes}, items: Map, cursor}
@@ -219,7 +219,7 @@
       let r;
       try {
         r = await fetch(this.base + 'ideas/api/' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-      } catch { throw new Refused("Can't reach this Hi Hi.", 0); }
+      } catch { throw new Refused("Can't reach this Loyd.", 0); }
       let got = {};
       try { got = await r.json(); } catch { /* not JSON */ }
       if (!r.ok) throw new Refused(got.error || 'That went wrong (' + r.status + ').', r.status);
@@ -231,7 +231,7 @@
       return this.dev;
     },
 
-    /** True when this browser holds your keys and this Hi Hi still agrees they are yours. */
+    /** True when this browser holds your keys and this Loyd still agrees they are yours. */
     async ready() {
       try {
         if (!await this.load()) return false;
@@ -250,18 +250,18 @@
       const saved = this.dev;
       this.dev = null;
       try {
-        const r = await this.api('POST', 'pair', { code, label: label || 'Hi Hi window' });
+        const r = await this.api('POST', 'pair', { code, label: label || 'Loyd window' });
         this.dev = { token: r.token, user: r.user };
       } catch (e) { this.dev = saved; throw e; }
     },
 
-    /** Step two: your keys, from the recovery copy on this Hi Hi and the code the phone showed once. */
+    /** Step two: your keys, from the recovery copy on this Loyd and the code the phone showed once. */
     async restore(typed) {
       const code = unbase32(typed);
       if (!code) throw new Refused('A recovery code is 32 letters and numbers.', 400);
       const me = await this.api('GET', 'me');
       if (!me.key || !me.recovery_blob)
-        throw new Refused('Set up rooms in My Hi Hi on your phone first: this Hi Hi has no keys for you yet.', 409);
+        throw new Refused('Set up rooms in the Loyd app on your phone first: this Loyd has no keys for you yet.', 409);
       const rk = await hkdf(code, V, 'recovery', 32);
       let secret;
       try {
@@ -273,7 +273,7 @@
       const probe = utf8(V + '|browser-check|' + me.person);
       const signed = new Uint8Array(await subtle.sign({ name: 'Ed25519' }, signPriv, probe));
       if (!await encMatches(encPriv, encPublic) || !await verify(signPublic, signed, probe))
-        throw new Refused("This Hi Hi's copy of your keys doesn't match your recovery copy. Don't use it for rooms.", 409);
+        throw new Refused("This Loyd's copy of your keys doesn't match your recovery copy. Don't use it for rooms.", 409);
       this.dev = { ...this.dev, person: me.person, enc: encPriv, encPublic, signPublic, verified: secret.verified || {},
         sign: await privateKey('Ed25519', unb64(secret.sign), ['sign']),
         rk: await subtle.importKey('raw', rk, 'AES-GCM', false, ['encrypt', 'decrypt']), invites: {} };
@@ -284,8 +284,8 @@
     async save() { if (this.store) await this.store.set(this.dev); },
 
     /**
-     * A new person, made in this browser (someone joining with no My Hi Hi): keys, a recovery copy on
-     * this Hi Hi, and the recovery code, returned once to show and never kept.
+     * A new person, made in this browser (someone joining with no Loyd app): keys, a recovery copy on
+     * this Loyd, and the recovery code, returned once to show and never kept.
      */
     async newIdentity() {
       const e = await subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
@@ -441,12 +441,12 @@
       return code;
     },
 
-    /** The whole set-up from the window: it asks this Hi Hi for a pairing code (you are signed in). */
+    /** The whole set-up from the window: it asks this Loyd for a pairing code (you are signed in). */
     async connect(recoveryCode) {
       const r = await fetch(this.base + 'api/boards/code', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: '{}' });
       const got = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Refused(got.error || "This Hi Hi didn't give a pairing code.", r.status);
-      await this.pair(got.code, 'Hi Hi window');
+      if (!r.ok) throw new Refused(got.error || "This Loyd didn't give a pairing code.", r.status);
+      await this.pair(got.code, 'Loyd window');
       try {
         await this.restore(recoveryCode);
       } catch (e) {
@@ -501,7 +501,7 @@
       return this.cache.get(board);
     },
 
-    /** Your boards on this Hi Hi, with their names opened where this browser has the key. */
+    /** Your boards on this Loyd, with their names opened where this browser has the key. */
     async boards() {
       await this.load();
       await this.loadPeople();
@@ -684,7 +684,7 @@
         el('button', { type: 'button', disabled: !b.readable, onclick: () => openRoom(b.id, b.name) }, b.name),
         b.waiting ? el('span', { class: 'locked-hint' }, ' · check ' + b.waiting + ' on your phone first') : null)))
         : el('p', { class: 'locked-hint' }, L.dev.guest ? 'You’re in once the person who invited you next opens their rooms. ' +
-          'Check back here then.' : 'No rooms on this Hi Hi yet.'),
+          'Check back here then.' : 'No rooms on this Loyd yet.'),
       el('p', {}, L.dev.guest ? null : make, ' ', el('button', { type: 'button', onclick: () => mount(where) }, 'Refresh'), ' ',
         el('button', { type: 'button', onclick: async () => { if (confirm(L.dev.guest ? 'Forget your keys in this browser? Only your recovery code brings them back.' : 'Forget your keys in this browser? Your phone keeps them.')) { await L.forget(); mount(where); } } },
           'Forget this browser')));
@@ -717,9 +717,9 @@
   function inviteByEmail(board, name) {
     const shareKey = 'hihi-tailscale-share';
     const d = ask('Invite to ' + name, 'You get an email draft in your own mail app, with a link that works once, for a week. ' +
-      'They open it, say their name and make keys in their browser (or in My Hi Hi). They get in the next time you open ' +
-      'your rooms here. To reach this Hi Hi they need Tailscale: add your share link once (Tailscale admin page, Machines, ' +
-      'this Hi Hi, Share, a reusable link).',
+      'They open it, say their name and make keys in their browser (or in the Loyd app). They get in the next time you open ' +
+      'your rooms here. To reach this Loyd they need Tailscale: add your share link once (Tailscale admin page, Machines, ' +
+      'this Loyd, Share, a reusable link).',
       [{ label: 'Their email (you can leave it empty)', attrs: { type: 'email', placeholder: 'friend@example.com' } },
         { label: 'Tailscale share link (optional)', attrs: { type: 'url', placeholder: 'https://login.tailscale.com/admin/invite/…', value: localStorage.getItem(shareKey) || '' } }],
       async (to, share) => {
@@ -728,7 +728,7 @@
         localStorage.setItem(shareKey, share);
         const link = await L.invite(board);
         const body = 'Join my room "' + name + '" on Loyd. It is sealed, so only the people in it can read it.\n\n' +
-          (share ? '1. Get onto my Hi Hi with Tailscale: ' + share + '\n2. ' : '') + 'Open this link: ' + link +
+          (share ? '1. Get onto my Loyd with Tailscale: ' + share + '\n2. ' : '') + 'Open this link: ' + link +
           '\n\nThe link works once, for a week.';
         const mail = 'mailto:' + encodeURIComponent(to.trim()) + '?subject=' + encodeURIComponent('Join my room: ' + name) +
           '&body=' + encodeURIComponent(body);
@@ -760,8 +760,8 @@
 
   /** The join page's "Join in this browser": a name, keys made here, the recovery code shown once. */
   function joinHere(hash, where) {
-    ask('Join the room', 'You join as a new person on this Hi Hi, with keys made in this browser. Nobody else, not even ' +
-      'this Hi Hi, can read the room.', [{ label: 'What should people call you?', attrs: { required: true, maxlength: 60, autocapitalize: 'words' } }],
+    ask('Join the room', 'You join as a new person on this Loyd, with keys made in this browser. Nobody else, not even ' +
+      'this Loyd, can read the room.', [{ label: 'What should people call you?', attrs: { required: true, maxlength: 60, autocapitalize: 'words' } }],
     async (name, d) => {
       const code = await L.join(hash.get('j'), hash.get('k'), hash.get('f'), name);
       L.dev.guest = true;
@@ -769,13 +769,13 @@
       d.querySelector('form').replaceChildren(el('h2', {}, 'Your recovery code'),
         el('p', { class: 'locked-code' }, code),
         el('p', { class: 'locked-hint' }, 'Write it down somewhere safe. This browser holds your keys; if you clear it, or move to ' +
-          'My Hi Hi later, the person who runs this Hi Hi can pair the new one and this code brings your keys across. It isn’t kept anywhere.'),
+          'the Loyd app later, the person who runs this Loyd can pair the new one and this code brings your keys across. It isn’t kept anywhere.'),
         el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); guestPage(where); } }, 'I have written it down')));
       return false;
     });
   }
 
-  /** Someone with no Hi Hi account of their own, only rooms: their rooms, and nothing else of this Hi Hi. */
+  /** Someone with no sign-in of their own, only rooms: their rooms, and nothing else of this Loyd. */
   function guestPage(where) {
     const box = el('section', { class: 'locked-guest' }, el('h2', {}, 'Your rooms'));
     const list = el('div');
@@ -796,8 +796,8 @@
       } catch (x) { err.textContent = x.message; }
     } },
     el('h2', {}, 'Open my rooms here'),
-    el('p', { class: 'locked-hint' }, 'Type the recovery code My Hi Hi showed you when you first set up rooms. It opens the copy ' +
-      'of your keys kept on this Hi Hi. The code isn’t kept; the keys stay in this browser until you forget it.'),
+    el('p', { class: 'locked-hint' }, 'Type the recovery code the Loyd app showed you when you first set up rooms. It opens the copy ' +
+      'of your keys kept on this Loyd. The code isn’t kept; the keys stay in this browser until you forget it.'),
     el('label', {}, 'Recovery code', code), err,
     el('p', {}, el('button', { class: 'go' }, 'Open'), ' ', el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Cancel'))));
     document.body.append(d);
@@ -888,7 +888,7 @@
 
   L.mount = mount;
   L.joinHere = joinHere;
-  /** For the page before sign-in: someone with only rooms on this Hi Hi sees them instead of a sign-in form. */
+  /** For the page before sign-in: someone with only rooms on this Loyd sees them instead of a sign-in form. */
   globalThis.lockedGuest = async where => {
     if (!await L.ready() || !L.dev.guest) return false;
     guestPage(where);

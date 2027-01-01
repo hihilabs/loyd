@@ -9,7 +9,7 @@ import android.widget.Toast;
 
 /**
  * Jot a thought from the quick-settings tile or the app's long-press menu. "Keep in my ideas" goes to
- * your own Hi Hi, and waits on the phone while it can't be reached; "Send" picks a person or a locked
+ * your own Loyd, and waits on the phone while it can't be reached; "Send" picks a person or a locked
  * board, the same as sharing from another app.
  */
 public class QuickIdeaActivity extends Screen {

@@ -1,4 +1,4 @@
-# Added by up.sh / the Hi Hi app for an Intel Arc card, or an AMD card without AMD's ROCm
+# Added by up.sh / the Loyd app for an Intel Arc card, or an AMD card without AMD's ROCm
 # driver. Ollama's regular image runs the model through Vulkan when it can see the card.
 # Two cards on one box (built-in graphics plus a card)? Pick the card by its number:
 #   environment: { GGML_VK_VISIBLE_DEVICES: "1" }

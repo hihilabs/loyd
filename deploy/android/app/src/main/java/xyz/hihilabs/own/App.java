@@ -19,7 +19,7 @@ final class App {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Locked locked;
 
-    private static java.util.List<Locked> more;            // boards on other Hi His, beside the first one
+    private static java.util.List<Locked> more;            // boards on other Loyds, beside the first one
 
     /** The phone's first board server. Call only from inside run(). */
     static Locked locked(Context context) throws Exception {
@@ -66,7 +66,7 @@ final class App {
         return join(context, server, l -> l.pair(server, code, label));
     }
 
-    /** The same, by a texted invite: a new person on that Hi Hi, named by themselves. */
+    /** The same, by a texted invite: a new person on that Loyd, named by themselves. */
     static Locked joinInvite(Context context, String server, String id, String secret, String fingerprint,
                              String name, String label) throws Exception {
         return join(context, server, l -> l.pairInvite(server, id, secret, fingerprint, name, label));

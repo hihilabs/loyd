@@ -1,13 +1,13 @@
 # How to: a Loyd of your own
 
-Loyd is Hi Hi's assistant. This puts a Loyd on your own computer: his own memory, his own
+Loyd is what runs on your own devices. This puts a Loyd on your own computer: his own memory, his own
 local model, a menu to talk to him, and the option to join the Hi Hi hive. No Hi Hi
 account, cloud model or API key is needed to start.
 
 ## What you need
 
 - **Linux** (Ubuntu desktop, any Linux box, a Proxmox VM) or **Windows 10/11**.
-- **Docker**: Docker Engine on Linux, Docker Desktop on Windows. The Hi Hi app offers to
+- **Docker**: Docker Engine on Linux, Docker Desktop on Windows. The Loyd app offers to
   install it.
 - **A graphics card is optional:** NVIDIA, AMD Radeon or Intel Arc. With one, answers take
   seconds; on a CPU they take a minute or two. The model is about 3 GB.
@@ -24,7 +24,7 @@ account, cloud model or API key is needed to start.
 curl -fsSL https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/desktop/install.sh | bash
 ```
 
-Then click **Hi Hi** in the app grid.
+Then click **Loyd** in the app grid.
 
 ### Windows (PowerShell)
 
@@ -32,7 +32,7 @@ Then click **Hi Hi** in the app grid.
 irm https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/windows/install.ps1 | iex
 ```
 
-Then click **Hi Hi** in the Start Menu or on the Desktop.
+Then click **Loyd** in the Start Menu or on the Desktop.
 
 ### A server or Proxmox VM (no desktop)
 
@@ -43,14 +43,14 @@ cd loyd/deploy/standalone && ./up.sh
 
 Then `docker compose exec loyd loyd` to talk to him.
 
-> Hi Hi installs the newest Loyd release (a tag such as `v0.1.0`), and **Update** moves it to
+> Loyd installs the newest Loyd release (a tag such as `v0.1.0`), and **Update** moves it to
 > the next release once there is one. To follow `main` instead, with every change as it lands,
 > put `HIHI_BRANCH=main` before `bash` (Ubuntu), run `$env:HIHI_BRANCH='main'` first (Windows),
 > or `git clone` without `-b`. A copy installed before releases existed stays on `main`.
 
 ## The first click
 
-Hi Hi checks Docker (and NVIDIA's container toolkit on Linux, for an NVIDIA card), finds
+Loyd checks Docker (and NVIDIA's container toolkit on Linux, for an NVIDIA card), finds
 your graphics card,
 asks before anything that needs admin rights, makes Loyd his own private token, picks a
 free port, starts him and downloads his model. After that, every click opens the menu.
@@ -59,7 +59,7 @@ free port, starts him and downloads his model. After that, every click opens the
 
 | Pick | What it does |
 |---|---|
-| w Open the Hi Hi window | your projects, a terminal and Loyd in one window (below) |
+| w Open the Loyd window | your projects, a terminal and Loyd in one window (below) |
 | p Put the window on your phone | turns on a private address and shows a code to scan |
 | 1 Talk to Loyd | a chat in the terminal |
 | 2 Ask Loyd one thing | one question, one answer |
@@ -72,7 +72,7 @@ free port, starts him and downloads his model. After that, every click opens the
 
 ## The window (and your phone)
 
-`w` in the Hi Hi menu, or **Hi Hi Window** in the app grid, opens your projects, a terminal and Loyd in one window. On an
+`w` in the Loyd menu, or **Loyd Window** in the app grid, opens your projects, a terminal and Loyd in one window. On an
 Ubuntu desktop it is an app of its own and needs no browser. F11 fills
 the screen. When music is playing on the computer, the app shows a small bar to pause, skip
 and seek it. To
@@ -103,7 +103,7 @@ among Hi Hi's machines. He keeps his own memory and model.
    - **Hi Hi's own machines:** Workers, add a machine. It can take any work, Loyd's chats too.
    - **A friend's machine:** Your access, Lend my GPU. It takes only the shared work of the
      project it is lent to, never private work or Loyd's own chats.
-2. In the Hi Hi app, pick 8 and give it `WORKER_NAME` and `HIHI_WORKER_KEY` from that block.
+2. In the Loyd app, pick 8 and give it `WORKER_NAME` and `HIHI_WORKER_KEY` from that block.
 3. The menu then says "In the Hi Hi hive as <name>".
 
 To leave, pick 8 again, and press Stop lending in Hi Hi so the key stops working.
@@ -126,8 +126,8 @@ everything he knows. More detail: `deploy/standalone/README.md`.
   glows while it waits.
 - **"Model is still downloading":** chat works once it finishes (pick 5 to watch).
 - **NVIDIA card not used on Linux:** install NVIDIA's container toolkit (the first run
-  offers it), then pick 4 (Update): Hi Hi offers to switch to the card.
-- **Installed AMD's ROCm driver later:** pick 4 (Update): Hi Hi offers to switch from Vulkan
+  offers it), then pick 4 (Update): Loyd offers to switch to the card.
+- **Installed AMD's ROCm driver later:** pick 4 (Update): Loyd offers to switch from Vulkan
   to ROCm.
 - **Windows, AMD or Intel card, "Loyd can't reach Ollama for Windows":** set the Windows
   environment variable `OLLAMA_HOST` to `0.0.0.0`, quit Ollama from the tray and open it
@@ -136,4 +136,4 @@ everything he knows. More detail: `deploy/standalone/README.md`.
 - **Windows, AMD or Intel card, "Ollama for Windows isn't running":** open Ollama from the
   Start Menu.
 - **Windows says Docker Desktop is not running:** open Docker Desktop, wait until it says
-  running, then click Hi Hi again.
+  running, then click Loyd again.

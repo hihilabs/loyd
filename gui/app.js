@@ -1,4 +1,4 @@
-// The Hi Hi window. Plain JavaScript, no build step. Everything from a project, a machine or
+// The Loyd window. Plain JavaScript, no build step. Everything from a project, a machine or
 // Loyd goes on the page as text, never as HTML: a note on a far project must not run here.
 'use strict';
 
@@ -27,10 +27,10 @@ async function api(path, body) {
   try {
     r = await fetch('/api/' + path, body === undefined ? {} : {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: JSON.stringify(body) });
-  } catch { throw new Error("Can't reach Hi Hi on your computer."); }
+  } catch { throw new Error("Can't reach Loyd on your computer."); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== 'login') { showSignIn(); throw new Error('Signed out.'); }
-  if (!r.ok) throw new Error(data.error || `Hi Hi answered ${r.status}.`);
+  if (!r.ok) throw new Error(data.error || `Loyd answered ${r.status}.`);
   return data;
 }
 const q = o => '?' + new URLSearchParams(o);
@@ -554,7 +554,7 @@ async function askLoyd(s, text, who = null) {
     const r = await fetch('/api/chat', { method: 'POST', signal: s.abort.signal, headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' },
       body: JSON.stringify({ place: s.place, project: s.project, task: s.focus ? s.focus.id : undefined, text, who: who && who.id, history: s.turns.slice(-4), thread: s.thread }) });
     if (r.status === 401) { showSignIn(); return; }
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Hi Hi answered ${r.status}.`);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Loyd answered ${r.status}.`);
     const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '', tool = null, live = null, said = '', due = 0;
     // The answer as it is written. If it turns out to lead into a tool, it goes again.
@@ -628,7 +628,7 @@ function standIn(id, question) {
     return row(s, 'bad', me.hosted
       ? `${name} isn't part of this hosted copy: it runs only on a Loyd on your own computer. Point this app at that Loyd to use it from here.`
       : !me.operator ? `${name} is for whoever owns this Loyd. You are signed in read-only.`
-      : `${name} isn't set up on the computer this Loyd runs on. Open Hi Hi Window there once to start it, then try again.`);
+      : `${name} isn't set up on the computer this Loyd runs on. Open Loyd Window there once to start it, then try again.`);
   }
   if (!question && !s.lastQ) return row(s, 'bad', `Ask it something: /${id} <question>`);
   return askLoyd(s, question || s.lastQ, h);
@@ -1019,7 +1019,7 @@ function roomBlock(s) {
         if (await window.locked.ready()) window.locked.open(r.board); else e.currentTarget.textContent = 'Open your rooms here first: Ideas, Rooms';
       } }, 'Open the room'), unlink));
 }
-// My Hi Hi made a room for a project, or wants a project open: the app calls these when it comes back.
+// Loyd made a room for a project, or wants a project open: the app calls these when it comes back.
 window.roomMade = async (place, id, board, name) => {
   const s = [...sessions.values()].find(x => x.place === place && String(x.project) === String(id));
   try {
@@ -1027,11 +1027,11 @@ window.roomMade = async (place, id, board, name) => {
     if (s) { s.room = { rooms: true, room: r.room }; drawFront(s); if (s === cur) drawDetail(); }
   } catch (x) { if (s) row(s, 'bad', `The room was made, but tying it to ${name} failed: ${x.message}`); }
 };
-// My Hi Hi's Locked boards wants to add this Hi Hi beside boards it has elsewhere: a one-time code,
+// The Loyd app's Locked boards wants to add this Loyd beside boards it has elsewhere: a one-time code,
 // handed straight back to the app, so there is nothing to type. Only the app asks, only for the operator.
 window.boardsCode = async () => {
   try { const c = await api('boards/code', {}); location.href = 'myhihi://boards?' + new URLSearchParams({ code: c.code }); }
-  catch (x) { if (cur) row(cur, 'bad', `Couldn't pair your rooms with this Hi Hi: ${x.message}`); }
+  catch (x) { if (cur) row(cur, 'bad', `Couldn't pair your rooms with this Loyd: ${x.message}`); }
 };
 window.openProject = (place, id, name) => { if (places.get(place)) { open(place, { id: Number(id) || id, name }); show('detail'); } };
 
@@ -1521,16 +1521,16 @@ function forget(p) {
 $('add-phone').addEventListener('click', async () => {
   try {
     const r = await api('phone', {});
-    if (!r.url) return dialog('Hi Hi on your phone', el('p', {}, 'First give this computer a private address your phone can open. On this computer, run:'),
+    if (!r.url) return dialog('Loyd on your phone', el('p', {}, 'First give this computer a private address your phone can open. On this computer, run:'),
       el('pre', {}, el('code', {}, 'hihi-window phone')), el('p', { class: 'hint' }, 'It uses Tailscale, so only your own devices can reach it.'));
-    dialog('Hi Hi on your phone', el('p', {}, 'With Tailscale on, point the phone\'s camera at this. ' +
-        `With the My Hi Hi app it links the app, signs you in${r.boards ? ' and pairs your rooms' : ''}; without it, Hi Hi opens in the browser.`),
-      r.qr && el('img', { src: r.qr, alt: 'QR code that opens Hi Hi on your phone' }),
+    dialog('Loyd on your phone', el('p', {}, 'With Tailscale on, point the phone\'s camera at this. ' +
+        `With the Loyd app it links the app, signs you in${r.boards ? ' and pairs your rooms' : ''}; without it, Loyd opens in the browser.`),
+      r.qr && el('img', { src: r.qr, alt: 'QR code that opens Loyd on your phone' }),
       el('p', { class: 'hint' }, `Or open ${r.url} and type this code. It works once, for 10 minutes.`), el('p', { class: 'bigcode' }, r.code),
       el('p', { class: 'hint' }, 'Then, in Chrome\'s menu, pick Add to Home screen to keep it as an app.'),
       el('p', { class: 'hint' }, 'Use the hihi app? ', el('a', { target: '_blank', rel: 'noopener noreferrer',
         href: 'https://hihilabs.xyz/device/remote/?url=' + encodeURIComponent(r.url) }, 'Add it to the hihi app'), ' and it is there under Remote work.'));
-  } catch (x) { dialog('Hi Hi on your phone', el('p', { class: 'err' }, x.message)); }
+  } catch (x) { dialog('Loyd on your phone', el('p', { class: 'err' }, x.message)); }
 });
 
 // ── the idea board ───────────────────────────────────────────────────────────
@@ -1550,7 +1550,7 @@ const boardHead = (title, back) => el('div', { class: 'board-head' },
   !ideasPage && el('button', { type: 'button', onclick: () => $('board').close() }, 'Close'));
 $('board').addEventListener('close', () => { clearTimeout(ideaTimer); openIdea = null; if (ideasPage) showIdeas(); });
 
-// Share: in the My Hi Hi app it goes to a person or a locked board; elsewhere to the phone's share sheet.
+// Share: in the Loyd app it goes to a person or a locked board; elsewhere to the phone's share sheet.
 const inApp = / MyHiHi/.test(navigator.userAgent);
 const plain = i => [i.title, i.thought !== i.title && i.thought, i.link].filter(Boolean).join('\n');
 async function shareIdeas(rows, all, button) {
@@ -1606,19 +1606,19 @@ function roomsBlock() {
   if (window.lockedRooms) { window.lockedRooms(box); return box; }
   api('rooms').then(r => {
     if (!r.rooms.length) return box.append(el('p', { class: 'meta' },
-      'No rooms yet. A room is a sealed place for one project, shared with the people you pick. Make one from the project in My Hi Hi on your phone.'));
+      'No rooms yet. A room is a sealed place for one project, shared with the people you pick. Make one from the project in the Loyd app on your phone.'));
     box.append(...r.rooms.map(x => el('div', { class: 'card' }, el('b', {}, x.name || 'A project'),
       el('p', { class: 'meta' }, [`${x.notes} note${x.notes === 1 ? '' : 's'}`, `${x.people} ${x.people === 1 ? 'person' : 'people'}`, x.last && `last ${x.last}`].filter(Boolean).join(' · ')))),
-      el('p', { class: 'meta' }, 'Sealed, so they open in My Hi Hi on your phone for now.'));
+      el('p', { class: 'meta' }, 'Sealed, so they open in the Loyd app on your phone for now.'));
   }).catch(x => box.append(el('p', { class: 'err' }, x.message)));
   return box;
 }
 
-// My Hi Hi's locked boards can live on this Hi Hi: a code here, typed in the app.
+// The Loyd app's locked boards can live on this Loyd: a code here, typed in the app.
 async function pairPhone() {
   let c;
   try { c = await api('boards/code', {}); } catch (x) { return dialog('Pair a phone', el('p', { class: 'err' }, x.message)); }
-  dialog('Pair a phone', el('p', {}, 'In My Hi Hi, open Rooms, choose Use my own Hi Hi, and type:'),
+  dialog('Pair a phone', el('p', {}, 'In the Loyd app, open Rooms, choose Use my own Loyd, and type:'),
     el('p', { class: 'code' }, c.code),
     el('p', { class: 'meta' }, `Works once, for ${c.minutes} minutes.` +
       (c.tailscale ? ' Through Tailscale the app needs no code at all.' : '')));
@@ -1675,7 +1675,7 @@ async function shareToRoom(i) {
   const L = window.locked;
   try {
     if (!await L.ready()) return dialog('Share to a room', el('p', {}, 'This window needs your room keys first.'),
-      el('p', { class: 'hint' }, 'On the Ideas page, under Rooms, choose Open my rooms here and type the recovery code from My Hi Hi.'));
+      el('p', { class: 'hint' }, 'On the Ideas page, under Rooms, choose Open my rooms here and type the recovery code from the Loyd app.'));
     const rooms = (await L.boards()).filter(b => b.readable);
     const err = el('p', { class: 'err', role: 'alert' });
     const send = async (board, name) => {
@@ -1758,12 +1758,12 @@ const WHY = { 'before-update': 'before an update', 'before-restore': 'before a r
 const why = w => WHY[w] || (/^before-v\d+$/.test(w) ? 'before his memory changed shape' : w);
 const redo = (...a) => { if ($('dialog').open) $('dialog').close(); dialog(...a); };
 async function sent(r) {
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Hi Hi answered ${r.status}.`);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Loyd answered ${r.status}.`);
   return r;
 }
 async function post(path, body, type) {
   try { return await sent(await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': type, 'X-Hihi': '1' }, body })); }
-  catch (x) { throw x instanceof TypeError ? new Error("Can't reach Hi Hi on your computer.") : x; }
+  catch (x) { throw x instanceof TypeError ? new Error("Can't reach Loyd on your computer.") : x; }
 }
 async function exportMemory() {
   try {
@@ -1773,7 +1773,7 @@ async function exportMemory() {
   } catch (x) { redo("Loyd's memory", el('p', { class: 'err' }, x.message)); }
 }
 function saveBlob(name, blob) {
-  if (window.MyHiHiSave) {             // in My Hi Hi: a WebView can't download a blob: link, so the app saves it
+  if (window.MyHiHiSave) {             // in the Loyd app: a WebView can't download a blob: link, so the app saves it
     const f = new FileReader();
     f.onload = () => MyHiHiSave.save(name, blob.type || 'application/octet-stream', String(f.result).split(',')[1] || '');
     f.onerror = () => MyHiHiSave.failed();
@@ -1944,37 +1944,37 @@ function pickApp(hash) {
     $('app').hidden = true; $('signin').hidden = false;
     $('signin-form').hidden = true;
     const box = el('div', { class: 'pick' },
-      el('p', {}, 'Open this in the My Hi Hi app? It links the app to this Hi Hi, signs you in' +
+      el('p', {}, 'Open this in the Loyd app? It links the app to this Loyd, signs you in' +
         (hash.get('b') ? ' and pairs your rooms.' : '.')),
-      el('a', { class: 'go button', href: link }, 'Open in My Hi Hi'),
+      el('a', { class: 'go button', href: link }, 'Open in the Loyd app'),
       missed
-        ? el('p', { class: 'hint' }, 'The app did not open. Install My Hi Hi 0.10 or newer, then scan a fresh code.')
-        : el('p', { class: 'hint' }, 'No app yet? Install My Hi Hi first, then scan the code again.'),
+        ? el('p', { class: 'hint' }, 'The app did not open. Install the Loyd app 0.10 or newer, then scan a fresh code.')
+        : el('p', { class: 'hint' }, 'No app yet? Install the Loyd app first, then scan the code again.'),
       el('button', { type: 'button', onclick: async () => {
         box.remove(); $('signin-form').hidden = false;
         try { await signIn(hash.get('c')); await start(); } catch (x) { showSignIn(x.message); }
         done(true);
-      } }, 'Use Hi Hi in this browser instead'));
+      } }, 'Use Loyd in this browser instead'));
     $('signin').append(box);
   });
 }
 
-// A texted or emailed invite to a room: #j=<invite>&k=<secret>&f=<fingerprint>. Only the My Hi Hi app can use it
+// A texted or emailed invite to a room: #j=<invite>&k=<secret>&f=<fingerprint>. Only the Loyd app can use it
 // (the keys live there), so this page hands it over, or points at the app first. Nothing is sent from here.
 function joinPage(hash) {
   history.replaceState(null, '', '/');                 // the secret has no business in the history
   const link = 'myhihi://join?' + new URLSearchParams({ u: location.origin + '/', j: hash.get('j'), k: hash.get('k'), f: hash.get('f') });
   $('app').hidden = true; $('signin').hidden = false;
   $('signin-form').hidden = true;
-  const get = el('p', { class: 'hint' }, 'No app yet? Install My Hi Hi, then open the link again.');
+  const get = el('p', { class: 'hint' }, 'No app yet? Install the Loyd app, then open the link again.');
   const box = el('div', { class: 'pick' },
-    el('p', {}, 'You\'re invited to a room on this Hi Hi. Rooms are sealed, so the keys stay on your own phone or ' +
+    el('p', {}, 'You\'re invited to a room on this Loyd. Rooms are sealed, so the keys stay on your own phone or ' +
       'browser; you pick the name people see.'),
-    el('a', { class: 'go button', href: link }, 'Open in My Hi Hi'), get,
+    el('a', { class: 'go button', href: link }, 'Open in the Loyd app'), get,
     window.locked ? el('button', { type: 'button', onclick: () => window.locked.joinHere(hash, $('signin')) }, 'Join in this browser instead') : null);
   $('signin').append(box);
   fetch('/api/app').then(r => r.ok ? r.json() : {}).then(r => {
-    if (r.app && /^my-hihi-[0-9.]+\.apk$/.test(r.app.file)) get.replaceChildren('No app yet? ', el('a', { href: r.app.file, download: '' }, 'Get My Hi Hi ' + r.app.version),
+    if (r.app && /^my-hihi-[0-9.]+\.apk$/.test(r.app.file)) get.replaceChildren('No app yet? ', el('a', { href: r.app.file, download: '' }, 'Get the Loyd app ' + r.app.version),
       ', install it, then tap the link in your text again.');
   }).catch(() => {});
 }
@@ -1986,7 +1986,7 @@ function joinPage(hash) {
   if (/^[0-9a-f-]{36}$/.test(hash.get('j') || '') && /^[A-Za-z0-9_-]{43}$/.test(hash.get('k') || '')
       && /^[0-9a-f]{64}$/.test(hash.get('f') || '')) return joinPage(hash);
   const m = /^[A-Za-z0-9-]+$/.test(hash.get('c') || '') && [null, hash.get('c')];
-  // The phone code scanned with the camera: offer the My Hi Hi app first. Nothing is used until a tap.
+  // The phone code scanned with the camera: offer the Loyd app first. Nothing is used until a tap.
   if (m && /^[A-Za-z0-9-]+$/.test(hash.get('a') || '') && !inApp && await pickApp(hash)) return;
   if (m) {
     history.replaceState(null, '', '/');               // a used code has no business in the history

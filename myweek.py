@@ -1,6 +1,6 @@
 """My week (2026-12-30): a weekly report on the phone's health and the owner's own health.
 
-Every Loyd starts with a project called My week. My Hi Hi sends a few numbers with each phone
+Every Loyd starts with a project called My week. The Loyd app sends a few numbers with each phone
 sync (reminders.sync): battery, storage, screen time and, once the person allows it, daily
 totals from Android's Health Connect (steps, sleep, resting heart rate, workouts). Weight, mood
 and water can be told to Loyd in chat (log_day). On Monday morning, on the owner's clock, the
@@ -59,18 +59,18 @@ def add_project(con):
                  "Phone: battery level and temperature, charge cycles, storage free, Android version and security "
                  "patch, time since the last restart, and (with Usage access) screen time and the most used apps. "
                  "You: daily totals of steps, sleep, resting heart rate and workouts from Health Connect, once "
-                 "allowed in My Hi Hi; weight, mood and water when you tell Loyd. Daily totals only, kept in this "
+                 "allowed in the Loyd app; weight, mood and water when you tell Loyd. Daily totals only, kept in this "
                  "Loyd's own memory and nowhere else. Read-only and shared copies can't see them. Ask Loyd to "
                  "forget my numbers to wipe them. Not medical advice.", "seed", now, now))
     for title, text in (
-            ("Install My Hi Hi on your phone",
+            ("Install the Loyd app on your phone",
              "It sends the phone's numbers with each sync. Open Phone in the app and allow the calendar too if you like."),
-            ("Allow health data in My Hi Hi",
-             "In My Hi Hi: Phone and health, then Allow health data. On Android 14 and later the phone counts "
+            ("Allow health data in the Loyd app",
+             "In the Loyd app: Phone and health, then Allow health data. On Android 14 and later the phone counts "
              "steps by itself. Sleep and heart rate need a watch or app (Fitbit, Pixel Watch, Samsung Health) "
              "connected to Health Connect."),
             ("Turn on screen time",
-             "In My Hi Hi: Phone and health, then Screen time, and follow its steps. On Android 13 and later an "
+             "In the Loyd app: Phone and health, then Screen time, and follow its steps. On Android 13 and later an "
              "app installed from a file needs Allow restricted settings (App info, three dots) before the "
              "Usage access switch works.")):
         con.execute("INSERT INTO tasks (project_id, title, description, created, updated) VALUES (?,?,?,?,?)",
@@ -325,9 +325,9 @@ def build(monday):
         elif state.get("status") == "no_health_connect":
             miss.append("This phone has no Health Connect, so there are no health numbers yet.")
         elif state:
-            miss.append("No health numbers yet: in My Hi Hi, open Phone and health and allow health data.")
+            miss.append("No health numbers yet: in the Loyd app, open Phone and health and allow health data.")
         else:
-            miss.append("No health numbers yet: install My Hi Hi on your phone, then allow health data in it.")
+            miss.append("No health numbers yet: install the Loyd app on your phone, then allow health data in it.")
 
     facts = _facts()
     screen = this.get("screen_minutes", {})
@@ -340,7 +340,7 @@ def build(monday):
             line += " Most used: " + ", ".join(apps) + "."
         phone.append(line)
     elif facts and not facts.get("usage"):
-        miss.append("No screen time yet: in My Hi Hi, Phone and health, then Screen time.")
+        miss.append("No screen time yet: in the Loyd app, Phone and health, then Screen time.")
     low = this.get("battery_low", {})
     if low:
         flat = sorted(d for d, v in low.items() if v <= 15)
@@ -380,7 +380,7 @@ def build(monday):
         phone.append(f"Last restart about {round(max(up.values()) / 24)} days ago.")
         tips.append("A restart every week or two clears out a lot of small slowdowns.")
     if not facts:
-        miss.append("No phone numbers yet: My Hi Hi sends them with each sync.")
+        miss.append("No phone numbers yet: the Loyd app sends them with each sync.")
 
     head = f"Your week, {_date(monday)} to {_date(end)}"
     parts = [head]
@@ -506,7 +506,7 @@ def _unlock(facts, state, last, nxt):
     model = facts.get("model") or "your phone"
     out.append({"key": "phone", "done": bool(facts), "seen": facts.get("seen"),
                 "text": f"Phone connected: {model}" if facts else
-                "Install My Hi Hi on your phone and open it once. It sends the phone's numbers with each sync."})
+                "Install the Loyd app on your phone and open it once. It sends the phone's numbers with each sync."})
     status, allowed = state.get("status"), [a for a in state.get("allowed") or [] if a in ALLOWED_NAMES]
     if status == "ok" and allowed:
         text = "Health data allowed: " + ", ".join(ALLOWED_NAMES[a] for a in allowed) + "."
@@ -518,15 +518,15 @@ def _unlock(facts, state, last, nxt):
     elif status == "no_health_connect":
         out.append({"key": "health", "done": False, "never": True, "text": "This phone has no Health Connect."})
     else:
-        out.append({"key": "health", "done": False, "text": "In My Hi Hi: Phone and health, then Allow health data."
-                    if facts else "Health data: after the phone is connected, allow it in My Hi Hi."})
+        out.append({"key": "health", "done": False, "text": "In the Loyd app: Phone and health, then Allow health data."
+                    if facts else "Health data: after the phone is connected, allow it in the Loyd app."})
     if facts.get("usage"):
         out.append({"key": "screen", "done": True, "text": "Screen time is on."})
     else:
         out.append({"key": "screen", "done": False, "text":
-                    "In My Hi Hi: Phone and health, then Screen time. If the switch is greyed out: App info, the "
+                    "In the Loyd app: Phone and health, then Screen time. If the switch is greyed out: App info, the "
                     "three dots, Allow restricted settings, then try the switch again." if facts else
-                    "Screen time: after the phone is connected, switch it on in My Hi Hi."})
+                    "Screen time: after the phone is connected, switch it on in the Loyd app."})
     out.append({"key": "report", "done": bool(last),
                 "text": f"Report for the week of {_date(date.fromisoformat(last['week']))} is written." if last else
                 f"First report on {nxt}."})

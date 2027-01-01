@@ -1,4 +1,4 @@
-# Hi Hi for Windows: click the shortcut, get a Loyd. (2026-12-21)
+# Loyd for Windows: click the shortcut, get a Loyd. (2026-12-21)
 # Same as deploy/desktop/hihi (Ubuntu), for Docker Desktop on Windows 10/11.
 # First run: checks Docker Desktop, downloads Loyd, makes his .env (own token), starts him.
 # NVIDIA cards run the model in Docker; AMD Radeon and Intel Arc cards through Ollama for Windows.
@@ -60,9 +60,9 @@ function Need-Docker {
     Warn "Docker Desktop isn't installed."
     if ((Get-Command winget -ErrorAction SilentlyContinue) -and (Ask 'Install Docker Desktop now (winget install Docker.DockerDesktop)?')) {
       winget install -e --id Docker.DockerDesktop --accept-source-agreements
-      Say 'When it finishes: restart Windows if it asks, open Docker Desktop once, then click Hi Hi again.'
+      Say 'When it finishes: restart Windows if it asks, open Docker Desktop once, then click Loyd again.'
     } else {
-      Bad 'Hi Hi needs Docker Desktop: https://docs.docker.com/desktop/setup/install/windows-install/'
+      Bad 'Loyd needs Docker Desktop: https://docs.docker.com/desktop/setup/install/windows-install/'
     }
     return $false
   }
@@ -228,7 +228,7 @@ function Update-Card {
   if ($card.Kind -eq 'cpu') { return }   # a card that went away: Docker will say so
   if (Ask "This computer can now use the $($card.Name) for Loyd's model. Switch to it?") {
     if (Use-Card $card) { Remove-EnvValue 'LOYD_GPU_SKIP'; Ok "Switched to the $($card.Name)." }
-  } else { Set-EnvValue 'LOYD_GPU_SKIP' $card.Kind; Say "Staying as is. Hi Hi won't ask again for this." }
+  } else { Set-EnvValue 'LOYD_GPU_SKIP' $card.Kind; Say "Staying as is. Loyd won't ask again for this." }
 }
 
 function Test-LoydSeesOllama {
@@ -420,6 +420,6 @@ if ((Test-Path $EnvFile)) {
   }
 }
 Say 'First time here: setting up a Loyd of your own.'
-if (Install-Loyd) { Ok 'Done. Next time, the Hi Hi shortcut opens the menu.' }
+if (Install-Loyd) { Ok 'Done. Next time, the Loyd shortcut opens the menu.' }
 Pause-HiHi
 Show-Menu

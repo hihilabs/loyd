@@ -1,4 +1,4 @@
-"""The Hi Hi window (gui.py): who gets in, what asks first, and local, Hi Hi and node projects
+"""The Loyd window (gui.py): who gets in, what asks first, and local, Hi Hi and node projects
 side by side. Another Loyd is faked with a tiny MCP server; the model with a tiny
 Ollama."""
 import http.client
@@ -231,7 +231,7 @@ def test_a_task_opens_with_what_it_is_for(owner, viewer):
     week = owner.get("/api/me")[1]["week"]
     task = owner.get(f"/api/project?place=local&id={week}")[1]["tasks"][1]
     st, t = owner.get(f"/api/task?place=local&id={task['id']}")
-    assert st == 200 and t["title"] == task["title"] == "Allow health data in My Hi Hi"
+    assert st == 200 and t["title"] == task["title"] == "Allow health data in the Loyd app"
     assert "Health Connect" in t["about"] and t["status"] == "todo"
     assert viewer.get(f"/api/task?place=local&id={task['id']}")[1]["about"] == t["about"]   # a task is no secret
     assert owner.get("/api/task?place=local&id=999")[0] == 502
@@ -516,7 +516,7 @@ def test_a_phone_gets_an_address_only_over_https(owner, viewer):
 
 
 def test_one_scan_carries_the_app_its_own_sign_in_and_a_boards_code(owner):
-    """The phone code's link: #c for a browser, #a for the My Hi Hi app (each works once), #b for boards."""
+    """The phone code's link: #c for a browser, #a for the Loyd app (each works once), #b for boards."""
     gui.save_url("https://box.ts.net:8849/")
     seen = {}
     real = gui.qr_image
@@ -718,7 +718,7 @@ def test_the_page_calls_only_addresses_the_server_has():
         js = f.read()
     called = {"/api/" + p for p in re.findall(r"api\('([a-z/]+)'", js)} | set(re.findall(r"fetch\('(/api/[a-z]+(?:/[a-z]+)*)'", js)) \
         | {"/api/" + p for p in re.findall(r"post\('([a-z/]+)'", js)}
-    native = {"/healthz", "/api/phone/sync"}                           # the last one is the My Hi Hi app's
+    native = {"/healthz", "/api/phone/sync"}                           # the last one is the Loyd app's
     assert called == (set(gui.GETS) | set(gui.POSTS)) - native
 
 

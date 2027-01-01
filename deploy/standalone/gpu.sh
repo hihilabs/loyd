@@ -4,7 +4,7 @@
 #   ./gpu.sh name    the card's name, or nothing
 #   ./gpu.sh files   the COMPOSE_FILE value for that kind (empty for cpu)
 # LOYD_GPU=nvidia|amd|vulkan|cpu in the environment overrides the guess (.env only records it).
-# GPU_DOCKER is the docker command to ask (the Hi Hi app passes "sudo docker" when it must).
+# GPU_DOCKER is the docker command to ask (the Loyd app passes "sudo docker" when it must).
 set -u
 
 docker_cmd() { ${GPU_DOCKER:-docker} "$@"; }

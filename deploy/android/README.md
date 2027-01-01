@@ -1,13 +1,18 @@
-# My Hi Hi for Android
+# The Loyd app for Android
 
-A window onto **your own** Hi Hi (`deploy/standalone`). It asks for your address once and has
+A window onto **your own** Loyd (`deploy/standalone`). It asks for your address once and has
 nothing of hihilabs built in: no account, no tracking. It asks for internet, and, only if you
 allow them, your calendar and notifications (the **Phone** button). Reminders, alarms and habits
 ring on the phone itself, set up to a week ahead, so they go off with your server unreachable.
 Android shows an app only your next clock alarm, not the list. Loyd's events go into a calendar
-of their own called My Hi Hi; your other calendars are only read.
+of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.25: **My Hi Hi is called Loyd now**: the app's name under its icon, its screens, the widget and
+the calendar it writes (the same calendar, renamed in place, so no events move). It updates over
+0.24 like any other release: same package, same key, nothing to reinstall. Hi Hi stays the name of
+hihilabs.xyz. The calendar's account, which some calendar apps show as a heading, is still
+"My Hi Hi": changing it would make a new calendar.
 0.24: **hihilabs.xyz on the home screen and the lock screen.** With the phone connected to the other
 place (Settings, Other place), the widget gains a line for it: its next event, and how many alerts
 and messages wait there; tap it to open that place. Its lock-screen cards come too: a Loyd timeline
@@ -16,31 +21,31 @@ match what the place sends on each sync, so a finished one goes away by itself, 
 screen shows only the short public line. The phone now tells the place what it runs
 ("myhihi-0.24 (24)"), so its Phones page can name it.
 0.23: **Locked boards are called Rooms now**, in the bottom bar and on every screen, the same word
-the Hi Hi window uses. Nothing else changes: the same rooms, keys and recovery code. Friends can
+the Loyd window uses. Nothing else changes: the same rooms, keys and recovery code. Friends can
 also join your rooms from a browser now, with no app (an email or texted invite from the window
 or the phone), and you let them in the same way.
 0.22: **files and buttons in a room.** Add a file (up to 25 MB) from the phone's picker: it is sealed
-on the phone in 192 KB pieces with a key of its own, which travels inside a sealed note, so the Hi Hi
+on the phone in 192 KB pieces with a key of its own, which travels inside a sealed note, so the Loyd
 keeps only locked pieces. Save file opens it, checks every piece and the whole against its hash, and
 saves it where you pick. Files has the list. Hot links and buttons gains Add a button: Call, Directions
 or Text, with a number or address. Tapping one opens the phone's own dialer, maps or messages, which
 ask before anything goes out. Older apps show buttons and files as plain notes. (0.21 is the Settings
 screen, from another change.)
 Also in 0.22: **Settings in three parts, and more from hihilabs.xyz.** The Settings button (bottom right)
-opens This phone (calendar, notifications, health, screen time), Your Hi Hi (address, updating by
+opens This phone (calendar, notifications, health, screen time), Your Loyd (address, updating by
 itself, and whether Claude and OpenCode answer there, read from the window's `/api/me`; they are
 signed in on that computer, never through the phone) and Other place (connected or not, with
 Connect and Disconnect). Once the other place is connected, its calendar (`/device/api/events`, a
 week back to 60 days ahead) also shows in the phone's calendar app as a read-only calendar named
-after it, refreshed on each sync and left out of what the phone sends your Hi Hi; Share offers
+after it, refreshed on each sync and left out of what the phone sends your Loyd; Share offers
 **Send to hihilabs.xyz** (`/device/api/share`), whose page finishes it in the place's window.
 Disconnecting removes that calendar.
 
 0.20: **invite someone to a room by text.** On a board you made, People, Invite by text makes a link
-that works once, for a week, and opens the phone's share sheet. Add your Hi Hi's Tailscale share link
-once (Tailscale admin page, Machines, your Hi Hi, Share, a reusable link) and the text carries both:
-first join my Hi Hi with Tailscale, then open this. The friend's browser shows Open in My Hi Hi (or Get
-My Hi Hi), their app asks only for a name, makes keys and sends a proof bound to the link's secret;
+that works once, for a week, and opens the phone's share sheet. Add your Loyd's Tailscale share link
+once (Tailscale admin page, Machines, your Loyd, Share, a reusable link) and the text carries both:
+first join my Loyd with Tailscale, then open this. The friend's browser shows Open in the Loyd app (or Get the
+Loyd app), their app asks only for a name, makes keys and sends a proof bound to the link's secret;
 your phone checks that proof on its next sync and lets them in, shown as "checked by your invite".
 The server keeps only a hash of the pairing part, never the secret. Self-hosted only: nothing goes
 through hihilabs.xyz.
@@ -50,53 +55,53 @@ In a room, who wrote reads in the accent (you in the second one), when in grey, 
 colour, Delete in red, and Send stands out. Until the window has said, they follow the phone's light
 or dark. The colours are in `Look.java`; keep them in step with the theme blocks in `gui/app.css`.
 Also in 0.19: **alerts from hihilabs.xyz.** On the other place's Phones page (Settings, Devices), opened inside
-My Hi Hi, **Connect this phone** hands the app a device token (it never shows on a page). From then
+Loyd, **Connect this phone** hands the app a device token (it never shows on a page). From then
 on each sync also asks that place for its waiting alerts (`/device/api/alerts`) and shows them as
 notifications; a tap opens the page in its window, and Done / In an hour work as in the hihilabs app.
 No push service: an alert arrives within about a quarter of an hour. The token is kept encrypted and
 goes only to that place; removing the place (long press) forgets it. A pairing link from a browser
-asks first. Needs hihi.labs with My Hi Hi pairing (hihi.labs Forge PR 11). The bottom bar is now
+asks first. Needs hihi.labs with Loyd app pairing (hihi.labs Forge PR 11). The bottom bar is now
 Locked boards, the other place ("Back to phone" while it shows), and Settings.
 
-0.17: **locked boards on more than one Hi Hi.** Boards you have on one Hi Hi (say a trial copy) stay
-when you add another (your own, or a friend's): Locked boards, then *Add a Hi Hi*, or *Add my own
-Hi Hi*. You are one person on all of them, with the same keys and recovery code, so a code a friend
+0.17: **locked boards on more than one Loyd.** Boards you have on one Loyd (say a trial copy) stay
+when you add another (your own, or a friend's): Locked boards, then *Add a Loyd*, or *Add my own
+Loyd*. You are one person on all of them, with the same keys and recovery code, so a code a friend
 checked once holds everywhere. Make a room does this for you when your boards are elsewhere: one tap,
-and the window hands the app a one-time code when your Hi Hi has no Tailscale sign-in. The board
-list says which Hi Hi each board is on once there is more than one. The window's phone code now adds
-its Hi Hi's boards beside any you have, instead of leaving them out.
+and the window hands the app a one-time code when your Loyd has no Tailscale sign-in. The board
+list says which Loyd each board is on once there is more than one. The window's phone code now adds
+its Loyd's boards beside any you have, instead of leaving them out.
 
-0.16: **updates by itself, a second place, and the phone's light or dark.** When your Hi Hi serves a
-newer My Hi Hi, the app installs it in the background after a sync (so only when the phone reaches
-your Hi Hi, over Tailscale or at home) and never while one of its screens is open; a quiet
-notification says it updated. It needs Android's "Install unknown apps" switch on for My Hi Hi once
+0.16: **updates by itself, a second place, and the phone's light or dark.** When your Loyd serves a
+newer Loyd, the app installs it in the background after a sync (so only when the phone reaches
+your Loyd, over Tailscale or at home) and never while one of its screens is open; a quiet
+notification says it updated. It needs Android's "Install unknown apps" switch on for Loyd once
 (the update offer or the Phone screen opens it). Android 12 and later let an app that updates itself
 skip the tap; when Android still wants one, a notification asks. Android checks the new file is
-signed with the same key, and the app checks it is My Hi Hi at the offered version. The Phone
+signed with the same key, and the app checks it is Loyd at the offered version. The Phone
 screen has a switch to turn it off. The bottom bar has a third button for **another place**, such as
-hihilabs.xyz: its own window beside your Hi Hi's, kept as it was when you switch; you sign in there
+hihilabs.xyz: its own window beside your Loyd's, kept as it was when you switch; you sign in there
 yourself, links to other sites open in the browser, and a long press removes it (and its sign-in).
 The window now follows the phone's light or dark mode, so the window's "Match this device" theme works.
 
-0.15: **new in a room, and updates from your Hi Hi.** With the quarter-hourly sync the app checks your
+0.15: **new in a room, and updates from your Loyd.** With the quarter-hourly sync the app checks your
 locked boards and rooms; when friends wrote, a quiet notification names the board and how many new
-notes (never what they say), and a tap opens it. Your Hi Hi tells the app which My Hi Hi it serves
+notes (never what they say), and a tap opens it. Your Loyd tells the app which Loyd it serves
 (`gui/my-hihi-<version>.apk`); when that is newer, the app offers it once (Update opens it in the
 browser, Later skips that version). No push service: nothing reaches the phone except through your
-own Hi Hi and board server.
+own Loyd and board server.
 
-0.14 (in the same build): **your Hi Hi as the phone's calendar and reminder app.** "Add to calendar" in any app, Android's
+0.14 (in the same build): **your Loyd as the phone's calendar and reminder app.** "Add to calendar" in any app, Android's
 "Create a reminder" (from the assistant or another app), and invites (`.ics`) opened or shared from
-mail all offer My Hi Hi. It shows what it read (what, when on this phone's clock, how long, where) to
-change, then *Put it on my calendar* (Loyd's `add_event`, so it shows in the My Hi Hi calendar) or
-*Remind me then* (`set_reminder`, rings this phone). Nothing goes before a tap; while your Hi Hi can't
+mail all offer Loyd. It shows what it read (what, when on this phone's clock, how long, where) to
+change, then *Put it on my calendar* (Loyd's `add_event`, so it shows in the Loyd calendar) or
+*Remind me then* (`set_reminder`, rings this phone). Nothing goes before a tap; while your Loyd can't
 be reached it waits on the phone. Only the first event of an invite is read; repeats and guests are left out.
 0.13: **the hihilabs app's basics.** The window fills the screen (swipe from an edge for the bars;
 Android 11 and later). Long-press the icon for **New idea**, **What next**, **Reminders** and **Locked
 boards**; a **New idea** quick-settings tile jots a thought from anywhere (kept on the phone until your
-Hi Hi has it, or sent to a person or a board). In the window, file pickers work (*Restore from a
-file*), **Export** asks where to save the file on the phone (needs a Hi Hi from this release), a
-newer My Hi Hi from your Hi Hi downloads through the browser, and if Android ends the page to free
+Loyd has it, or sent to a person or a board). In the window, file pickers work (*Restore from a
+file*), **Export** asks where to save the file on the phone (needs a Loyd from this release), a
+newer Loyd app from your Loyd downloads through the browser, and if Android ends the page to free
 memory the window comes back instead of going blank.
 0.12: **a locked board reads as a room.** Hot links sit as big buttons at the top (pin a link
 from the talk, or add one under *Hot links*); below them the talk, with **Reply** on every note and
@@ -104,16 +109,16 @@ replies shown under the note they answer. A pasted link opens with a tap. Notes 
 inside the sealed part (`"pin"` for a hot link; none means talk), so the board server still sees
 nothing, and older apps show a hot link as a plain note with its link.
 **Project rooms:** a project's front page has *Make a room* (in the app): a new locked board on your
-own Hi Hi, tied to that project. After that the page shows how many notes and people it has and
-*Open the room*; the room's board has *Open the project*. Your Hi Hi keeps only which board is
+own Loyd, tied to that project. After that the page shows how many notes and people it has and
+*Open the room*; the room's board has *Open the project*. Your Loyd keeps only which board is
 which project's room. Files, buttons and reading rooms in the desktop window come next.
 
-0.10: **one scan links the app.** The phone code in your Hi Hi window (the Phone button) opens
-My Hi Hi when the camera reads it: after a yes it points the app at that Hi Hi, signs in and
+0.10: **one scan links the app.** The phone code in your Loyd window (the Phone button) opens
+Loyd when the camera reads it: after a yes it points the app at that Loyd, signs in and
 pairs locked boards (unless they are already on another server). Without the app the page
 offers the browser instead.
 
-0.8: **Change address** on the Phone screen points the app at another Hi Hi (such as the one on
+0.8: **Change address** on the Phone screen points the app at another Loyd (such as the one on
 your own computer) without clearing the app's storage. The phone then sends the new one
 everything on its next sync.
 
@@ -125,8 +130,8 @@ Health Connect, read only) daily totals of steps, sleep, resting heart rate and 
 last eight days, every two hours. On Monday morning the report rings once. Health Connect opens
 `HealthWhyActivity` as the app's privacy page; it has to exist before Health Connect lets the app ask.
 
-**Locked boards on your own Hi Hi** (0.6): Locked boards, then *Use my own Hi Hi*. Your Hi Hi is the
-board server, and it still can't read the notes. To pair without a code, put your Hi Hi behind
+**Locked boards on your own Loyd** (0.6): Locked boards, then *Use my own Loyd*. Your Loyd is the
+board server, and it still can't read the notes. To pair without a code, put your Loyd behind
 `tailscale serve` and set `LOYD_TAILSCALE_SIGNIN=on`; Tailscale tells it who you are. The first
 Tailscale login to pair is the owner. Let friends in with `LOYD_TAILSCALE_USERS=you@x,friend@y`.
 Without Tailscale: Ideas, then *Pair a phone*, in the window gives a one-time code.

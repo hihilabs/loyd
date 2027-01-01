@@ -70,7 +70,7 @@ def call(name, args, timeout=90):
     except TimeoutError:
         return "ERROR: the synth took too long to answer. The change may or may not have happened: check with synth_status."
     except (FileNotFoundError, ConnectionRefusedError):
-        return "ERROR: the synth relay isn't running on this computer. Opening the Hi Hi window starts it."
+        return "ERROR: the synth relay isn't running on this computer. Opening the Loyd window starts it."
     except (OSError, ValueError, KeyError, TypeError) as e:
         return f"ERROR: the synth relay didn't answer ({type(e).__name__})."
 

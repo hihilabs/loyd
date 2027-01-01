@@ -1,5 +1,5 @@
 """My week: the weekly phone and health report. No model, no network, no phone: the phone's
-side is the JSON My Hi Hi sends with a sync."""
+side is the JSON the Loyd app sends with a sync."""
 import importlib
 import json
 from datetime import date, datetime, timedelta
@@ -42,7 +42,7 @@ def test_every_new_loyd_has_my_week_with_its_unlock_tasks(w):
     assert names == ["Getting started", "My week"]
     pid = w.project_id()
     got = localbrain.get_project(pid)
-    assert [t["title"] for t in got["tasks"]][:2] == ["Install My Hi Hi on your phone", "Allow health data in My Hi Hi"]
+    assert [t["title"] for t in got["tasks"]][:2] == ["Install the Loyd app on your phone", "Allow health data in the Loyd app"]
     brief = localbrain.project_brief(pid, expand="What the weekly report reads")
     assert "not medical advice" in json.dumps(brief).lower()
 
@@ -100,10 +100,10 @@ def test_the_report_compares_with_the_week_before_and_gives_two_tips_at_most(w):
 
 def test_with_nothing_yet_it_says_what_unlocks_it(w):
     text = w.build(date(2027, 1, 4))["text"]
-    assert "Nothing to report" in text and "install My Hi Hi" in text
+    assert "Nothing to report" in text and "install the Loyd app" in text
     w.take({"device": device(usage=False), "health": {"status": "not_allowed"}})
     text = w.build(date(2027, 1, 4))["text"]
-    assert "allow health data" in text and "Screen time" in text and "install My Hi Hi" not in text
+    assert "allow health data" in text and "Screen time" in text and "install the Loyd app" not in text
     w.take({"health": {"status": "old_android"}})
     assert "Android 14 or later" in w.build(date(2027, 1, 4))["text"]
 
@@ -135,7 +135,7 @@ def test_no_report_for_a_week_from_before_loyd(w):
 def test_an_empty_week_nudges_once_then_stays_quiet(w):
     CLOCK["now"] = datetime(2027, 1, 11, 9, 0)
     first = w.tick()
-    assert first and "install My Hi Hi" in first["text"]
+    assert first and "install the Loyd app" in first["text"]
     CLOCK["now"] = datetime(2027, 1, 18, 9, 0)
     assert w.tick() is None
 
@@ -144,7 +144,7 @@ def test_only_an_app_that_knows_reports_gets_it_rung(w):
     import reminders
     w.take({"health": {"status": "ok", "days": days(date(2027, 1, 4), 2, steps=7000)}})
     CLOCK["now"] = datetime(2027, 1, 11, 8, 30)
-    old = reminders.sync({"ahead": 0, "actions": []})        # My Hi Hi 0.5 doesn't know reports
+    old = reminders.sync({"ahead": 0, "actions": []})        # Loyd 0.5 doesn't know reports
     assert not [r for r in old["rings"] if r["kind"] == "report"]
     new = reminders.sync({"ahead": 0, "actions": [], "knows": ["report"], "device": device()})
     (ring,) = [r for r in new["rings"] if r["kind"] == "report"]
@@ -192,7 +192,7 @@ def test_the_my_week_page_shows_each_day_and_what_is_still_locked(w):
     assert g["next_report"] == "Mon 11 Jan at 8:00"
     assert [(u["key"], u["done"]) for u in g["unlock"]] == [("phone", False), ("health", False), ("screen", False),
                                                            ("report", False)]
-    assert "Install My Hi Hi" in g["unlock"][0]["text"] and "Mon 11 Jan" in g["unlock"][3]["text"]
+    assert "Install the Loyd app" in g["unlock"][0]["text"] and "Mon 11 Jan" in g["unlock"][3]["text"]
 
     w.take({"device": device(usage=False, screen=[{"day": "2027-01-04", "minutes": 95}]),
             "health": {"status": "ok", "allowed": ["steps"], "days": days(date(2027, 1, 4), 2, steps=4200)}})

@@ -23,8 +23,8 @@ import java.time.format.DateTimeParseException;
 
 /**
  * "Add to calendar" and "Create a reminder" from any app, and invites (.ics) opened or shared from
- * mail: put it on your own Hi Hi, as an event on your calendar or as a reminder that rings this phone.
- * Nothing is sent until a button is tapped; while your Hi Hi can't be reached it waits on the phone.
+ * mail: put it on your own Loyd, as an event on your calendar or as a reminder that rings this phone.
+ * Nothing is sent until a button is tapped; while your Loyd can't be reached it waits on the phone.
  */
 public class AddActivity extends Screen {
     static final String CREATE_REMINDER = "android.intent.action.CREATE_REMINDER";   // Android 14's "Create a reminder"
@@ -75,10 +75,10 @@ public class AddActivity extends Screen {
     }
 
     private void show(boolean reminder, String what, LocalDateTime at, long length, String where) {
-        page(reminder ? "Add a reminder" : "Add to your Hi Hi");
+        page(reminder ? "Add a reminder" : "Add to your Loyd");
         if (Own.address(this) == null) {
-            say("Set My Hi Hi up with your own Hi Hi first.", 15);
-            button("Open My Hi Hi", () -> {
+            say("Set the app up with your own Loyd first.", 15);
+            button("Open the Loyd app", () -> {
                 startActivity(new Intent(this, MainActivity.class));
                 finish();
             });
@@ -103,7 +103,7 @@ public class AddActivity extends Screen {
             button("Put it on my calendar", event);
             button("Remind me then instead", ring);
         }
-        say("It goes to your own Hi Hi, nowhere else. Calendar events show on this phone in the calendar called My Hi Hi.", 13);
+        say("It goes to your own Loyd, nowhere else. Calendar events show on this phone in the calendar called Loyd.", 13);
     }
 
     private LocalDateTime typed() {

@@ -1,4 +1,4 @@
-"""Task services in the Hi Hi window (services.py + gui.ServicePlace): Google Tasks and Todoist
+"""Task services in the Loyd window (services.py + gui.ServicePlace): Google Tasks and Todoist
 show up as places whose lists are projects, through one button. Both are faked here with
 tiny servers in the shapes their real APIs answer with."""
 import http.client

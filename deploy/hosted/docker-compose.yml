@@ -1,4 +1,4 @@
-# One private copy of Hi Hi for one person who has no server of their own (2026-12-28).
+# One private Loyd window for one person who has no server of their own (2026-12-28).
 # Each person gets their own compose project, data folder, sign-in token and local port:
 #   ./new.sh <name> <port>
 # Only the window runs: no MCP server, no SSH keys, no hive worker. LOYD_HOSTED=on removes

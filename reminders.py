@@ -193,11 +193,11 @@ def phone_events(start, end):
 def phone_state():
     synced = _setting("phone_synced")
     if not _setting("phone_calendar"):
-        return ("The phone's calendar is not connected. It connects in the My Hi Hi app on the phone: "
+        return ("The phone's calendar is not connected. It connects in the Loyd app on the phone: "
                 "Phone calendar and alarms, then Allow.")
     hours = (time.time() - float(synced or 0)) / 3600
     return "Phone calendar connected." if hours < 24 else \
-        f"Phone calendar last seen {int(hours // 24)} day(s) ago; open My Hi Hi on the phone."
+        f"Phone calendar last seen {int(hours // 24)} day(s) ago; open Loyd on the phone."
 
 
 def next_alarm():

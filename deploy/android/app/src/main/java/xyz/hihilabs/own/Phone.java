@@ -28,19 +28,20 @@ import java.util.Map;
 import java.util.TimeZone;
 
 /**
- * One exchange with your own Hi Hi: send what you tapped, your calendar for the next two weeks
+ * One exchange with your own Loyd: send what you tapped, your calendar for the next two weeks
  * and your next clock alarm; get back what to ring. Nothing goes anywhere else.
  */
 final class Phone {
     private static final Object QUEUE = new Object();
     static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-    private static final String MINE = "My Hi Hi";          // the calendar this app writes, local to the phone
+    private static final String MINE = "My Hi Hi";          // the account of the calendar this app writes: a key, kept
+    private static final String SHOWN = "Loyd";             // its name on screen (My Hi Hi before 0.25)
 
     private static final long SLOW_EVERY = 2 * 3_600_000L;
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("phone", Context.MODE_PRIVATE); }
 
-    /** A new Hi Hi: send it everything on the next sync, and drop what only the old one knew. */
+    /** A new Loyd: send it everything on the next sync, and drop what only the old one knew. */
     static void forgetServer(Context c) {
         synchronized (QUEUE) {
             prefs(c).edit().remove("slow_at").remove("actions").remove("today").remove("rings")
@@ -84,7 +85,7 @@ final class Phone {
     /** Returns one line saying how it went. Blocks: never on the main thread. */
     static synchronized String sync(Context c) {
         String home = Own.address(c);
-        if (home == null) return say(c, "No Hi Hi address yet.");
+        if (home == null) return say(c, "No Loyd address yet.");
         try {
             JSONArray actions;
             synchronized (QUEUE) { actions = new JSONArray(prefs(c).getString("actions", "[]")); }
@@ -109,22 +110,22 @@ final class Phone {
             String cookie = CookieManager.getInstance().getCookie(home);
             if (cookie != null) headers.put("Cookie", cookie);
             Locked.Reply reply = Wire.send("POST", home + "api/phone/sync", headers, body.toString());
-            if (reply.status == 401) return say(c, "Sign in to your Hi Hi in the app first.");
-            if (reply.status == 404) return say(c, "Your Hi Hi is older than this app. Update it.");
-            if (reply.status != 200) return say(c, "Your Hi Hi said no (" + reply.status + ").");
+            if (reply.status == 401) return say(c, "Sign in to your Loyd in the app first.");
+            if (reply.status == 404) return say(c, "Your Loyd is older than this app. Update it.");
+            if (reply.status != 200) return say(c, "Your Loyd said no (" + reply.status + ").");
             drop(c, actions.length());
             if (slow) prefs(c).edit().putLong("slow_at", System.currentTimeMillis()).apply();
             JSONObject got = new JSONObject(reply.body);
             Ring.set(c, got.getJSONArray("rings"));
             if (calendarAllowed(c)) write(c, got.getJSONArray("events"));
-            JSONObject app = got.optJSONObject("app");      // the newest My Hi Hi your Hi Hi serves
+            JSONObject app = got.optJSONObject("app");      // the newest Loyd app your Loyd serves
             prefs(c).edit().putString("app_offer", app == null ? "" : app.toString()).apply();
             JSONObject today = got.optJSONObject("today");
             if (today != null) prefs(c).edit().putString("today", today.toString()).commit();
             TodayWidget.refresh(c);
             return say(c, "Up to date at " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".");
         } catch (Exception e) {
-            return say(c, "Couldn't reach your Hi Hi. What is already set still rings.");
+            return say(c, "Couldn't reach your Loyd. What is already set still rings.");
         }
     }
 
@@ -186,14 +187,26 @@ final class Phone {
                 .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL).build();
     }
 
-    private static long calendar(Context c) { return calendar(c, MINE, "myhihi", MINE, 0xFFFF5FA8); }
+    private static long calendar(Context c) { return calendar(c, MINE, "myhihi", SHOWN, 0xFFFF5FA8); }
 
     /** The app's own calendar for an account, made the first time. Read-only in the phone's calendar app. */
     static long calendar(Context c, String account, String name, String shown, int color) {
-        try (Cursor row = c.getContentResolver().query(Calendars.CONTENT_URI, new String[]{Calendars._ID},
+        try (Cursor row = c.getContentResolver().query(Calendars.CONTENT_URI,
+                new String[]{Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME},
                 Calendars.ACCOUNT_NAME + "=? AND " + Calendars.ACCOUNT_TYPE + "=?",
                 new String[]{account, CalendarContract.ACCOUNT_TYPE_LOCAL}, null)) {
-            if (row != null && row.moveToFirst()) return row.getLong(0);
+            if (row != null && row.moveToFirst()) {
+                long id = row.getLong(0);
+                if (!shown.equals(row.getString(1))) {      // renamed (My Hi Hi is now Loyd): same calendar, same events
+                    ContentValues v = new ContentValues();
+                    v.put(Calendars.CALENDAR_DISPLAY_NAME, shown);
+                    try {
+                        c.getContentResolver().update(ours(Calendars.CONTENT_URI, account), v,
+                                Calendars._ID + "=?", new String[]{String.valueOf(id)});
+                    } catch (RuntimeException e) { /* the old name stays; nothing else depends on it */ }
+                }
+                return id;
+            }
         }
         ContentValues v = new ContentValues();
         v.put(Calendars.ACCOUNT_NAME, account);

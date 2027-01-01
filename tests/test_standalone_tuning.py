@@ -200,7 +200,7 @@ def test_update_on_a_branch_still_pulls(tmp_path):
 
 
 def test_a_window_left_open_across_an_app_update_notices(tmp_path):
-    """bash keeps running the Hi Hi it loaded; Update restarts into the new one first."""
+    """bash keeps running the Loyd it loaded; Update restarts into the new one first."""
     assert app(tmp_path, 'stale_self && echo stale || echo same').strip() == "same"
     assert app(tmp_path, 'echo "# newer" >> "$HIHI_SELF"; stale_self && echo stale || echo same').strip() == "stale"
 

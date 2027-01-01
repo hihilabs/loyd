@@ -1,4 +1,4 @@
-/* Hi Hi window: one terminal, three panes. Colours come from the Hi Hi icon (violet, pink,
+/* Loyd window: one terminal, three panes. Colours come from the icon (violet, pink,
    blue); the pink logo stays put and glows while Loyd works, as in the terminal menu.
    Themes (theme.js picks one) only change the colours below. Whatever a theme makes them,
    --pink is the main accent and --blue the second one (links, code, focus). */
@@ -186,7 +186,7 @@ dialog img { display: block; width: min(260px, 70vw); margin: 4px auto; border-r
 .modes { display: flex; gap: 6px; } .modes button { flex: 1; }
 .modes button[aria-pressed="true"] { color: var(--on-pink); background: var(--pink); border-color: var(--pink); }
 @media (max-width: 760px) { .themes { grid-template-columns: repeat(2, minmax(0, 1fr)); } .modes button, .theme { min-height: 44px; } }
-.pick a.go.button { color: var(--on-pink); }          /* "Open in My Hi Hi" on any theme */
+.pick a.go.button { color: var(--on-pink); }          /* "Open in the Loyd app" on any theme */
 
 #board { width: min(720px, 96vw); height: 90dvh; overflow-y: auto; }
 #board[open] { display: flex; flex-direction: column; gap: 10px; }

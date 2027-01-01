@@ -1,5 +1,5 @@
 """Locked boards served by your own Loyd: the board server half of LOCKED_BOARDS.md (hihi.labs
-apps/ideas/), so My Hi Hi's locked boards work with no hihilabs account.
+apps/ideas/), so the Loyd app's locked boards work with no hihilabs account.
 
 The server only files sealed bytes and says who is on which board. It never holds a key that
 opens them, so nothing here reads, searches or checks a note. It follows hihi.labs'
@@ -153,11 +153,11 @@ def pair(body, headers):
     else:
         login = (headers.get("Tailscale-User-Login") or "").strip()
         if not tailscale_on():
-            raise Refused("type the code from Ideas, then Pair a phone, in your Hi Hi window", 403)
+            raise Refused("type the code from Ideas, then Pair a phone, in your Loyd window", 403)
         if not login:
-            raise Refused("open your Hi Hi through Tailscale (tailscale serve) to pair without a code", 403)
+            raise Refused("open your Loyd through Tailscale (tailscale serve) to pair without a code", 403)
         if not _allowed(login):
-            raise Refused("this Hi Hi doesn't let that Tailscale account in", 403)
+            raise Refused("this Loyd doesn't let that Tailscale account in", 403)
         pid = _person_row("tailscale:" + login.lower(), (headers.get("Tailscale-User-Name") or "").strip(),
                           fallback=login)
     raw = "hihilk_" + secrets.token_urlsafe(32)
@@ -169,7 +169,7 @@ def pair(body, headers):
 
 
 def _accept(body):
-    """A texted invite, used once: a new person on this Hi Hi, named by themselves. Being let in to the
+    """A texted invite, used once: a new person on this Loyd, named by themselves. Being let in to the
     board still waits on the maker's phone checking their proof (invite_proof)."""
     iid = _uuid(body.get("invite"), "invite")
     auth = str(body.get("auth") or "")
@@ -379,7 +379,7 @@ def members_(me, pk, data, method):
             raise Refused("only the person who made the board adds people", 403)
         wanted = _int(data.get("user"), "user")
         if not _one("SELECT 1 FROM board_people WHERE id=?", (wanted,)):
-            raise Refused("they have not paired a phone with this Hi Hi yet", 404)
+            raise Refused("they have not paired a phone with this Loyd yet", 404)
         _q("INSERT OR IGNORE INTO board_members (board, person, created) VALUES (?,?,?)",
            (b["id"], wanted, time.time()), write=True)
     keys = _keys()

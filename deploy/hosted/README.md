@@ -1,6 +1,6 @@
 # Hosted copies
 
-A private copy of Hi Hi for one person who has no server of their own. Each copy has its
+A private Loyd window for one person who has no server of their own. Each copy has its
 own container, data folder and sign-in. All copies share one local model server.
 
 **Not ready for the public.** Nothing here has been started on our hardware yet.

@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Daily totals from Health Connect, Android's own health store (built in from Android 14), for the
- * weekly report on your own Hi Hi: steps, sleep, resting heart rate and workout minutes for the
+ * weekly report on your own Loyd: steps, sleep, resting heart rate and workout minutes for the
  * last eight days. Totals only, never the readings themselves. Uses the platform's own interface,
  * so the app needs no extra library. On Android 14 and later the phone counts steps itself once an
  * app may read them; sleep and heart rate come from a watch or app that writes to Health Connect.

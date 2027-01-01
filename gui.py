@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-The Hi Hi window (2026-12-26): a graphical terminal for Loyd and your projects, in a
+The Loyd window (2026-12-26): a graphical terminal for Loyd and your projects, in a
 desktop window or installed on a phone (binsky: "a gui terminal version of hihi, local
 projects and remote if connected to vps or the nodes connected", then "same for pixel").
 
@@ -1197,7 +1197,7 @@ def pick_best(text, tries):
 
 def helper_prompt(who, place, project, text, history):
     """What the stand-in is told: the question, the project, and what Loyd already tried."""
-    out = ["You are standing in for Loyd, a small local model in the Hi Hi window on this person's computer. "
+    out = ["You are standing in for Loyd, a small local model in the Loyd window on this person's computer. "
            "Answer their question in plain words. " +
            ("You can only read files in the current folder. " if who == "claude" else
             "You have no tools and cannot open files: answer from what is written here, in ordinary sentences. "
@@ -1512,7 +1512,7 @@ def prefs(user, new=None):
 
 
 def newest_app(folder=None):
-    """The newest My Hi Hi this box serves (gui/my-hihi-<version>.apk): the app offers it when it is
+    """The newest Loyd app this box serves (gui/my-hihi-<version>.apk): the app offers it when it is
     newer than itself. None when there is none."""
     best = None
     try:
@@ -1633,7 +1633,7 @@ def qr_image(text):
 
 
 def phone_link(url, token=None):
-    """What the phone code holds. One scan does it all: with the My Hi Hi app, the page hands the app
+    """What the phone code holds. One scan does it all: with the Loyd app, the page hands the app
     this address, a second sign-in code (each works once) and a locked-boards code; in a browser it
     signs in. Returns (link, browser code, boards code or "")."""
     code = make_code(token)
@@ -1708,7 +1708,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n)
         # A form on another site can't set this header, so it can't act with your cookie.
         if self.headers.get("X-Hihi") != "1":
-            raise Oops("Not from the Hi Hi window.", 403)
+            raise Oops("Not from the Loyd window.", 403)
         try:
             data = json.loads(raw or b"{}")
         except ValueError:
@@ -1744,9 +1744,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             at = traceback.extract_tb(e.__traceback__)[-1]
             log(f"{path.path}: {type(e).__name__}: {e} (at {os.path.basename(at.filename)}:{at.lineno})")
-            self._send({"error": "Something went wrong in the Hi Hi window. Log, under the projects, says what."}, 500)
+            self._send({"error": "Something went wrong in the Loyd window. Log, under the projects, says what."}, 500)
 
-    # Locked boards for My Hi Hi (boards.py): a phone's own token, never the window's cookie.
+    # Locked boards for the Loyd app (boards.py): a phone's own token, never the window's cookie.
     BOARD_BODY = 320 * 1024
 
     def _boards(self):
@@ -1807,7 +1807,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"ok": True})
 
     def app_info(self, _q):
-        """Which My Hi Hi this box serves, for a friend's join page before they have signed in to anything.
+        """Which Loyd app this box serves, for a friend's join page before they have signed in to anything.
         Only the file name and version: the file itself is served to anyone who reaches the box already."""
         self._send({"app": newest_app()})
 
@@ -1920,11 +1920,11 @@ class Handler(BaseHTTPRequestHandler):
         """Where Google sends the browser back. A small page, not the window."""
         try:
             self.server.sign_ins.finish(self.server.places, q.get("state"), q.get("code"), q.get("error"))
-            text, good = "Google Tasks is connected. Go back to the Hi Hi window; you can close this tab.", True
+            text, good = "Google Tasks is connected. Go back to the Loyd window; you can close this tab.", True
         except Oops as e:
             text, good = str(e), False
         page = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-                "<title>Hi Hi</title><body style='font:18px system-ui;max-width:32em;margin:3em auto;padding:0 1em'>"
+                "<title>Loyd</title><body style='font:18px system-ui;max-width:32em;margin:3em auto;padding:0 1em'>"
                 f"<h1>{'Connected' if good else 'Not connected'}</h1><p>{html_escape(text)}</p>").encode()
         self._head(200 if good else 400, "text/html; charset=utf-8", len(page),
                    {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
@@ -2282,7 +2282,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"rooms": self._ideas(ident, rooms.listing, False)})
 
     def room_set(self, b, ident):
-        """Tie a locked board to a project as its room (My Hi Hi makes the board, then says which)."""
+        """Tie a locked board to a project as its room (the Loyd app makes the board, then says which)."""
         if b.get("board"):
             got = self._ideas(ident, lambda: rooms.tie(b.get("place"), b.get("id"), b.get("board"), b.get("name"),
                                                          f"gui:{ident['user']}"))
@@ -2293,7 +2293,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"room": got})
 
     def board_code(self, _b, ident):
-        """A one-time code that pairs My Hi Hi's locked boards with this Hi Hi."""
+        """A one-time code that pairs the Loyd app's locked boards with this Loyd."""
         self._operator(ident)
         if not localbrain.enabled():
             raise Oops("Locked boards need Loyd's own memory (LOYD_BRAIN_DB).", 404)
@@ -2319,7 +2319,7 @@ class Handler(BaseHTTPRequestHandler):
     def window_log(self, _q, ident):
         """What went wrong lately. The owner's only: a line can quote a project's own text."""
         if not ident["operator"]:
-            raise Oops("Only the owner of this Hi Hi sees its log.", 403)
+            raise Oops("Only the owner of this Loyd sees its log.", 403)
         with LOG_LOCK:
             lines = [dict(x) for x in LOG]
         self._send({"since": STARTED, "lines": lines, "full": "DOCKER_CONTEXT=default docker logs -t loyd-standalone-gui-1"})
@@ -2351,7 +2351,7 @@ class Handler(BaseHTTPRequestHandler):
         (application/octet-stream). Either way checked first, and what is there now kept."""
         if self.headers.get("X-Hihi") != "1":
             self.close_connection = True
-            raise Oops("Not from the Hi Hi window.", 403)
+            raise Oops("Not from the Loyd window.", 403)
         path = self._brain_file(ident)
         kind = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
         if kind != "application/octet-stream":
@@ -2462,7 +2462,7 @@ class SignIns:
             trip["used"] = True
         try:
             if error or not code:
-                raise Oops("Google didn't let Hi Hi in" + (f" ({str(error)[:60]})." if error else ". Try again."))
+                raise Oops("Google didn't let Loyd in" + (f" ({str(error)[:60]})." if error else ". Try again."))
             try:
                 client = services.Google.finish(trip["client_id"], trip["client_secret"], code, trip["redirect"], trip["verifier"])
                 client.lists()                          # the key works for Tasks, not only for signing in
@@ -2515,8 +2515,8 @@ def main(argv=None):
     host, port = os.getenv("LOYD_GUI_HOST", "127.0.0.1"), int(os.getenv("LOYD_GUI_PORT", "8849"))
     if not users():
         raise SystemExit("No LOYD_MCP_TOKENS, so nobody could sign in. Set it first.")
-    log(f"Hi Hi window on http://{host}:{port}/ · acts={tools.where()} · mode={tools.mode()}")
-    log(f"Hi Hi window · {tools.readonly_isolation()}")
+    log(f"Loyd window on http://{host}:{port}/ · acts={tools.where()} · mode={tools.mode()}")
+    log(f"Loyd window · {tools.readonly_isolation()}")
     if localbrain.enabled() and not tools.HIVE:
         threading.Thread(target=week_clock, daemon=True).start()
     Server((host, port)).serve_forever()

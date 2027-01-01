@@ -21,17 +21,17 @@ ships, add a row here in the same change.
 | never use the cloud at all | `LOYD_BRAIN_POLICY=local-only` | `brain.py` |
 | run on a small device | `LOYD_PROFILE=pocket loyd` | `profiles/pocket.json` |
 | run a Loyd of my own, no Hi Hi needed | `deploy/standalone/up.sh`: own memory, own local model | `deploy/standalone/README.md` |
-| click an icon on an Ubuntu desktop to set up and run Loyd | `deploy/desktop/install.sh`, then **Hi Hi** in the app grid | `deploy/desktop/hihi` |
+| click an icon on an Ubuntu desktop to set up and run Loyd | `deploy/desktop/install.sh`, then **Loyd** in the app grid | `deploy/desktop/hihi` |
 | use llama.cpp, vLLM or LM Studio as the model | `LOYD_LLM_API=openai` | `loyd_core.py` |
-| let someone else audit my projects, read-only | `share.py`, or **a** in the Hi Hi app: one file, they never connect to this box | `deploy/standalone/README.md` |
+| let someone else audit my projects, read-only | `share.py`, or **a** in the Loyd app: one file, they never connect to this box | `deploy/standalone/README.md` |
 | use the tools with no model at all | `loyd --no-model`, or `/menu` and `/run` | `nomodel.py` |
 | share the GPU between vision and Loyd's big model | `/gpu status`, `/gpu offline`, `/gpu online` | `gpumode.py`, `scripts/gpu_mode.sh` |
 | read or write hihilabs project memory | the brain tools (`project_brief`, `create_project_memory`, …) | `hihibrain.py`, `MCP.md` |
 | use an AMD Radeon or Intel Arc card (not just NVIDIA) | automatic: `deploy/standalone/gpu.sh` picks CUDA, ROCm, Vulkan or CPU | `deploy/standalone/README.md` (Graphics cards) |
 | have Hi Hi send work to a Loyd on another box | `hivenode.py` (the `hive` service, or **Join the Hi Hi hive** in the app) | `deploy/standalone/README.md` |
 | keep project memory on this box instead | `LOYD_BRAIN_DB=<file>`: the same tools in SQLite | `localbrain.py` |
-| back up, export or restore that memory | **Memory** in the Hi Hi window, or `python localbrain.py backup` / `restore` | `brainfile.py`, `deploy/standalone/README.md` (Your memory is safe across updates) |
-| a weekly report on my phone and my health | **My week** (every Loyd has it); ask "how was my week"; allow health data in My Hi Hi's Phone screen | `myweek.py`, `deploy/android/README.md` |
+| back up, export or restore that memory | **Memory** in the Loyd window, or `python localbrain.py backup` / `restore` | `brainfile.py`, `deploy/standalone/README.md` (Your memory is safe across updates) |
+| a weekly report on my phone and my health | **My week** (every Loyd has it); ask "how was my week"; allow health data in the Loyd app's Phone screen | `myweek.py`, `deploy/android/README.md` |
 | weather at home and snow on my mountains | My week page, **Outside**: Set up weather (home, then ski areas within a distance or picked); or ask "how is the skiing"; the Monday report gets the week ahead; `LOYD_WEATHER=off` stops every call | `weather.py` |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
 | audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
@@ -86,9 +86,9 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `cli.py`, `nomodel.py` | the terminal app, and its no-model mode |
 | `loyd_core.py`, `claude_backend.py`, `brain.py` | the local agent loop, the Claude agent loop, the router between them |
 | `loyd_mcp.py` | the MCP server (OAuth, tokens, rate limit) |
-| `deploy/desktop/hihi-app` | shows the Hi Hi window as a desktop app, no browser needed, with this Loyd's own ideas and rooms as a second tab (/#ideas) and a Schedule tab (Hi Hi, Google, Outlook, Proton or any calendar address); `hihi-window` starts it |
+| `deploy/desktop/hihi-app` | shows the Loyd window as a desktop app, no browser needed, with this Loyd's own ideas and rooms as a second tab (/#ideas) and a Schedule tab (Hi Hi, Google, Outlook, Proton or any calendar address); `hihi-window` starts it |
 | `deploy/desktop/hihi-alerts` | Hi Hi's reminders as desktop notifications, window open or not; `hihi-window alerts` turns it on |
-| `gui.py`, `gui/` | the Hi Hi window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
+| `gui.py`, `gui/` | the Loyd window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
 | `services.py` | task services in the window (Connect a service): Google Tasks and Todoist lists as projects, one shape for adding more |
 | `profiles.py`, `profiles/` | device profiles |
 | `gpuload.py` | "is the GPU busy?" without counting Loyd's own model |

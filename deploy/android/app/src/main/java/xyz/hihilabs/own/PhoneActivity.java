@@ -14,8 +14,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Settings, in three parts: this phone (what it shares with your Hi Hi, with the buttons to allow
- * it), your Hi Hi (its address, updates, and whether Claude and OpenCode are there to help), and
+ * Settings, in three parts: this phone (what it shares with your Loyd, with the buttons to allow
+ * it), your Loyd (its address, updates, and whether Claude and OpenCode are there to help), and
  * the other place kept in the app (hihilabs.xyz: connected for alerts and its calendar, or not).
  */
 public class PhoneActivity extends Activity {
@@ -89,7 +89,7 @@ public class PhoneActivity extends Activity {
         return t;
     }
 
-    /** Claude and OpenCode: whether your Hi Hi has them, as its window says. Signing them in stays on that computer. */
+    /** Claude and OpenCode: whether your Loyd has them, as its window says. Signing them in stays on that computer. */
     private void askHelpers() {
         String home = Own.address(this);
         if (home == null) {
@@ -189,7 +189,7 @@ public class PhoneActivity extends Activity {
     /**
      * Screen time. From Android 13 an app installed from a file (not a store) finds the Usage access
      * switch greyed out, "Controlled by Restricted Setting", until the person allows restricted
-     * settings for it in App info. Every friend who sideloads My Hi Hi meets this, so say how first.
+     * settings for it in App info. Every friend who sideloads Loyd meets this, so say how first.
      */
     private void screen() {
         if (Build.VERSION.SDK_INT < 33 || Device.usageAllowed(this)) {
@@ -221,7 +221,7 @@ public class PhoneActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] asked, int[] got) { now(); }
 
-    /** Point the app at another Hi Hi, such as the one on your own computer. */
+    /** Point the app at another Loyd, such as the one on your own computer. */
     private void change() {
         startActivity(new Intent(this, MainActivity.class).putExtra(MainActivity.CHANGE, true)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
