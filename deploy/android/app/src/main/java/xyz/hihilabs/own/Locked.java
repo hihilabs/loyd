@@ -144,7 +144,7 @@ final class Locked {
         this.store = store;
         String saved = store.load();
         s = saved == null ? new JSONObject() : new JSONObject(saved);
-        for (String k : new String[]{"boards", "people", "verified", "checked"})
+        for (String k : new String[]{"boards", "people", "verified", "checked", "invites", "by_invite"})
             if (!s.has(k)) s.put(k, new JSONObject());
         if (!s.has("outbox")) s.put("outbox", new JSONArray());
     }
@@ -370,6 +370,7 @@ final class Locked {
         JSONObject me = api("GET", "me", null);
         JSONArray people = api("GET", "people", null).getJSONArray("people");
         for (int i = 0; i < people.length(); i++) keepPerson(people.getJSONObject(i));
+        joined();
         JSONArray listed = me.getJSONArray("boards");
         JSONObject boards = s.getJSONObject("boards");
         List<String> gone = keys(boards);
@@ -390,8 +391,161 @@ final class Locked {
         for (String id : gone) boards.remove(id);
         save();
         flush();
+        checkInvites();
         for (String id : keys(boards)) handOn(id);
         save();
+    }
+
+    // ---- invites by text
+    static final class Invite {
+        String id, board, expires = "";
+        boolean used, bad;
+    }
+
+    /**
+     * An invite to one of my boards, as a link to send by text. The secret stays in the link and on this
+     * phone; the server keeps a hash of the part that lets a phone pair once. My fingerprint rides along,
+     * so the invited phone knows me without a code read out in person.
+     */
+    String invite(String board) throws Exception {
+        if (board(board).getInt("owner") != me()) throw new Refused("Only the person who made the board invites people.", 403);
+        byte[] secret = Crypto.random(32);
+        String id = UUID.randomUUID().toString();
+        api("POST", "boards/" + board + "/invites", new JSONObject().put("id", id)
+                .put("digest", Crypto.sha256hex(Crypto.inviteAuth(secret))));
+        s.getJSONObject("invites").put(id, new JSONObject().put("board", board).put("secret", Crypto.b64(secret)));
+        save();
+        return inviteLink(server(), id, secret, myFingerprint());
+    }
+
+    static String inviteLink(String server, String id, byte[] secret, String fingerprint) {
+        return server + "#j=" + id + "&k=" + Crypto.b64url(secret) + "&f=" + fingerprint;
+    }
+
+    /** My open invites to a board, as the server lists them. */
+    List<Invite> invites(String board) throws Exception {
+        JSONArray rows = api("GET", "boards/" + board + "/invites", null).getJSONArray("invites");
+        List<Invite> out = new ArrayList<>();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject r = rows.getJSONObject(i);
+            Invite v = new Invite();
+            v.id = r.getString("id");
+            v.board = board;
+            v.expires = r.optString("expires");
+            v.used = !r.isNull("user");
+            JSONObject mine = s.getJSONObject("invites").optJSONObject(v.id);
+            v.bad = mine != null && mine.optBoolean("bad");
+            out.add(v);
+        }
+        return out;
+    }
+
+    void takeBack(String board, String id) throws Exception {
+        api("DELETE", "boards/" + board + "/invites/" + id, null);
+        s.getJSONObject("invites").remove(id);
+        save();
+    }
+
+    /** Someone used one of my invites: if their keys carry the link's proof, they are checked and let in. */
+    private void checkInvites() throws Exception {
+        JSONObject mine = s.getJSONObject("invites");
+        java.util.Set<String> asked = new java.util.HashSet<>();
+        for (String id : keys(mine)) {
+            String board = mine.getJSONObject(id).getString("board");
+            if (!s.getJSONObject("boards").has(board)) {
+                mine.remove(id);                            // the board is gone
+                continue;
+            }
+            if (!asked.add(board)) continue;
+            JSONArray rows = api("GET", "boards/" + board + "/invites", null).getJSONArray("invites");
+            java.util.Set<String> open = new java.util.HashSet<>();
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject r = rows.getJSONObject(i);
+                open.add(r.getString("id"));
+                JSONObject kept = mine.optJSONObject(r.getString("id"));
+                if (kept == null || r.isNull("user") || r.isNull("proof") || kept.optBoolean("bad")) continue;
+                int user = r.getInt("user");
+                JSONObject p = s.getJSONObject("people").optJSONObject(String.valueOf(user));
+                if (p == null || !p.has("enc_public")) continue;      // their keys aren't up yet
+                String want = Crypto.inviteProof(Crypto.unb64(kept.getString("secret")), p.getString("person"),
+                        p.getString("enc_public"), p.getString("sign_public"));
+                if (!java.security.MessageDigest.isEqual(Crypto.utf8(want), Crypto.utf8(r.getString("proof")))) {
+                    kept.put("bad", true);                  // not the keys that came with my link: never let in
+                    save();
+                    continue;
+                }
+                String fp = fingerprintOf(p);
+                s.getJSONObject("verified").put(p.getString("person"), fp);
+                s.getJSONObject("checked").put(String.valueOf(user), p.getString("person"));
+                s.getJSONObject("by_invite").put(p.getString("person"), true);
+                save();
+                api("POST", "boards/" + board + "/members", new JSONObject().put("user", user));
+                api("DELETE", "boards/" + board + "/invites/" + r.getString("id"), null);
+                mine.remove(r.getString("id"));
+                save();
+                putKey(false);                              // the recovery copy remembers who was checked
+            }
+            for (String id2 : keys(mine))                   // expired or taken back elsewhere
+                if (mine.getJSONObject(id2).getString("board").equals(board) && !open.contains(id2)) mine.remove(id2);
+        }
+        save();
+    }
+
+    /** Pairs this phone with the Hi Hi in an invite link, as a new person with the name they gave. */
+    void pairInvite(String server, String id, String secretB64url, String fingerprint, String name, String label)
+            throws Exception {
+        byte[] secret;
+        try {
+            secret = Crypto.unb64url(secretB64url);
+        } catch (IllegalArgumentException e) {
+            throw new Refused("That invite link is broken. Ask for a new one.", 400);
+        }
+        if (secret.length != 32 || !fingerprint.matches("[0-9a-f]{64}"))
+            throw new Refused("That invite link is broken. Ask for a new one.", 400);
+        if (!server.equals(server()) && s.has("server")) forget();
+        s.put("server", server);
+        s.remove("token");
+        JSONObject r = api("POST", "pair", new JSONObject().put("invite", id).put("auth", Crypto.inviteAuth(secret))
+                .put("name", name).put("label", label));
+        if (s.has("user") && s.getInt("user") != r.getInt("user")) forget();
+        s.put("server", server).put("token", r.getString("token")).put("user", r.getInt("user")).put("name", r.getString("name"))
+                .put("joining", new JSONObject().put("id", id).put("secret", Crypto.b64(secret)).put("host", fingerprint));
+        save();
+    }
+
+    /** True while this phone is waiting to be let in through an invite. */
+    boolean joining() { return s.has("joining"); }
+
+    /**
+     * After an invite: send the proof that these keys came with the link, and take the inviter as checked
+     * (their fingerprint was in the link). Runs inside sync, once keys exist.
+     */
+    private void joined() throws Exception {
+        JSONObject j = s.optJSONObject("joining");
+        if (j == null || !ready()) return;
+        if (!j.optBoolean("sent")) {
+            api("POST", "invite/proof", new JSONObject().put("id", j.getString("id")).put("proof",
+                    Crypto.inviteProof(Crypto.unb64(j.getString("secret")), personId(), myPublic("enc"), myPublic("sign"))));
+            j.put("sent", true);
+            save();
+        }
+        for (String user : keys(s.getJSONObject("people"))) {
+            JSONObject p = s.getJSONObject("people").getJSONObject(user);
+            if (!j.getString("host").equals(fingerprintOf(p))) continue;
+            s.getJSONObject("verified").put(p.getString("person"), j.getString("host"));
+            s.getJSONObject("checked").put(user, p.getString("person"));
+            s.getJSONObject("by_invite").put(p.getString("person"), true);
+            s.remove("joining");
+            save();
+            putKey(false);
+            return;
+        }
+    }
+
+    /** True when this person was checked through an invite link rather than face to face. */
+    boolean byInvite(int user) throws Exception {
+        JSONObject p = s.getJSONObject("people").optJSONObject(String.valueOf(user));
+        return p != null && p.has("person") && s.getJSONObject("by_invite").has(p.getString("person"));
     }
 
     private String envelopeInfo(String board, int epoch, String recipient) {

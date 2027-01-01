@@ -187,3 +187,28 @@ def test_install_puts_both_apps_and_their_own_icons_in_place(tmp_path):
         assert (share / f"icons/hicolor/scalable/apps/{app}.svg").is_file()
         assert os.access(tmp_path / f".local/bin/{app}", os.X_OK)
     assert os.access(tmp_path / ".local/bin/hihi-app", os.X_OK)
+
+
+def test_the_schedule_tab_goes_only_where_it_was_pointed():
+    app = os.path.join(ROOT, "deploy", "desktop", "hihi-app")
+    py = next((x for x in ("/usr/bin/python3", "/usr/bin/python3.12") if os.path.exists(x)
+               and subprocess.run([x, app, "--check"], capture_output=True).returncode != 3), None)
+    if not py:
+        pytest.skip("WebKitGTK isn't installed here")
+    p = subprocess.run([py, "-I", os.path.join(ROOT, "tests", "fixtures", "schedule_check.py")],
+                       capture_output=True, text=True, timeout=30)
+    assert p.returncode == 0, p.stderr
+    got = json.loads(p.stdout.strip().splitlines()[-1])
+    picks = got["picks"]
+    assert picks["hihi"] == ["https://hihilabs.xyz/dash/", []]          # Hi Hi's glance, on Hi Hi's sign-in
+    assert picks["hihi-week"] == ["https://hihilabs.xyz/calendar/", []]
+    assert picks["google"][0].startswith("https://calendar.google.com/") and picks["google"][1] == ["google.com"]
+    assert "microsoftonline.com" in picks["outlook"][1] and picks["proton"][1] == ["proton.me"]
+    assert picks["other"] == ["https://cal.fastmail.com/me", ["fastmail.com"]]
+    assert picks["nope"] is None and picks["other_http"] is None and picks["junk"] is None
+    assert got["typed"] == {"cal.example.org/me": "https://cal.example.org/me",
+                            "https://nextcloud.home.arpa/apps/calendar": "https://nextcloud.home.arpa/apps/calendar",
+                            "http://cal.example.org": None, "localhost": None, "not an address": None, "": None}
+    assert got["sites"] == {"https://accounts.google.com/x": True, "https://google.com/": True,
+                            "https://notgoogle.com/": False, "http://calendar.google.com/": False,
+                            "https://google.com.evil.example/": False}

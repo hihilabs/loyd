@@ -19,13 +19,18 @@ HIHI_REPO="${HIHI_REPO:-https://github.com/hihilabs/loyd.git}"
 HIHI_BRANCH="${HIHI_BRANCH:-release}"
 LOYD_DIR="$HIHI_HOME/loyd"
 STACK="$LOYD_DIR/deploy/standalone"
+# This file as it was when this window opened. bash keeps running what it loaded, so a window
+# left open across an update of Hi Hi itself would run the old steps (2027-01-01: a window open
+# since Dec 28 ran the pre-release Update and git refused with "Diverging branches").
+HIHI_SELF="$(readlink -f "${BASH_SOURCE[0]:-$0}" 2>/dev/null)"
+HIHI_SELF_SUM="$(cksum < "$HIHI_SELF" 2>/dev/null)"
 
 c()    { printf '\033[%sm%s\033[0m' "$1" "$2"; }
 say()  { printf '%s %s\n' "$(c 36 '▸')" "$*"; }
 ok()   { printf '%s %s\n' "$(c 32 '✓')" "$*"; }
 warn() { printf '%s %s\n' "$(c 33 '!')" "$*"; }
 bad()  { printf '%s %s\n' "$(c 31 '✗')" "$*"; }
-ask()  { local a; read -r -p "$(c 33 "? $1 [y/N] ")" a </dev/tty; [[ "$a" =~ ^[Yy] ]]; }
+ask()  { local a=""; read -r -p "$(c 33 "? $1 [y/N] ")" a </dev/tty; [[ "$a" =~ ^[Yy] ]]; }
 pause(){ read -r -p "$(c 2 'Press Enter to go on…')" _ </dev/tty; }
 
 LOGO_LINES=7      # the art below plus one blank line
@@ -212,20 +217,81 @@ loyd_ref() {
   local t; t="$(newest_release)"; echo "${t:-main}"
 }
 
+# Files git tracks that were changed by hand in Loyd's folder (his memory and settings in
+# data/ and .env are not tracked, so they never count). Moving would mix them in or stop.
+hand_edits() { git -C "$LOYD_DIR" status --porcelain --untracked-files=no; }
+no_hand_edits() {
+  local e; e="$(hand_edits)"; [ -z "$e" ] && return 0
+  bad "These Loyd files were changed on this computer, so Hi Hi left everything as it was:"
+  sed 's/^/    /' <<<"$e" | head -10
+  say "Nothing was lost. Save or undo those changes in $LOYD_DIR, then pick 4 again."
+  return 1
+}
+
+# Commits this copy has that the download doesn't (made here, or from a branch since rewritten).
+# Shown, then kept on a branch of their own before Loyd moves, so nothing is ever thrown away.
+keep_own_commits() {   # $1 what Loyd moves to; the rest: what already holds the commits that don't count
+  local to="$1" name="hihi-kept-$(date +%Y%m%d-%H%M%S)" n; shift
+  n="$(git -C "$LOYD_DIR" rev-list --count HEAD --not "$@" 2>/dev/null)"
+  warn "This copy of Loyd has ${n:-some} change(s) of its own that $to doesn't have:"
+  git -C "$LOYD_DIR" log --format='    %h %ad %s' --date=short -n 10 HEAD --not "$@" 2>/dev/null
+  if ! ask "Keep them on a side branch ($name) and move Loyd to $to?"; then
+    say "Nothing was changed. Loyd stays where he is."; return 1
+  fi
+  git -C "$LOYD_DIR" branch "$name" HEAD || { bad "Couldn't keep them, so nothing was changed."; return 1; }
+  ok "Kept on branch $name (git -C $LOYD_DIR log $name shows them)."
+}
+
+# A branch install: fast-forward when it can. When this copy went its own way, say so plainly,
+# show what is only here, and move only on a yes, after keeping those commits on a side branch.
+update_branch() {
+  local d="$LOYD_DIR" up counts ahead behind
+  git -C "$d" symbolic-ref -q HEAD >/dev/null \
+    || { bad "Loyd is pinned to one version, not following $HIHI_BRANCH. Nothing was changed."; return 1; }
+  up="$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" \
+    || { bad "Loyd's branch doesn't follow a download. Nothing was changed."; return 1; }
+  git -C "$d" fetch -q || { bad "Couldn't reach Loyd's download. Nothing was changed."; return 1; }
+  # A shallow copy (the first install) may not hold enough history to see the two connect.
+  if ! git -C "$d" merge-base HEAD '@{u}' >/dev/null 2>&1 \
+     && [ "$(git -C "$d" rev-parse --is-shallow-repository)" = true ]; then
+    git -C "$d" fetch -q --unshallow 2>/dev/null || true
+  fi
+  counts="$(git -C "$d" rev-list --left-right --count 'HEAD...@{u}' 2>/dev/null)" \
+    || { bad "Couldn't compare Loyd with the download. Nothing was changed."; return 1; }
+  read -r ahead behind <<<"$counts"
+  if [ "$behind" = 0 ]; then
+    [ "$ahead" = 0 ] && ok "Loyd is up to date." \
+      || warn "Loyd has $ahead change(s) of his own and nothing new to download. Nothing was changed."
+    return 0
+  fi
+  no_hand_edits || return 1
+  if [ "$ahead" != 0 ]; then
+    keep_own_commits "$up" '@{u}' || return 1
+    git -C "$d" reset -q --hard '@{u}' || { bad "Couldn't move to $up."; return 1; }
+  else
+    git -C "$d" merge -q --ff-only '@{u}' || { bad "Couldn't get the update. Nothing was changed."; return 1; }
+  fi
+  ok "Loyd is on the newest $up ($(git -C "$d" rev-parse --short HEAD))."
+}
+
 # Update's download. A branch moves forward; a release moves to the newest tag, if newer.
 get_update() {
   if [ "$HIHI_BRANCH" != release ] || ! git -C "$LOYD_DIR" remote get-url origin >/dev/null 2>&1; then
-    git -C "$LOYD_DIR" pull -q --ff-only || { bad "Couldn't get the update."; return 1; }
-    return 0
+    update_branch; return
   fi
   local t now
   t="$(newest_release "$(git -C "$LOYD_DIR" remote get-url origin)")"
   [ -n "$t" ] || { bad "Couldn't find Loyd's newest release."; return 1; }
   now="$(git -C "$LOYD_DIR" describe --tags --exact-match 2>/dev/null)"
   if [ "$now" = "$t" ]; then ok "Loyd is on the newest release ($t)."; return 0; fi
+  no_hand_edits || return 1
+  git -C "$LOYD_DIR" fetch -q --depth 1 origin "refs/tags/$t:refs/tags/$t" || { bad "Couldn't get $t."; return 1; }
+  # Commits made here that no branch or tag holds would be left behind by the move: keep them.
+  if [ -z "$now" ] && [ -z "$(git -C "$LOYD_DIR" for-each-ref --contains HEAD --count=1)" ]; then
+    keep_own_commits "$t" --branches --tags --remotes || return 1
+  fi
   say "Moving Loyd to $t${now:+ (from $now)}…"
-  git -C "$LOYD_DIR" fetch -q --depth 1 origin "refs/tags/$t:refs/tags/$t" \
-    && git -C "$LOYD_DIR" checkout -q --detach "$t" || { bad "Couldn't get $t."; return 1; }
+  git -C "$LOYD_DIR" checkout -q --detach "$t" || { bad "Couldn't get $t."; return 1; }
 }
 
 install_loyd() {
@@ -300,7 +366,14 @@ backup_brain() {
   esac
 }
 
+# True when Hi Hi on disk is newer than this running window: then restart into it.
+stale_self() { [ -n "$HIHI_SELF_SUM" ] && [ -f "$HIHI_SELF" ] && [ "$(cksum < "$HIHI_SELF")" != "$HIHI_SELF_SUM" ]; }
+
 update_loyd() {
+  if stale_self; then
+    warn "Hi Hi itself was updated after this window opened. Restarting it first; then pick 4 again."
+    pause; unpin; exec "$HIHI_SELF"
+  fi
   backup_brain || return 1
   get_update || return 1
   gpu_refresh

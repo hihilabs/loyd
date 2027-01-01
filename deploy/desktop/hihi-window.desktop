@@ -2,11 +2,11 @@
 Type=Application
 Name=Hi Hi Window
 GenericName=Your projects and Loyd
-Comment=Projects, machines, Loyd and your ideas in one window
+Comment=Projects, machines, Loyd, your ideas and your schedule in one window
 Exec=hihi-window
 Icon=hihi-window
 Terminal=false
 Categories=Utility;
-Keywords=loyd;hihi;ideas;projects;terminal;
+Keywords=loyd;hihi;ideas;projects;terminal;schedule;calendar;
 StartupNotify=true
 StartupWMClass=xyz.hihilabs.Window

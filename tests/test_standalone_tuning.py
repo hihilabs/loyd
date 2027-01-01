@@ -197,3 +197,87 @@ def test_update_on_a_branch_still_pulls(tmp_path):
     _git("commit", "-qam", "later", cwd=src)
     assert "ok" in app(tmp_path, 'get_update && echo ok', HIHI_BRANCH="main")
     assert (loyd / "v.txt").read_text() == "later"
+
+
+def test_a_window_left_open_across_an_app_update_notices(tmp_path):
+    """bash keeps running the Hi Hi it loaded; Update restarts into the new one first."""
+    assert app(tmp_path, 'stale_self && echo stale || echo same').strip() == "same"
+    assert app(tmp_path, 'echo "# newer" >> "$HIHI_SELF"; stale_self && echo stale || echo same').strip() == "stale"
+
+
+def _diverged(tmp_path):
+    """A branch install with one commit made here while the download moved on without it."""
+    src = _repo(tmp_path, ["v0.1.0"])
+    loyd = tmp_path / ".local/share/hihi/loyd"
+    _git("clone", "-q", "--branch", "main", f"file://{src}", str(loyd))
+    (loyd / "mine.txt").write_text("made on this box")
+    _git("add", "mine.txt", cwd=loyd)
+    _git("commit", "-qm", "box-only fix", cwd=loyd)
+    (src / "v.txt").write_text("later")
+    _git("commit", "-qam", "later", cwd=src)
+    return src, loyd
+
+
+def _head(loyd, ref="HEAD"):
+    return subprocess.run(["git", "-C", str(loyd), "rev-parse", ref], capture_output=True, text=True).stdout.strip()
+
+
+def test_a_diverged_branch_is_explained_and_left_alone_without_a_yes(tmp_path):
+    src, loyd = _diverged(tmp_path)
+    before = _head(loyd)
+    out = app(tmp_path, 'get_update && echo ok || echo stopped', HIHI_BRANCH="main")
+    assert "1 change(s) of its own" in out and "box-only fix" in out
+    assert "Nothing was changed" in out and "stopped" in out
+    assert _head(loyd) == before and (loyd / "v.txt").read_text() == "v0.1.0"
+
+
+def test_a_diverged_branch_moves_on_a_yes_and_keeps_its_commits(tmp_path):
+    src, loyd = _diverged(tmp_path)
+    mine = _head(loyd)
+    out = app(tmp_path, 'ask() { return 0; }; get_update && echo ok', HIHI_BRANCH="main")
+    assert "Kept on branch hihi-kept-" in out and "ok" in out
+    assert (loyd / "v.txt").read_text() == "later" and not (loyd / "mine.txt").exists()
+    kept = subprocess.run(["git", "-C", str(loyd), "branch", "--list", "hihi-kept-*", "--format=%(objectname)"],
+                          capture_output=True, text=True).stdout.split()
+    assert kept == [mine]
+
+
+def test_a_pinned_copy_is_not_pulled_onto_some_branch(tmp_path):
+    """The old Update ran `git pull` on a tag checkout, which grabbed the first fetched branch."""
+    src = _repo(tmp_path, ["v0.1.0"])
+    loyd = tmp_path / ".local/share/hihi/loyd"
+    _git("clone", "-q", "--depth", "1", "--branch", "v0.1.0", f"file://{src}", str(loyd))
+    before = _head(loyd)
+    out = app(tmp_path, 'get_update && echo ok || echo stopped', HIHI_BRANCH="main")
+    assert "pinned to one version" in out and "stopped" in out and _head(loyd) == before
+
+
+def test_hand_edits_stop_an_update_before_anything_moves(tmp_path):
+    src = _repo(tmp_path, ["v0.1.0"])
+    loyd = tmp_path / ".local/share/hihi/loyd"
+    _git("clone", "-q", "--branch", "main", f"file://{src}", str(loyd))
+    (loyd / "v.txt").write_text("edited here")
+    (src / "v.txt").write_text("later")
+    _git("commit", "-qam", "later", cwd=src)
+    out = app(tmp_path, 'ask() { return 0; }; get_update && echo ok || echo stopped', HIHI_BRANCH="main")
+    assert "changed on this computer" in out and "v.txt" in out and "stopped" in out
+    assert (loyd / "v.txt").read_text() == "edited here"
+
+
+def test_a_release_move_keeps_commits_made_on_the_pinned_version(tmp_path):
+    src = _repo(tmp_path, ["v0.1.0"])
+    loyd = tmp_path / ".local/share/hihi/loyd"
+    _git("clone", "-q", "--depth", "1", "--branch", "v0.1.0", f"file://{src}", str(loyd))
+    (loyd / "mine.txt").write_text("x")
+    _git("add", "mine.txt", cwd=loyd)
+    _git("commit", "-qm", "made on the tag", cwd=loyd)
+    mine = _head(loyd)
+    (src / "v.txt").write_text("v0.2.0")
+    _git("commit", "-qam", "two", cwd=src)
+    _git("tag", "-a", "v0.2.0", "-m", "v0.2.0", cwd=src)
+    out = app(tmp_path, 'get_update && echo ok || echo stopped')
+    assert "made on the tag" in out and "stopped" in out and _head(loyd) == mine
+    out = app(tmp_path, 'ask() { return 0; }; get_update && echo ok')
+    assert "Moving Loyd to v0.2.0" in out and "ok" in out and (loyd / "v.txt").read_text() == "v0.2.0"
+    assert mine in subprocess.run(["git", "-C", str(loyd), "branch", "--list", "hihi-kept-*", "--format=%(objectname)"],
+                                  capture_output=True, text=True).stdout

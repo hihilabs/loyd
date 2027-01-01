@@ -127,6 +127,33 @@ final class Crypto {
         return Hkdf.computeHkdf("HMACSHA256", code, utf8("hihi-locked-v1"), utf8("recovery"), 32);
     }
 
+    // ---- invites by text: one secret in the link, two keys made from it. The server gets a hash of the
+    // first (it lets a phone pair once); only the inviter's phone can check the second (the proof).
+    static String inviteAuth(byte[] secret) throws GeneralSecurityException {
+        return hex(Hkdf.computeHkdf("HMACSHA256", secret, utf8("hihi-locked-v1"), utf8("invite-auth"), 32));
+    }
+
+    static String sha256hex(String text) throws GeneralSecurityException {
+        return hex(MessageDigest.getInstance("SHA-256").digest(utf8(text)));
+    }
+
+    /** What the invited phone sends: its person id and public keys, bound to the link's secret. */
+    static String inviteProof(byte[] secret, String personId, String encPublic, String signPublic) throws GeneralSecurityException {
+        byte[] key = Hkdf.computeHkdf("HMACSHA256", secret, utf8("hihi-locked-v1"), utf8("invite-proof"), 32);
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(key, "HmacSHA256"));
+        return b64(mac.doFinal(utf8("hihi-locked-v1|invite|" + personId + "|" + encPublic + "|" + signPublic)));
+    }
+
+    static String hex(byte[] d) {
+        StringBuilder s = new StringBuilder();
+        for (byte b : d) s.append(String.format("%02x", b & 0xff));
+        return s.toString();
+    }
+
+    static String b64url(byte[] b) { return Base64.getUrlEncoder().withoutPadding().encodeToString(b); }
+    static byte[] unb64url(String s) { return Base64.getUrlDecoder().decode(s); }
+
     static String base32(byte[] data) {
         StringBuilder out = new StringBuilder();
         int bits = 0, have = 0;
