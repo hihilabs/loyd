@@ -44,6 +44,7 @@ Stdlib only, except segno (draws the QR code; without it the window shows the ad
 """
 import base64
 import codecs
+import collections
 import concurrent.futures
 import hashlib
 import hmac
@@ -60,6 +61,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -753,6 +755,25 @@ def shell(place, command, cwd, ident, confirmed, where=""):
     return person_call(place, "run_shell", args, ident, confirmed)
 
 
+# ── the window's own log: what docker logs shows, and the Log button ──────────
+
+LOG = collections.deque(maxlen=200)                 # newest last; gone when the window restarts
+LOG_LOCK = threading.Lock()
+STARTED = time.time()
+
+
+def log(text):
+    """One line to stderr (docker logs) and to the Log button. The same line again only counts up."""
+    print(text, file=sys.stderr, flush=True)
+    now = time.time()
+    with LOG_LOCK:
+        if LOG and LOG[-1]["text"] == text:
+            LOG[-1]["times"] += 1
+            LOG[-1]["last"] = now
+        else:
+            LOG.append({"at": now, "last": now, "times": 1, "text": text})
+
+
 # ── projects, in one shape wherever they come from ───────────────────────────
 
 def _first(d, *keys, default=None):
@@ -760,6 +781,20 @@ def _first(d, *keys, default=None):
         if d.get(k) not in (None, ""):
             return d[k]
     return default
+
+
+def _count(v):
+    """How many notes a task has. A Loyd sends a number; Hi Hi sends the task's own text
+    under the same name (2027-01-01: that text crashed the project page), so text counts as none."""
+    if isinstance(v, bool):
+        return 0
+    if isinstance(v, int):
+        return max(0, v)
+    if isinstance(v, list):
+        return len(v)
+    if isinstance(v, str) and v.strip().isdigit():
+        return int(v.strip())
+    return 0
 
 
 def list_projects(place, ident):
@@ -790,7 +825,7 @@ def get_project(place, pid, ident):
     tasks = sorted(({"id": t["id"], "title": t.get("title") or "", "status": t.get("status") or "todo",
                      "priority": t.get("priority") or "", "due": t.get("due_date"), "url": t.get("url"),
                      "loyd": t.get("with_loyd"),         # None: a Hi Hi older than give_to_loyd
-                     "notes": int(t.get("notes") or 0)}
+                     "notes": _count(t.get("notes"))}
                     for t in full.get("tasks") or []), key=lambda t: order.get(t["status"], 3))
     notes = (brief.get("pinned_notes") or []) + (brief.get("recent_notes") or [])
     stops = brief.get("hard_stops") or []
@@ -1228,10 +1263,10 @@ class SharedChats:
                                              "q": r["q"], "a": r["a"], "by": r["by"]})
                     localbrain.chat_sent(r["id"], 1)
                 except PermissionError as e:            # it will say no every time: keep it here
-                    print(f"chat stays here: {e}", file=sys.stderr, flush=True)
+                    log(f"chat stays here: {e}")
                     localbrain.chat_sent(r["id"], 2)
                 except RuntimeError as e:               # away, or a Hi Hi older than this: next time
-                    print(f"chat waits: {e}", file=sys.stderr, flush=True)
+                    log(f"chat waits: {e}")
                     return False
         return True
 
@@ -1243,7 +1278,7 @@ class SharedChats:
         try:
             return {**hihibrain.chats("load", {"project_id": project_id}), "shared": True}
         except (RuntimeError, PermissionError) as e:
-            print(f"chats not loaded: {e}", file=sys.stderr, flush=True)
+            log(f"chats not loaded: {e}")
             return {"turns": kept(), "shared": False}
 
 
@@ -1396,8 +1431,9 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
         except Exception as e:
-            print(f"{path.path}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
-            self._send({"error": "Something went wrong in the Hi Hi window. Its log says what."}, 500)
+            at = traceback.extract_tb(e.__traceback__)[-1]
+            log(f"{path.path}: {type(e).__name__}: {e} (at {os.path.basename(at.filename)}:{at.lineno})")
+            self._send({"error": "Something went wrong in the Hi Hi window. Log, under the projects, says what."}, 500)
 
     # Locked boards for My Hi Hi (boards.py): a phone's own token, never the window's cookie.
     BOARD_BODY = 320 * 1024
@@ -1416,7 +1452,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             status, answer = boards.handle(self.command, parts.path[len("/ideas/api/"):], self.headers, raw, query)
         except Exception as e:
-            print(f"boards: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            log(f"boards: {type(e).__name__}: {e}")
             status, answer = 500, {"error": "something went wrong on this board server"}
         self._send(answer, status)
 
@@ -1805,7 +1841,7 @@ class Handler(BaseHTTPRequestHandler):
         except Oops as e:
             self._last(emit, str(e))
         except Exception as e:
-            print(f"chat: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            log(f"chat: {type(e).__name__}: {e}")
             self._last(emit, "Loyd tripped over something. His log says what.")
         finally:
             beat_done.set()
@@ -1819,7 +1855,7 @@ class Handler(BaseHTTPRequestHandler):
                     if share:                           # the window doesn't wait for this
                         threading.Thread(target=SharedChats.send, args=(ident["user"],), daemon=True).start()
                 except Exception as e:
-                    print(f"chat not kept: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                    log(f"chat not kept: {type(e).__name__}: {e}")
 
     @staticmethod
     def _last(emit, text):
@@ -1889,6 +1925,14 @@ class Handler(BaseHTTPRequestHandler):
             raise Oops("This Loyd keeps no memory of his own here.", 404)
         localbrain._connect().close()                   # there, and at this Loyd's version
         return localbrain.db_path()
+
+    def window_log(self, _q, ident):
+        """What went wrong lately. The owner's only: a line can quote a project's own text."""
+        if not ident["operator"]:
+            raise Oops("Only the owner of this Hi Hi sees its log.", 403)
+        with LOG_LOCK:
+            lines = [dict(x) for x in LOG]
+        self._send({"since": STARTED, "lines": lines, "full": "DOCKER_CONTEXT=default docker logs -t loyd-standalone-gui-1"})
 
     def brain(self, _q, ident):
         path = self._brain_file(ident)
@@ -1977,7 +2021,7 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
         "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain,
         "/api/task": Handler.task, "/api/week": Handler.week, "/api/weather": Handler.weather_brief,
-        "/api/room": Handler.room}
+        "/api/room": Handler.room, "/api/log": Handler.window_log}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
@@ -2009,7 +2053,7 @@ def week_clock(every=15 * 60):
         try:
             myweek.tick()
         except Exception as e:                          # noqa: BLE001 - a bad tick must not stop the next
-            print(f"My week: {e}", file=sys.stderr, flush=True)
+            log(f"My week: {e}")
         time.sleep(every)
 
 
@@ -2030,8 +2074,8 @@ def main(argv=None):
     host, port = os.getenv("LOYD_GUI_HOST", "127.0.0.1"), int(os.getenv("LOYD_GUI_PORT", "8849"))
     if not users():
         raise SystemExit("No LOYD_MCP_TOKENS, so nobody could sign in. Set it first.")
-    print(f"Hi Hi window on http://{host}:{port}/ · acts={tools.where()} · mode={tools.mode()}", file=sys.stderr, flush=True)
-    print(f"Hi Hi window · {tools.readonly_isolation()}", file=sys.stderr, flush=True)
+    log(f"Hi Hi window on http://{host}:{port}/ · acts={tools.where()} · mode={tools.mode()}")
+    log(f"Hi Hi window · {tools.readonly_isolation()}")
     if localbrain.enabled() and not tools.HIVE:
         threading.Thread(target=week_clock, daemon=True).start()
     Server((host, port)).serve_forever()

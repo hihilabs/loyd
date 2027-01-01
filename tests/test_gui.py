@@ -64,8 +64,9 @@ def node():
                     "project_brief": json.dumps({"project": "Far", "status": "active", "description": "over there",
                                                  "hard_stops": [{"id": 1, "title": "STOP: no", "text": "never"}],
                                                  "memory": [{"id": 1, "title": "STOP: no", "text": "never"}, {"id": 2, "title": "m", "text": "t"}]}),
-                    "get_project": json.dumps({"id": 7, "tasks": [{"id": 1, "title": "a", "status": "todo"},
-                                                                  {"id": 2, "title": "b", "status": "doing"}]})}.get(name, f"ran {name}")
+                    # Hi Hi sends a task's own text as "notes"; a Loyd sends how many it has
+                    "get_project": json.dumps({"id": 7, "tasks": [{"id": 1, "title": "a", "status": "todo", "notes": "Mail > Drafts > send it"},
+                                                                  {"id": 2, "title": "b", "status": "doing", "notes": 2}]})}.get(name, f"ran {name}")
             self.reply({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": text}]}})
     srv = serve(H)
     srv.ran, srv.url = ran, f"http://127.0.0.1:{srv.server_port}/mcp/"
@@ -336,12 +337,28 @@ def test_connecting_a_machine_shows_its_projects(owner, node, tmp_path):
     assert info["projects"] == [{"id": 7, "name": "Far", "status": "active", "client": "Dex", "parent": None, "open": 4, "doing": 1, "blocked": 1}]
     d = owner.get(f"/api/project?place={p['id']}&id=7")[1]
     assert [t["status"] for t in d["tasks"]] == ["doing", "todo"] and [m["title"] for m in d["memory"]] == ["m"]
+    assert [t["notes"] for t in d["tasks"]] == [2, 0]                       # text under "notes" is not a count
     assert "nodetoken" not in json.dumps([p, info, d, owner.get("/api/me")[1]])
     assert os.stat(tmp_path / "gui-places.json").st_mode & 0o777 == 0o600
     assert p["id"] in gui.Places().nodes                                    # still there after a restart
     assert add(owner, node)[0] == 400                                       # same name twice
     assert owner.post("/api/places/remove", place=p["id"])[0] == 200
     assert gui.Places().nodes == {}
+
+
+def test_what_breaks_shows_under_log_for_the_owner_only(owner, viewer, node, monkeypatch):
+    """2027-01-01: a page error said 'its log says what', and finding that log took a terminal."""
+    gui.LOG.clear()
+    pid = add(owner, node)[1]["id"]
+    monkeypatch.setattr(gui, "get_project", lambda *a: int("Mail > Drafts"))
+    for _ in range(2):
+        status, r = owner.get(f"/api/project?place={pid}&id=7")
+        assert status == 500 and "Log" in r["error"]
+    status, r = owner.get("/api/log")
+    hit = [x for x in r["lines"] if "/api/project: ValueError" in x["text"]]
+    assert status == 200 and len(hit) == 1 and hit[0]["times"] == 2            # the same line again only counts up
+    assert "(at test_gui.py:" in hit[0]["text"] and "docker logs" in r["full"]
+    assert viewer.get("/api/log")[0] == 403                                  # a line can quote a project's text
 
 
 def test_a_bad_address_or_token_is_never_saved(owner, viewer, node):

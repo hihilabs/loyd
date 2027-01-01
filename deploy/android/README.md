@@ -8,6 +8,13 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.22: **files and buttons in a room.** Add a file (up to 25 MB) from the phone's picker: it is sealed
+on the phone in 192 KB pieces with a key of its own, which travels inside a sealed note, so the Hi Hi
+keeps only locked pieces. Save file opens it, checks every piece and the whole against its hash, and
+saves it where you pick. Files has the list. Hot links and buttons gains Add a button: Call, Directions
+or Text, with a number or address. Tapping one opens the phone's own dialer, maps or messages, which
+ask before anything goes out. Older apps show buttons and files as plain notes. (0.21 is the Settings
+screen, from another change.)
 0.20: **invite someone to a room by text.** On a board you made, People, Invite by text makes a link
 that works once, for a week, and opens the phone's share sheet. Add your Hi Hi's Tailscale share link
 once (Tailscale admin page, Machines, your Hi Hi, Share, a reusable link) and the text carries both:

@@ -304,3 +304,6 @@ a.button { display: block; padding: 10px 14px; border-radius: 4px; text-decorati
 #detail .label { margin-top: 8px; text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
 #detail .room .quick { margin-top: 6px; }
 @media (max-width: 760px) { #detail .go-on button { min-height: 44px; flex: 1; } #detail .seen .linkish { min-height: 36px; padding: 0 8px; } }
+/* the window's log (Log button): long lines wrap, the newest at the bottom */
+pre.log { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12px; color: var(--soft); background: var(--pane);
+  border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; margin: 8px 0; max-height: 50vh; overflow: auto; }

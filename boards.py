@@ -31,6 +31,8 @@ MAX_OWNER_TOTAL = 200 * 1024 * 1024
 MAX_BOARDS = 50
 MAX_TOKENS = 10
 MAX_INVITES = 20                 # open invites on one board
+FILE_PIECE = 192 * 1024 + 28     # one sealed piece of a file: 192 KB, a nonce and a tag (fits a request)
+MAX_FILE = 25 * 1024 * 1024 + 200 * 28     # 25 MB a file, sealed
 INVITE_DAYS = 7
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_MINUTES = 15
@@ -362,7 +364,8 @@ def board_(me, pk, method):
         raise Refused("only the person who made the board deletes it", 403)
 
     def go(con):
-        for t in ("board_items", "board_envelopes", "board_members"):
+        for t in ("board_items", "board_envelopes", "board_members", "board_files", "board_file_chunks",
+                  "board_invites"):
             con.execute(f"DELETE FROM {t} WHERE board=?", (b["id"],))
         con.execute("DELETE FROM locked_boards WHERE id=?", (b["id"],))
     _tx(go)
@@ -469,10 +472,14 @@ def _writable(b, epoch):
         raise Refused("use the current board key", 409)
 
 
-def _room(con, owner, data):
+def _room(con, owner, data, size=None):
+    """Notes and files on a person's boards share one allowance; a file counts at its full size from
+    the moment it is started."""
     used = con.execute("SELECT COALESCE(SUM(LENGTH(i.data)),0) FROM board_items i JOIN locked_boards b "
                        "ON b.id=i.board WHERE b.owner=?", (owner,)).fetchone()[0]
-    if used + len(data) > MAX_OWNER_TOTAL:
+    used += con.execute("SELECT COALESCE(SUM(f.size),0) FROM board_files f JOIN locked_boards b "
+                        "ON b.id=f.board WHERE b.owner=?", (owner,)).fetchone()[0]
+    if used + (len(data) if size is None else size) > MAX_OWNER_TOTAL:
         raise Refused("the board is full", 413)
 
 
@@ -545,6 +552,83 @@ def item_(me, pk, item_id, data, method):
     return _item(_tx(go))
 
 
+# ── files: sealed pieces, stored as they come; the key and the name are in a sealed note ─────────────
+
+def files_(me, pk, data, _method):
+    """Start a file: its id, its sealed size and how many pieces. Sending again is harmless."""
+    fid = _uuid(data.get("id"), "id")
+    size, chunks = _int(data.get("size"), "size"), _int(data.get("chunks"), "chunks")
+    if size > MAX_FILE:
+        raise Refused("files go up to 25 MB", 413)
+    if chunks > size // 28 or size > chunks * FILE_PIECE:     # each piece has a nonce and a tag (28 bytes)
+        raise Refused("size and pieces don't fit together")
+
+    def go(con):
+        b = _locked(con, me, pk)
+        row = con.execute("SELECT * FROM board_files WHERE board=? AND file=?", (b["id"], fid)).fetchone()
+        if row is not None:
+            if row["author"] == me and row["size"] == size and row["chunks"] == chunks:
+                return
+            raise Refused("that file exists", 409)
+        _room(con, b["owner"], None, size)
+        con.execute("INSERT INTO board_files (board, file, author, size, chunks, created) VALUES (?,?,?,?,?,?)",
+                    (b["id"], fid, me, size, chunks, time.time()))
+    _tx(go)
+    return file_(me, pk, fid, "GET")
+
+
+def file_(me, pk, fid, method):
+    """How far a file has come (GET), or take it away (DELETE: whoever sent it, or the board's maker)."""
+    b = _board(me, pk)
+    fid = _uuid(fid, "file")
+    row = _one("SELECT * FROM board_files WHERE board=? AND file=?", (b["id"], fid))
+    if row is None:
+        raise Refused("no such file", 404)
+    if method == "DELETE":
+        if me not in (row["author"], b["owner"]):
+            raise Refused("not yours", 403)
+
+        def go(con):
+            con.execute("DELETE FROM board_file_chunks WHERE board=? AND file=?", (b["id"], fid))
+            con.execute("DELETE FROM board_files WHERE board=? AND file=?", (b["id"], fid))
+        _tx(go)
+        return {"ok": True}
+    have = _one("SELECT COUNT(*) n FROM board_file_chunks WHERE board=? AND file=?", (b["id"], fid))["n"]
+    return {"id": fid, "author": row["author"], "size": row["size"], "chunks": row["chunks"], "have": have}
+
+
+def piece_(me, pk, fid, n, data, method):
+    """One sealed piece: the sender puts it, anyone on the board gets it."""
+    fid = _uuid(fid, "file")
+    if method == "GET":
+        b = _board(me, pk)
+        row = _one("SELECT data FROM board_file_chunks WHERE board=? AND file=? AND n=?", (b["id"], fid, n))
+        if row is None:
+            raise Refused("that piece isn't here", 404)
+        return {"data": base64.b64encode(row["data"]).decode()}
+    raw = base64.b64decode(_b64(data.get("data"), "data", most=(FILE_PIECE + 2) // 3 * 4 + 4))
+    if not 28 <= len(raw) <= FILE_PIECE:
+        raise Refused("data has the wrong size")
+
+    def go(con):
+        b = _locked(con, me, pk)
+        f = con.execute("SELECT * FROM board_files WHERE board=? AND file=?", (b["id"], fid)).fetchone()
+        if f is None:
+            raise Refused("no such file", 404)
+        if f["author"] != me:
+            raise Refused("not yours", 403)
+        if n >= f["chunks"]:
+            raise Refused("that file has fewer pieces")
+        others = con.execute("SELECT COALESCE(SUM(LENGTH(data)),0) FROM board_file_chunks WHERE board=? AND file=? "
+                             "AND n<>?", (b["id"], fid, n)).fetchone()[0]
+        if others + len(raw) > f["size"]:
+            raise Refused("more than the file's size", 413)
+        con.execute("INSERT OR REPLACE INTO board_file_chunks (board, file, n, data) VALUES (?,?,?,?)",
+                    (b["id"], fid, n, raw))
+    _tx(go)
+    return {"ok": True}
+
+
 def rooms_(me, _body, _q_):
     """Which of my boards are a project's room, so the phone can offer "Open the project"."""
     import rooms
@@ -565,6 +649,10 @@ ROUTES = [
     (rf"boards/{_ID}/members/(\d+)", ("DELETE",), lambda me, m, d, q, how: member_(me, m[0], int(m[1]))),
     (rf"boards/{_ID}/invites", ("GET", "POST"), lambda me, m, d, q, how: invites_(me, m[0], d, how)),
     (rf"boards/{_ID}/invites/{_ID}", ("DELETE",), lambda me, m, d, q, how: invite_(me, m[0], m[1], how)),
+    (rf"boards/{_ID}/files", ("POST",), lambda me, m, d, q, how: files_(me, m[0], d, how)),
+    (rf"boards/{_ID}/files/{_ID}", ("GET", "DELETE"), lambda me, m, d, q, how: file_(me, m[0], m[1], how)),
+    (rf"boards/{_ID}/files/{_ID}/(\d{{1,4}})", ("GET", "PUT"),
+     lambda me, m, d, q, how: piece_(me, m[0], m[1], int(m[2]), d, how)),
     (r"invite/proof", ("POST",), lambda me, m, d, q, how: invite_proof(me, d, q)),
     (rf"boards/{_ID}/keys", ("GET", "POST"), lambda me, m, d, q, how: keys_(me, m[0], d, how)),
     (rf"boards/{_ID}/items", ("GET", "POST"), lambda me, m, d, q, how: items_(me, m[0], d, how, q)),
