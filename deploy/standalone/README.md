@@ -116,7 +116,21 @@ says "Loyd has it", and tapping it again takes the task back. If the task doesn'
 done, the window asks for one line (you can skip it). It won't take a task from another person.
 It needs a Hi Hi that shares `give_to_loyd`, and an operator sign-in.
 
-**Connect to Hi Hi** opens a project someone shared with you in Hi Hi: its tasks, memory and
+**Connect a service** is one button for everything the window can show next to your own
+projects: Hi Hi (suggested), Google Tasks, Todoist, or another machine running Loyd. A task
+service's lists show as projects and its tasks as tasks; adding or ticking one here changes it
+there too, and a task there is only open or done. Keys stay in `data/gui-places.json`.
+
+- **Google Tasks** (free) needs your own free Google app, once: at console.cloud.google.com
+  make a project, turn on the Google Tasks API, fill in Google Auth Platform (External, you
+  as a test user), then **Publish** it (in Testing Google signs you out every 7 days), and
+  create a client of type **Desktop app**. Paste its ID and secret; Google opens in your
+  browser and comes back to this computer by itself. On a phone, or when the browser can't
+  reach the box, paste the address the browser landed on. **Sign in again** is on the
+  service's page.
+- **Todoist** (free plan): paste the API token from Settings, Integrations, Developer.
+
+**Hi Hi** in that list opens a project someone shared with you in Hi Hi: its tasks, memory and
 notes, and you can add to each. Sign in at `https://hihilabs.xyz/workers/link/`, choose
 **Get a partner key** for the project, and paste it in; a key covers one project. What you
 add there is seen by the people on it. Your own projects stay on this box. A key that can
@@ -130,7 +144,7 @@ look again, or make it a task. It lives in `data/brain.db`.
 "dump", say everything on your mind, and each thing is filed as an event, a task (in Inbox) or an idea. The calendar is this box's own and starts empty; it does not yet
 read Google or other calendars, and it sends no reminders.
 
-**Connect a machine** takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
+**A machine running Loyd**, in the same list, takes any Loyd's MCP address and a token from its `LOYD_MCP_TOKENS`.
 The token is kept in `data/gui-places.json`, readable only by you. Give this window a
 read-only (`r`) token if you only want to look.
 

@@ -316,3 +316,11 @@ pre.log { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-si
 #detail .done-list summary { font-size: 12px; } #detail .done-list .task { opacity: .85; }
 .quick.moves { margin-top: 10px; } .quick.moves button { padding: 5px 14px; }
 @media (max-width: 760px) { .quick.moves button { min-height: 44px; flex: 1; } }
+
+/* Connect a service: one list, the suggested one marked (as in the Schedule tab's picker) */
+.picks > button.service { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 10px 12px; }
+.picks > button.service .meta { grid-column: 1 / -1; font-weight: normal; }
+.picks > button.service.suggested { border-color: var(--pink); }
+.tag { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--pink); color: var(--on-pink); align-self: center; }
+dialog ol.steps { padding-left: 1.3em; margin: 6px 0 10px; } dialog ol.steps li { margin: 4px 0; }
+dialog a.button.go { background: var(--pink); color: var(--on-pink); font-weight: 700; text-align: center; }

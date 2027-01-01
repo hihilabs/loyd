@@ -250,6 +250,7 @@ function welcome(s, p) {
   }
   const about = s.project ? `Loyd has read what is written down about ${s.title}.` :
     p.shared ? 'A project shared with you in Hi Hi. What you add here, the people on it can see.' :
+    p.service ? serviceAbout(p) :
     p.kind === 'node' ? `Loyd can look around ${p.name}. Commands that change it are yours to run.` :
       p.kind === 'hive' ? 'Your Hi Hi projects. Pick one, or ask across all of them.' :
         me.hosted ? 'Loyd keeps your projects, tasks and notes here.' : `Loyd works here with ${me.model}, on this machine only.`;
@@ -1051,7 +1052,9 @@ const mover = s => { const c = new Set((s.info && s.info.can) || []); return c.h
 const MOVES = t => t.status === 'done' ? ['todo', 'doing', 'blocked'] : ['done', ...['doing', 'blocked', 'todo'].filter(x => x !== t.status)];
 const MOVE_SAY = { done: 'Done', doing: 'Start it', blocked: 'Blocked', todo: 'Back to do' };
 function moveButtons(s, t) {
-  return el('div', { class: 'quick moves' }, ...MOVES(t).map(st =>
+  // a task service (Google Tasks, Todoist) only knows open and done
+  const moves = (places.get(s.place) || {}).service ? [t.status === 'done' ? 'todo' : 'done'] : MOVES(t);
+  return el('div', { class: 'quick moves' }, ...moves.map(st =>
     el('button', { type: 'button', class: st === 'done' ? 'go' : '', onclick: () => { $('dialog').close(); moveTask(s, t, st); } },
       t.status === 'done' && st === 'todo' ? 'Not done yet' : MOVE_SAY[st])));
 }
@@ -1296,7 +1299,8 @@ function resources(s, p) {
   const acts = p.acts && !/^this computer$/i.test(p.acts) ? ` (${p.acts})` : '';
   const machine = { local: me.hosted ? 'your own private copy in Hi Hi.' : `this computer${acts}.`,
     hive: 'Hi Hi. Loyd here reads it; the phone sees the same.',
-    node: p.shared ? `${p.name}, shared with you in Hi Hi. What you add, the people on it can see.` : `${p.name}, another Loyd you connected${acts}.` }[p.kind];
+    node: p.shared ? `${p.name}, shared with you in Hi Hi. What you add, the people on it can see.` :
+      p.service ? `${p.label}, in your own account there. Its key stays on this computer.` : `${p.name}, another Loyd you connected${acts}.` }[p.kind];
   return [
     s.project && !isWeek(s) && el('p', { class: 'meta label' }, 'Room'),
     room || (s.project && !isWeek(s) && el('p', { class: 'meta' }, !s.room ? 'Not known yet.' : `${p.name} doesn't keep rooms.`)),
@@ -1312,11 +1316,12 @@ function drawDetail(wait) {
   if (s.work && work && work.here) return drawWork(box);
   if (!s.project) {
     return box.replaceChildren(...[el('h2', {}, p.name),
-      el('p', { class: 'desc' }, { local: me.hosted ? 'Your own projects.' : `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: p.shared ? 'Shared with you in Hi Hi. What you add here, the people on it can see.' : 'Another Loyd you connected.' }[p.kind]),
+      el('p', { class: 'desc' }, { local: me.hosted ? 'Your own projects.' : `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: p.shared ? 'Shared with you in Hi Hi. What you add here, the people on it can see.' : p.service ? serviceAbout(p) : 'Another Loyd you connected.' }[p.kind]),
       goBar(s, p),
       el('div', { class: 'quick' },
         p.glance && p.glance.length > 0 && el('button', { type: 'button', onclick: () => { show('term'); check(); } }, 'Check this machine'),
         p.kind === 'local' && me.operator && el('button', { type: 'button', onclick: () => form('New project', [['name', 'Name']], 'Create', v => addProject(v.name)) }, 'New project'),
+        p.service === 'google' && me.operator && el('button', { type: 'button', onclick: () => connectGoogle(p) }, 'Sign in again'),
         p.kind === 'node' && me.operator && el('button', { type: 'button', onclick: () => forget(p) }, 'Disconnect')),
       el('h3', {}, 'Sharing and resources'), ...resources(s, p),
     ].filter(Boolean));
@@ -1406,17 +1411,97 @@ function form(title, fields, verb, make, hint) {
   });
   $('dialog').replaceChildren(f); $('dialog').showModal();
 }
-$('add-place').addEventListener('click', () => form('Connect a machine', [
-  ['name', 'Name'], ['url', 'Address', false, 'url'], ['token', 'Token', false, 'password']], 'Connect', async v => {
-  const p = await api('places', v);
-  places.set(p.id, p); open(p.id); show('term'); loadPlace(p);
-}, 'Any machine running Loyd: your server, Tokyo7, a friend\'s box. The address looks like https://loyd.example.com/mcp/. The token stays on this computer.'));
+// ── connect a service ────────────────────────────────────────────────────────
+// binsky 2027-01-01: "connect to service... Hi can be suggested just like in the schedule...
+// could even piggyback on Google's tasks". One button, one list; each service opens its own
+// few steps, and once connected it is a place like any other (services.py on the server).
+const SERVICES = [
+  { id: 'hihi', name: 'Hi Hi', about: 'A project someone shared with you, with its tasks, notes and memory.', tag: 'Suggested', go: () => connectHihi() },
+  { id: 'google', name: 'Google Tasks', about: 'Your Google task lists. Free; needs a one-time Google setup.', go: () => connectGoogle() },
+  { id: 'todoist', name: 'Todoist', about: 'Your Todoist projects. Free plan works; paste one token.', go: () => connectTodoist() },
+  { id: 'machine', name: 'A machine running Loyd', about: 'Your server, Tokyo7 or a friend\'s box, with its address and token.', go: () => connectMachine() },
+];
+const serviceAbout = p => `Your ${p.label} lists. Tasks you add or tick here change in ${p.label} too; a task there is open or done.`;
 
-$('add-hihi').addEventListener('click', () => form('Connect to Hi Hi', [
-  ['token', 'Project key', false, 'password']], 'Connect', async v => {
-  const p = await api('places', v);
-  places.set(p.id, p); open(p.id); show('term'); loadPlace(p);
-}, 'For a project someone shared with you. Sign in at hihilabs.xyz/workers/link/, choose "Get a partner key" for the project, and paste it here. It stays on this computer; your own projects are not sent.'));
+function connectPicker() {
+  const can = SERVICES.filter(x => !me.hosted || x.id === 'hihi');
+  dialog('Connect a service', el('p', { class: 'hint' }, 'Its lists show here as projects, next to your own. Keys stay on this computer.'),
+    el('div', { class: 'picks' }, ...can.map(x => el('button', { type: 'button', class: 'service' + (x.tag ? ' suggested' : ''),
+      onclick: e => { e.preventDefault(); $('dialog').close(); x.go(); } },
+      el('b', {}, x.name), x.tag && el('span', { class: 'tag' }, x.tag), el('span', { class: 'meta' }, x.about)))));
+}
+function connected(p) { places.set(p.id, p); open(p.id); show('term'); loadPlace(p); }
+
+function connectMachine() {
+  form('Connect a machine', [['name', 'Name'], ['url', 'Address', false, 'url'], ['token', 'Token', false, 'password']], 'Connect',
+    async v => connected(await api('places', v)),
+    'Any machine running Loyd: your server, Tokyo7, a friend\'s box. The address looks like https://loyd.example.com/mcp/. The token stays on this computer.');
+}
+function connectHihi() {
+  form('Connect to Hi Hi', [['token', 'Project key', false, 'password']], 'Connect', async v => connected(await api('places', v)),
+    'For a project someone shared with you. Sign in at hihilabs.xyz/workers/link/, choose "Get a partner key" for the project, and paste it here. It stays on this computer; your own projects are not sent.');
+}
+function connectTodoist() {
+  form('Connect Todoist', [['token', 'API token', false, 'password']], 'Connect',
+    async v => connected(await api('places', { service: 'todoist', token: v.token })),
+    'In Todoist open Settings, Integrations, Developer, and copy the API token. It stays on this computer and goes only to Todoist.');
+}
+// Google wants its own sign-in: the person's browser goes there and comes back to this box.
+function connectGoogle(again) {
+  const err = el('p', { class: 'err', role: 'alert' }), go = el('button', { class: 'go' }, again ? 'Sign in again' : 'Sign in with Google');
+  const field = (name, label, type) => el('label', {}, label, el('input', { name, required: !again, type: type || 'text', autocomplete: 'off', spellcheck: false }));
+  const steps = el('ol', { class: 'hint steps' },
+    el('li', {}, 'At console.cloud.google.com make a project (free), and turn on the Google Tasks API for it.'),
+    el('li', {}, 'Google Auth Platform: fill in the app name and your email, choose External, add yourself as a test user. Then Publish the app, or Google signs you out every 7 days.'),
+    el('li', {}, 'Clients: Create client, type Desktop app. Copy its client ID and secret into here.'));
+  const f = el('form', {}, el('h2', {}, again ? `Sign in to ${again.name} again` : 'Connect Google Tasks'),
+    again ? el('p', { class: 'hint' }, 'Google asks you again in your browser. The lists and tasks here stay as they are.') : steps,
+    !again && field('client_id', 'Client ID'), !again && field('client_secret', 'Client secret', 'password'),
+    err, el('div', { class: 'btns' }, el('button', { type: 'button', onclick: () => $('dialog').close() }, 'Cancel'), go));
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); go.disabled = true; err.textContent = '';
+    try {
+      const v = Object.fromEntries([...new FormData(f)].map(([k, x]) => [k, x.trim()]));
+      const r = await api('services/start', { service: 'google', ...v, back: location.origin, place: again ? again.id : '' });
+      googleWait(r, again);
+    } catch (x) { err.textContent = x.message; go.disabled = false; }
+  });
+  $('dialog').replaceChildren(f); $('dialog').showModal();
+}
+function googleWait(r, again) {
+  const err = el('p', { class: 'err', role: 'alert' }), pasted = el('input', { autocomplete: 'off', spellcheck: false, placeholder: 'http://127.0.0.1…' });
+  let timer = 0;
+  const done = p => {
+    clearTimeout(timer); $('dialog').close();
+    if (again) { places.set(p.id, { ...places.get(p.id), ...p }); loadPlace(places.get(p.id)); if (cur) refreshProject(cur); }
+    else connected(p);
+  };
+  const check = async () => {
+    if (!$('dialog').open) return;
+    try {
+      const w = await api('services/wait' + q({ state: r.state }));
+      if (w.place) return done(w.place);
+      if (w.error) { err.textContent = w.error; return; }
+    } catch (x) { err.textContent = x.message; return; }
+    timer = setTimeout(check, 2000);
+  };
+  const f = el('form', {}, el('h2', {}, 'Sign in with Google'),
+    el('p', {}, 'Google opens in your browser. Say yes there, and this window carries on by itself.'),
+    el('p', {}, el('a', { class: 'button go', href: r.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open Google')),
+    el('p', { class: 'hint' }, 'Google may say it hasn\'t verified the app: it is your own, so pick Continue.'),
+    el('label', {}, 'On a phone, or the browser said it can\'t connect? Paste the address it shows here.', pasted),
+    err, el('div', { class: 'btns' }, el('button', { type: 'button', onclick: () => $('dialog').close() }, 'Cancel'), el('button', { class: 'go' }, 'Use that address')));
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); err.textContent = '';
+    if (!pasted.value.trim()) { err.textContent = 'Paste the address first, or finish in the browser.'; return; }
+    try { const w = await api('services/finish', { state: r.state, pasted: pasted.value.trim() }); if (w.place) done(w.place); else if (w.error) err.textContent = w.error; }
+    catch (x) { err.textContent = x.message; }
+  });
+  $('dialog').replaceChildren(f); $('dialog').showModal();
+  $('dialog').addEventListener('close', () => clearTimeout(timer), { once: true });
+  timer = setTimeout(check, 2000);
+}
+$('add-service').addEventListener('click', connectPicker);
 
 function forget(p) {
   dialog(`Disconnect ${p.name}?`, el('p', {}, 'Its projects leave this window. Nothing changes on that machine.'),
@@ -1812,9 +1897,9 @@ async function start() {
   const kept = me.prefs || {};
   unfolded = new Set(kept.open || []); seen = kept.seen || ''; work = null; loadWork.told = false;
   $('signin').hidden = true; $('app').hidden = false;
-  $('add-hihi').hidden = $('add-place').hidden = $('add-phone').hidden = !me.operator;
-  if (me.hosted) {                       // no machine here: no shell, no other boxes
-    $('add-place').hidden = $('mode').hidden = true;
+  $('add-service').hidden = $('add-phone').hidden = !me.operator;
+  if (me.hosted) {                       // no machine here: no shell, no other boxes (the picker offers Hi Hi only)
+    $('mode').hidden = true;
     delete COMMANDS.check;
   }
   $('show-ideas').hidden = $('show-today').hidden = $('show-reminders').hidden = !me.ideas;

@@ -89,6 +89,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `deploy/desktop/hihi-app` | shows the Hi Hi window as a desktop app, no browser needed, with this Loyd's own ideas and rooms as a second tab (/#ideas) and a Schedule tab (Hi Hi, Google, Outlook, Proton or any calendar address); `hihi-window` starts it |
 | `deploy/desktop/hihi-alerts` | Hi Hi's reminders as desktop notifications, window open or not; `hihi-window alerts` turns it on |
 | `gui.py`, `gui/` | the Hi Hi window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
+| `services.py` | task services in the window (Connect a service): Google Tasks and Todoist lists as projects, one shape for adding more |
 | `profiles.py`, `profiles/` | device profiles |
 | `gpuload.py` | "is the GPU busy?" without counting Loyd's own model |
 | `kb.py`, `kb/` | notes and runbooks, searched offline |
