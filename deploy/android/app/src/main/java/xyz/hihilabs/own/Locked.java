@@ -178,7 +178,7 @@ final class Locked {
         try {
             out = new JSONObject(r.body);
         } catch (JSONException e) {
-            throw new Refused("The server didn't answer like a board server (" + r.status + ").", r.status);
+            throw new Refused("The server didn't answer like a room server (" + r.status + ").", r.status);
         }
         if (r.status == 401) {
             s.remove("token");
@@ -210,7 +210,7 @@ final class Locked {
      * Refused when this account already holds someone else's keys.
      */
     void adopt(Locked from) throws Exception {
-        if (!from.ready()) throw new Refused("Set up locked boards on your first Hi Hi before adding another.", 409);
+        if (!from.ready()) throw new Refused("Set up rooms on your first Hi Hi before adding another.", 409);
         if (!paired()) throw new Refused("Pair with this Hi Hi first.", 401);
         if (ready() && personId().equals(from.personId())) return;
         JSONObject me = api("GET", "me", null);
@@ -300,7 +300,7 @@ final class Locked {
         if (!myPublic("enc").equals(me.getJSONObject("key").getString("enc_public"))
                 || !myPublic("sign").equals(me.getJSONObject("key").getString("sign_public"))) {
             s.remove("enc");
-            throw new Refused("The server's keys don't match your recovery copy. Don't use this board server.", 409);
+            throw new Refused("The server's keys don't match your recovery copy. Don't use this room server.", 409);
         }
         save();
     }
@@ -418,7 +418,7 @@ final class Locked {
      * so the invited phone knows me without a code read out in person.
      */
     String invite(String board) throws Exception {
-        if (board(board).getInt("owner") != me()) throw new Refused("Only the person who made the board invites people.", 403);
+        if (board(board).getInt("owner") != me()) throw new Refused("Only the person who made the room invites people.", 403);
         byte[] secret = Crypto.random(32);
         String id = UUID.randomUUID().toString();
         api("POST", "boards/" + board + "/invites", new JSONObject().put("id", id)
@@ -628,7 +628,7 @@ final class Locked {
 
     private JSONObject board(String id) throws Exception {
         JSONObject b = s.getJSONObject("boards").optJSONObject(id);
-        if (b == null) throw new Refused("That board isn't there any more.", 404);
+        if (b == null) throw new Refused("That room isn't there any more.", 404);
         return b;
     }
 
@@ -660,7 +660,7 @@ final class Locked {
             b.needsRotation = j.getBoolean("needs_rotation");
             b.needsKey = key(j, b.epoch) == null;
             String name = nameOf(id, j);
-            b.name = name != null ? name : "Board from " + person(j.optInt("unchecked", b.owner)).name;
+            b.name = name != null ? name : "Room from " + person(j.optInt("unchecked", b.owner)).name;
             out.add(b);
         }
         Collections.sort(out, (a, b) -> a.name.compareToIgnoreCase(b.name));
