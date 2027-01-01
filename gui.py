@@ -1891,6 +1891,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send({"room": None, "rooms": False})
         self._send({"room": self._ideas(ident, lambda: rooms.get(q.get("place"), q.get("id")), False), "rooms": True})
 
+    def room_list(self, _q, ident):
+        """The rooms this Loyd's projects have, for the Ideas page. Nothing sealed is in it."""
+        if not localbrain.enabled():
+            return self._send({"rooms": []})
+        self._send({"rooms": self._ideas(ident, rooms.listing, False)})
+
     def room_set(self, b, ident):
         """Tie a locked board to a project as its room (My Hi Hi makes the board, then says which)."""
         if b.get("board"):
@@ -2021,7 +2027,7 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
         "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain,
         "/api/task": Handler.task, "/api/week": Handler.week, "/api/weather": Handler.weather_brief,
-        "/api/room": Handler.room, "/api/log": Handler.window_log}
+        "/api/room": Handler.room, "/api/rooms": Handler.room_list, "/api/log": Handler.window_log}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,

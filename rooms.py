@@ -77,6 +77,13 @@ def untie(place, project):
     _q("DELETE FROM project_rooms WHERE place=? AND project=?", (place, project), write=True)
 
 
+def listing():
+    """Every project room on this Loyd, for the window's Ideas page: name, project and the counts."""
+    rows = _q("SELECT r.board, r.place, r.project, r.name FROM project_rooms r JOIN locked_boards b ON b.id=r.board "
+              "ORDER BY r.created DESC")
+    return [{**_about(r["board"]), "place": r["place"], "project": r["project"], "name": r["name"]} for r in rows]
+
+
 def for_person(person):
     """Rooms on the boards this phone's person is on: board id to its project, for "Open the project"."""
     rows = _q("SELECT r.board, r.place, r.project, r.name FROM project_rooms r JOIN board_members m "
