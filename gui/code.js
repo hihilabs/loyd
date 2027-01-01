@@ -4,16 +4,19 @@
 'use strict';
 
 const MARKS = { new: 'new', changed: 'changed', gone: 'deleted', moved: 'moved', clash: 'conflict' };
-let code = null;                        // {s, on, path, tab, list, ties}; null: closed
+let code = null;                        // {s, box, on, path, tab, list, tie}; null: closed
+// Where it draws: a project's Code tab in its room (box), or the wide dialog (/code, a machine).
+const codeBox = (c = code) => (c && c.box) || $('codeview');
 const openBoxes = () => [...places.values()].filter(p => p.shell);
 const canCode = () => !!(me && me.operator && !me.hosted && openBoxes().length);
 const upTo = path => path.replace(/\/[^/]+\/?$/, '') || '/';
 const inside = (path, name) => path.replace(/\/$/, '') + '/' + name;
 
-async function openCode(s) {
+async function openCode(s, box = null) {
   const p = places.get(s.place) || {};
-  const c = code = { s, on: p.shell ? p.id : openBoxes()[0].id, path: s.cwd || '', tab: 'files', list: null, tie: null, n: 0 };
-  $('codeview').showModal();
+  if (!box && $('codeview').open) $('codeview').close();
+  const c = code = { s, box, on: p.shell ? p.id : openBoxes()[0].id, path: s.cwd || '', tab: 'files', list: null, tie: null, n: 0 };
+  if (!box) $('codeview').showModal();
   drawCode('Opening…');
   if (s.project) {
     try {
@@ -24,6 +27,7 @@ async function openCode(s) {
       if (r.gone) c.note = `This project's folder was on ${r.gone}, which isn't connected any more.`;
     } catch (x) { if (code === c) c.note = x.message; }
   }
+  if (s.codeAt && places.has(s.codeAt.on)) { c.on = s.codeAt.on; c.path = s.codeAt.path; }     // where you were last
   if (code === c) goTo(c.path);
 }
 
@@ -39,7 +43,7 @@ async function ask(answer, draw) {
 function goTo(path) {
   const c = code;
   c.tab = 'files'; c.file = '';
-  return ask(api('code' + at(path)), r => { c.list = r; c.path = r.path; drawCode('', hello()); });
+  return ask(api('code' + at(path)), r => { c.list = r; c.path = r.path; c.s.codeAt = { on: c.on, path: r.path }; drawCode('', hello()); });
 }
 function openFile(path) {
   code.tab = 'files'; code.file = path;
@@ -82,23 +86,28 @@ function drawCode(wait, ...body) {
   const tab = (id, text, go) => el('button', { type: 'button', 'aria-pressed': String(c.tab === id), disabled: !here || (id === 'changes' && !l.root), onclick: go }, text);
   const row = (r, go) => el('button', { type: 'button', class: 'file' + (r.dir ? ' dir' : ''), disabled: !r.dir && r.closed, title: r.closed ? 'Kept closed: usually holds keys or passwords' : r.name,
     'aria-current': String(c.file === inside(c.path, r.name)), onclick: go }, el('span', { class: 'nm' }, r.name + (r.dir ? '/' : '')), r.mark && el('span', { class: 'mark ' + r.mark }, MARKS[r.mark]));
-  const old = $('codeview').querySelector('.files'), top = old && old.dataset.path === c.path ? old.scrollTop : 0;
+  const view = codeBox(c);
+  if (c.box && !c.box.isConnected) { code = null; return; }       // the room went to another tab
+  const old = view.querySelector('.files'), top = old && old.dataset.path === c.path ? old.scrollTop : 0;
   const pick = el('select', { 'aria-label': 'Machine', onchange: e => { c.on = e.target.value; c.list = null; c.path = ''; goTo(''); } },
     ...openBoxes().map(p => el('option', { value: p.id, selected: p.id === c.on }, p.acts && p.acts.toLowerCase() !== p.name.toLowerCase() ? `${p.name} (${p.acts})` : p.name)));
   const files = el('div', { class: 'files' }, here && l.path !== '/' && row({ name: '..', dir: true }, () => goTo(upTo(l.path))),
     ...(here ? l.rows : []).map(r => row(r, () => r.dir ? goTo(inside(l.path, r.name)) : openFile(inside(l.path, r.name)))),
     here && l.more && el('p', { class: 'meta' }, 'More files than fit here.'));
   files.dataset.path = c.path;
-  $('codeview').dataset.reading = String(!!c.file || c.tab === 'changes');
-  $('codeview').replaceChildren(
-    el('div', { class: 'board-head' }, el('h2', {}, `${s.title}: code`), el('button', { type: 'button', onclick: () => $('codeview').close() }, 'Close')),
+  view.dataset.reading = String(!!c.file || c.tab === 'changes');
+  view.classList.add('code-view');
+  view.replaceChildren(...[
+    c.box ? null
+      : el('div', { class: 'board-head' }, el('h2', {}, `${s.title}: code`), el('button', { type: 'button', onclick: () => $('codeview').close() }, 'Close')),
     el('div', { class: 'code-bar' }, pick, el('span', { class: 'path' }, c.path || 'Home folder'), here && l.branch && el('span', { class: 'meta' }, `on ${l.branch}`)),
     el('div', { class: 'code-bar quick' }, tab('files', 'Files', () => goTo(c.path)), tab('changes', here && l.changed ? `Changes (${l.changed})` : 'Changes', openChanges),
       here && s.project && !tied && el('button', { type: 'button', onclick: keepFolder }, c.tie ? `Move ${s.title} to this folder` : `Use this folder for ${s.title}`),
       tied && el('span', { class: 'meta' }, `${s.title}'s folder`),
-      here && el('button', { type: 'button', onclick: shellHere }, 'Shell here')),
+      here && el('button', { type: 'button', onclick: shellHere }, 'Shell here'),
+      c.box && el('button', { type: 'button', onclick: () => openCode(s), title: 'The same, in a bigger window' }, 'Wider')),
     ...(c.note ? [el('p', { class: 'err' }, c.note)] : []),
-    el('div', { class: 'code-main' }, files, el('div', { class: 'reader', 'aria-live': 'polite' }, ...(wait ? [el('p', { class: 'meta' }, wait)] : body.filter(Boolean)))));
+    el('div', { class: 'code-main' }, files, el('div', { class: 'reader', 'aria-live': 'polite' }, ...(wait ? [el('p', { class: 'meta' }, wait)] : body.filter(Boolean))))].filter(Boolean));
   files.scrollTop = top;
 }
 
@@ -111,11 +120,16 @@ async function keepFolder() {
   if (code === c) drawCode('', hello());
 }
 function shellHere() {
-  const { s, on, path } = code;
-  $('codeview').close();
+  const { s, on, path, box } = code;
+  if (!box) $('codeview').close();
   if (s.place === on) open(s.place, s.project ? { id: s.project, name: s.title } : null); else open(on);
   cur.cwd = path; cur.mode = 'sh';
   drawMode(); drawStatus(); keep(); show('term');
   if (!phone.matches) $('input').focus();
 }
-$('codeview').addEventListener('close', () => { code = null; $('codeview').replaceChildren(); });
+$('codeview').addEventListener('close', () => {
+  const was = code;
+  if (!was || !was.box) code = null;
+  $('codeview').replaceChildren();
+  if (typeof roomRedraw === 'function') roomRedraw();                // the room's own Code tab picks up again
+});

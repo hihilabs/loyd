@@ -346,3 +346,28 @@ pre.src.diff { display: block; padding: 8px 12px; margin-top: 6px; } #codeview .
   #codeview[data-reading="true"] .files, #codeview[data-reading="false"] .reader .meta:only-child { display: none; }
   #codeview[data-reading="false"] .code-main { grid-template-rows: auto minmax(0, 1fr); } #codeview[data-reading="false"] .reader { order: -1; }
 }
+
+/* ── the room: tasks, talk and code of one project, side by side with its terminal ── */
+.room-tabs { display: flex; gap: 2px; margin: 8px 0 2px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.room-tabs button { border: 0; border-radius: 0; padding: 6px 14px; color: var(--soft); flex: none; }
+.room-tabs button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px var(--pink); }
+#detail .room-note { font-size: 12.5px; color: var(--soft); margin: 8px 0 10px; }
+.lock-tag, .open-tag { font-size: 11.5px; padding: 0 8px; border-radius: 10px; border: 1px solid; white-space: nowrap; }
+.lock-tag { color: var(--amber); border-color: var(--amber); } .open-tag { color: var(--mint); border-color: var(--mint); }
+@media (min-width: 761px) {
+  body[data-room="code"] #app, body[data-room="talk"] #app { grid-template-columns: 250px minmax(0, 1fr) minmax(0, 1.25fr); }
+}
+#detail { container-type: inline-size; }
+.room-code { display: flex; flex-direction: column; gap: 8px; }
+.room-code .board-head { justify-content: flex-end; } .room-code .board-head .open-tag { margin-right: auto; }
+.room-code .code-main { min-height: 62vh; }
+.code-view .add { color: var(--mint); } .code-view .del { color: var(--red); } .code-view .at { color: var(--blue); }
+#detail .code-view p, #detail .code-view pre { white-space: pre; } #detail .code-view p.meta, #detail .code-view p.err { white-space: normal; }
+@container (max-width: 620px) {
+  .room-code .code-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+  .room-code[data-reading="true"] .files, .room-code[data-reading="false"] .reader .meta:only-child { display: none; }
+  .room-code[data-reading="false"] .reader { order: -1; }
+}
+.locked-room.inline { display: flex; flex-direction: column; gap: 10px; }
+.locked-room.inline .locked-talk { max-height: 58vh; min-height: 120px; }
+@media (max-width: 760px) { .room-tabs button { min-height: 42px; flex: 1; } .room-code .code-main { min-height: 0; } }
