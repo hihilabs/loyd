@@ -1,4 +1,4 @@
-"""Hi Hi (deploy/desktop/hihi) must use this machine's Docker even when the account's default
+"""Loyd (deploy/desktop/hihi) must use this machine's Docker even when the account's default
 Docker context, or DOCKER_HOST, points at another box."""
 import os
 import re

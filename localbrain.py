@@ -346,7 +346,7 @@ def export_all():
     return out
 
 
-# ── what was said in the Hi Hi window (gui.py) ───────────────────────────────
+# ── what was said in the Loyd window (gui.py) ───────────────────────────────
 # Each person's own: none of these is a tool, so no model and no other machine can ask for
 # them. Talk about Hi Hi's projects is also sent to Hi Hi (gui.py, SharedChats). `sent`:
 # NULL stays on this box, 0 waits to be sent, 1 is there, 2 Hi Hi would not take it.

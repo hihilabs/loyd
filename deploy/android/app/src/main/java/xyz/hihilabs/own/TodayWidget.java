@@ -14,7 +14,7 @@ import org.json.JSONObject;
 
 /**
  * Home screen: the next thing on the calendar, one task, the next reminder, and today's habits.
- * Tap a habit to tick it off (it goes to your Hi Hi on the next sync); tap the rest to open the app.
+ * Tap a habit to tick it off (it goes to your Loyd on the next sync); tap the rest to open the app.
  * Below them, when the phone is connected to another place (hihilabs.xyz): its next event and how many
  * alerts and messages wait there; tap that line to open the place.
  * Shows what the last sync brought, so it works with the server unreachable.

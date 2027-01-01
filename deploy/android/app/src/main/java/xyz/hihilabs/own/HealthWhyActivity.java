@@ -10,7 +10,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * What My Hi Hi reads from Health Connect and why. Android opens this from Health Connect's own
+ * What Loyd reads from Health Connect and why. Android opens this from Health Connect's own
  * screens ("privacy policy"), and an app has to have it before Health Connect lets it ask at all.
  */
 public class HealthWhyActivity extends Activity {

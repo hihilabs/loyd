@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Long-press the app icon. The window ones open a part of your Hi Hi window (myhihi://open?view=…).
+<!-- Long-press the app icon. The window ones open a part of your Loyd window (myhihi://open?view=…).
      Android lists them bottom-up, so New idea, last here, sits nearest the icon. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut android:shortcutId="boards" android:enabled="true" android:icon="@drawable/icon"

@@ -322,7 +322,7 @@ def run_shell(command: str, readonly: bool = False) -> str:
 
 
 def shell_start(command: str, readonly: bool = False):
-    """run_shell for a person who is watching (the Hi Hi window): same rules, but it hands
+    """run_shell for a person who is watching (the Loyd window): same rules, but it hands
     back the running process instead of waiting. -> (process, None) or (None, refusal)."""
     command = (command or "").strip()
     if not command:

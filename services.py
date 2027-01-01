@@ -1,5 +1,5 @@
 """
-Task services for the Hi Hi window (2027-01-01). binsky: "maybe just connect to service...
+Task services for the Loyd window (2027-01-01). binsky: "maybe just connect to service...
 this could even piggyback on Google's tasks... and I'm sure there's others like that out
 there that are free. So why not make it a tool that could leverage all of them?"
 
@@ -141,7 +141,7 @@ class Google(Service):
             "code": code, "client_id": client_id, "client_secret": client_secret, "redirect_uri": redirect,
             "grant_type": "authorization_code", "code_verifier": verifier}, what="Google")
         if not got.get("refresh_token"):
-            raise Trouble("Google signed in but gave no lasting key. Remove Hi Hi under "
+            raise Trouble("Google signed in but gave no lasting key. Remove your Google app under "
                           "myaccount.google.com/permissions, then connect again.")
         g = cls({"client_id": client_id, "client_secret": client_secret, "refresh_token": got["refresh_token"]})
         g._access, g._until = got.get("access_token") or "", time.time() + int(got.get("expires_in") or 0) - 60
@@ -158,7 +158,7 @@ class Google(Service):
             except Trouble as e:
                 if e.code in (400, 401) or e.signed_out:
                     # invalid_grant: revoked, or 7 days up while the Google app is still in Testing
-                    raise Trouble("Google signed Hi Hi out. It does that after 7 days while your Google app "
+                    raise Trouble("Google signed Loyd out. It does that after 7 days while your Google app "
                                   "is in Testing. Press Sign in again; publishing the app stops it.", signed_out=True)
                 raise
             self._access, self._until = got["access_token"], time.time() + int(got.get("expires_in") or 3600) - 60

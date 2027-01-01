@@ -24,7 +24,7 @@ final class Rooms {
         Context c = context.getApplicationContext();
         App.quietly(() -> {
             try {
-                for (Locked l : App.all(c)) {                    // every Hi Hi the phone has boards on
+                for (Locked l : App.all(c)) {                    // every Loyd the phone has boards on
                     if (!l.ready()) continue;
                     try {
                         l.sync();

@@ -1,4 +1,4 @@
-// Colours for the Hi Hi window. Runs before the page draws, so a light theme never flashes dark.
+// Colours for the Loyd window. Runs before the page draws, so a light theme never flashes dark.
 // You keep one dark and one light theme; "Match" shows whichever your phone or computer is set to.
 // Kept on this device only: the phone and the computer can look different.
 (() => {
@@ -33,7 +33,7 @@
     const bg = getComputedStyle(root).getPropertyValue('--bg').trim();
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta && bg) meta.content = bg;
-    // In My Hi Hi, its own screens (locked boards, rooms) take the same theme.
+    // In the Loyd app, its own screens (locked boards, rooms) take the same theme.
     try { if (window.MyHiHiLook) window.MyHiHiLook.set(JSON.stringify(get())); } catch (_) { /* an older app */ }
   }
   function set(change) {

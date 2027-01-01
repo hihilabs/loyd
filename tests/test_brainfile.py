@@ -323,7 +323,7 @@ esac
 
 
 def hihi_update(tmp_path, exec_says, run_says):
-    """Run the Hi Hi menu's update_loyd with a fake docker and git; returns (code, output, pulled)."""
+    """Run the Loyd menu's update_loyd with a fake docker and git; returns (code, output, pulled)."""
     fake = tmp_path / "bin"
     fake.mkdir()
     (fake / "docker").write_text(FAKE_DOCKER)

@@ -23,7 +23,7 @@ public class SyncJob extends JobService {
     public boolean onStartJob(JobParameters params) {
         Phone.syncSoon(this, () -> Rooms.check(this, () -> {
             Site.everything(this);                          // the other place (hihilabs.xyz): alerts, calendar, widget, cards
-            Updater.maybe(this);                            // a newer My Hi Hi on your Hi Hi, if it may
+            Updater.maybe(this);                            // a newer Loyd app on your Loyd, if it may
             jobFinished(params, false);
         }));
         return true;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code and OpenCode for the Hi Hi window, for when Loyd fumbles (2026-12-27, asked
+"""Claude Code and OpenCode for the Loyd window, for when Loyd fumbles (2026-12-27, asked
 for by binsky).
 
 The window runs in a container and these two are programs on the computer itself, signed in
@@ -246,7 +246,7 @@ def opencode_run(model=None, data=None):
             shutil.copy2(signed_in, os.path.join(data, "opencode/auth.json"))
         env["XDG_DATA_HOME"] = data
     # 1.x asks the model to name the session too, unless it has a name.
-    alone = ["--standalone"] if two else ["--title", "Hi Hi"]
+    alone = ["--standalone"] if two else ["--title", "Loyd"]
     return [program, "run", *alone, "--format", "json", "-m", model], env
 
 

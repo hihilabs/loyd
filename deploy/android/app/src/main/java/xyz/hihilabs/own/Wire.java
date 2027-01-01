@@ -9,7 +9,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
-/** Plain HTTP for the board server and for your own Hi Hi. No redirects: a token stays where it was sent. */
+/** Plain HTTP for the board server and for your own Loyd. No redirects: a token stays where it was sent. */
 final class Wire implements Locked.Http {
     @Override
     public Locked.Reply call(String method, String url, String token, String body) throws IOException {

@@ -17,10 +17,10 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * hihilabs.xyz as a peer of the phone: the other place you keep in My Hi Hi can hand this phone a
+ * hihilabs.xyz as a peer of the phone: the other place you keep in the Loyd app can hand this phone a
  * device token (its Phones page, "Connect this phone", from inside the app), and then the phone
  * asks it for its alerts itself, on each sync. No push service: the site leaves each alert waiting
- * (GET /device/api/alerts?after=<id>) and the phone fetches it. Your own Hi Hi isn't involved and
+ * (GET /device/api/alerts?after=<id>) and the phone fetches it. Your own Loyd isn't involved and
  * never sees the token. The token is kept encrypted (Vault) and goes only to the place it came from.
  */
 public class Site extends BroadcastReceiver {

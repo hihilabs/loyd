@@ -145,7 +145,7 @@ def test_it_says_what_to_do_when_loyd_is_missing_or_old(box):
     assert "pick 4 (Update)" in box(OLD="1")[0].stderr
     (box.stack / ".env").unlink()
     p, _ = box()
-    assert p.returncode == 1 and "Click Hi Hi first" in p.stderr
+    assert p.returncode == 1 and "Click Loyd first" in p.stderr
 
 
 def menu_window(box, *args):

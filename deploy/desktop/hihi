@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hi Hi: click the icon, get a Loyd. (2026-12-21)
+# Loyd: click the icon, get a Loyd. (2026-12-21)
 #
 # First run: checks Docker (and NVIDIA's container toolkit for an NVIDIA card; AMD and Intel Arc
 # cards need nothing extra), offers to
@@ -7,7 +7,7 @@
 # is still running, then starts a standalone Loyd (deploy/standalone/up.sh).
 # After that: a small menu to talk to Loyd, check on him, update, connect, stop or start.
 #
-#   HIHI_HOME    where Hi Hi keeps Loyd (default ~/.local/share/hihi)
+#   HIHI_HOME    where Loyd keeps Loyd (default ~/.local/share/hihi)
 #   HIHI_BRANCH  which Loyd to run: release (default: the newest release tag, vX.Y.Z), main,
 #                or any other branch
 #   HIHI_REPO    default https://github.com/hihilabs/loyd.git
@@ -20,7 +20,7 @@ HIHI_BRANCH="${HIHI_BRANCH:-release}"
 LOYD_DIR="$HIHI_HOME/loyd"
 STACK="$LOYD_DIR/deploy/standalone"
 # This file as it was when this window opened. bash keeps running what it loaded, so a window
-# left open across an update of Hi Hi itself would run the old steps (2027-01-01: a window open
+# left open across an update of Loyd itself would run the old steps (2027-01-01: a window open
 # since Dec 28 ran the pre-release Update and git refused with "Diverging branches").
 HIHI_SELF="$(readlink -f "${BASH_SOURCE[0]:-$0}" 2>/dev/null)"
 HIHI_SELF_SUM="$(cksum < "$HIHI_SELF" 2>/dev/null)"
@@ -42,7 +42,7 @@ ART_TEXT='   _   _ _   _   _ _
   |_| |_|_| |_| |_|_|   Loyd, on your own box'
 logo() { printf '\033[35m%s\033[0m\n\n' "$ART_TEXT"; }
 
-# While Hi Hi waits on Docker, the logo glows (pinned logo) or a spinner turns (small
+# While Loyd waits on Docker, the logo glows (pinned logo) or a spinner turns (small
 # terminal). One small background loop, stopped as soon as the answer is in.
 GLOW_PID=""
 glow_start() {
@@ -96,7 +96,7 @@ trap 'unpin' WINCH     # resized: the next banner pins again at the new size
 # Docker, through sudo only when this user isn't allowed to use it yet.
 DOCKER=(docker)
 # Loyd lives on this machine. If the account's Docker points at another one (a remote
-# context or DOCKER_HOST), use this machine's Docker instead, for Hi Hi and up.sh only.
+# context or DOCKER_HOST), use this machine's Docker instead, for Loyd and up.sh only.
 local_docker() {
   command -v docker >/dev/null 2>&1 || return 0
   local host="${DOCKER_HOST:-}" name=""
@@ -106,7 +106,7 @@ local_docker() {
   fi
   case "$host" in ""|unix://*) return 0 ;; esac
   unset DOCKER_HOST; export DOCKER_CONTEXT=default
-  say "Your Docker points at another machine (${name:-$host}). Hi Hi uses this machine's Docker."
+  say "Your Docker points at another machine (${name:-$host}). Loyd uses this machine's Docker."
 }
 docker_ok() { "${DOCKER[@]}" info >/dev/null 2>&1; }
 dc() { (cd "$STACK" && "${DOCKER[@]}" compose "$@"); }
@@ -125,14 +125,14 @@ need_docker() {
       sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 || { bad "Docker install failed."; return 1; }
       sudo systemctl enable --now docker
     else
-      bad "Hi Hi needs Docker: https://docs.docker.com/engine/install/ubuntu/"; return 1
+      bad "Loyd needs Docker: https://docs.docker.com/engine/install/ubuntu/"; return 1
     fi
   fi
   if ! docker_ok; then
     local me; me="$(id -un)"
     if [ -S /var/run/docker.sock ] && [ ! -w /var/run/docker.sock ]; then
       warn "Your user ($me) isn't allowed to use Docker yet."
-      if ask "Add $me to the docker group (works from your next login; this time Hi Hi uses sudo)?"; then
+      if ask "Add $me to the docker group (works from your next login; this time Loyd uses sudo)?"; then
         sudo usermod -aG docker "$me"
       fi
       DOCKER=(sudo docker)
@@ -146,11 +146,11 @@ need_docker() {
   "${DOCKER[@]}" compose version >/dev/null 2>&1 || {
     warn "Docker Compose v2 is missing."
     ask "Install it (sudo apt install docker-compose-v2)?" && sudo apt-get install -y docker-compose-v2
-    "${DOCKER[@]}" compose version >/dev/null 2>&1 || { bad "Hi Hi needs 'docker compose'."; return 1; }
+    "${DOCKER[@]}" compose version >/dev/null 2>&1 || { bad "Loyd needs 'docker compose'."; return 1; }
   }
   if [ "${DOCKER[0]}" = sudo ]; then
     if id -nG "$(id -un)" | grep -qw docker || ! getent group docker | grep -qw "$(id -un)"; then :; else
-      say "You're in the docker group, but this login started before that. Log out and back in once and Hi Hi stops needing sudo."
+      say "You're in the docker group, but this login started before that. Log out and back in once and Loyd stops needing sudo."
     fi
     say "Using sudo for Docker this time."
     sudo -v || { bad "sudo didn't accept the password."; return 1; }
@@ -222,7 +222,7 @@ loyd_ref() {
 hand_edits() { git -C "$LOYD_DIR" status --porcelain --untracked-files=no; }
 no_hand_edits() {
   local e; e="$(hand_edits)"; [ -z "$e" ] && return 0
-  bad "These Loyd files were changed on this computer, so Hi Hi left everything as it was:"
+  bad "These Loyd files were changed on this computer, so Loyd left everything as it was:"
   sed 's/^/    /' <<<"$e" | head -10
   say "Nothing was lost. Save or undo those changes in $LOYD_DIR, then pick 4 again."
   return 1
@@ -315,7 +315,7 @@ install_loyd() {
       nvidia) ok "Loyd's model will use the NVIDIA card${card:+: $card}." ;;
       amd)    ok "Loyd's model will use the AMD card${card:+ ($card)} through AMD's ROCm driver." ;;
       vulkan) ok "Loyd's model will use${card:+ the $card} through Vulkan."
-              [ -e /dev/kfd ] || ! grep -q '^AMD' <<<"$card" || say "AMD's ROCm driver can make it faster; Hi Hi switches to it on Update once it's installed." ;;
+              [ -e /dev/kfd ] || ! grep -q '^AMD' <<<"$card" || say "AMD's ROCm driver can make it faster; Loyd switches to it on Update once it's installed." ;;
       *)      say "No graphics card Docker can use: Loyd's model runs on the CPU (slower, same answers)." ;;
     esac
   fi
@@ -340,16 +340,16 @@ warm_up() {
     && ok "He's ready." || warn "He didn't answer yet: his first reply may be slow."
 }
 
-# Update brings new code for Loyd; this brings the same version of Hi Hi itself (everything
-# install.sh puts in place). Only for a copy install.sh made. Restarts Hi Hi when it changed,
+# Update brings new code for Loyd; this brings the same version of Loyd itself (everything
+# install.sh puts in place). Only for a copy install.sh made. Restarts Loyd when it changed,
 # so call it last.
 refresh_app() {
   local me new before; me="$(readlink -f "${BASH_SOURCE[0]}")"; new="$LOYD_DIR/deploy/desktop/install.sh"
   [ "$me" = "$(readlink -f "$HOME/.local/bin/hihi")" ] && [ -f "$new" ] || return 0
   before="$(cksum < "$me")"
-  HIHI_BRANCH="$HIHI_BRANCH" bash "$new" >/dev/null || { warn "Couldn't refresh the Hi Hi app itself."; return 0; }
+  HIHI_BRANCH="$HIHI_BRANCH" bash "$new" >/dev/null || { warn "Couldn't refresh the Loyd app itself."; return 0; }
   [ "$(cksum < "$me")" = "$before" ] && return 0
-  ok "Hi Hi itself is updated too. Restarting it."; pause
+  ok "Loyd itself is updated too. Restarting it."; pause
   unpin; exec "$me"
 }
 
@@ -366,12 +366,12 @@ backup_brain() {
   esac
 }
 
-# True when Hi Hi on disk is newer than this running window: then restart into it.
+# True when Loyd on disk is newer than this running window: then restart into it.
 stale_self() { [ -n "$HIHI_SELF_SUM" ] && [ -f "$HIHI_SELF" ] && [ "$(cksum < "$HIHI_SELF")" != "$HIHI_SELF_SUM" ]; }
 
 update_loyd() {
   if stale_self; then
-    warn "Hi Hi itself was updated after this window opened. Restarting it first; then pick 4 again."
+    warn "Loyd itself was updated after this window opened. Restarting it first; then pick 4 again."
     pause; unpin; exec "$HIHI_SELF"
   fi
   backup_brain || return 1
@@ -464,7 +464,7 @@ gpu_refresh() {   # on Update: offer a card that wasn't there (or usable) before
   [ -n "$new" ] || return 0
   if [ "$new" = "$was" ]; then
     [ -n "$(env_get LOYD_GPU)" ] || env_set LOYD_GPU "$was"
-    # Same card, better way to reach it (CDI). Only swaps Hi Hi's own default choice.
+    # Same card, better way to reach it (CDI). Only swaps Loyd's own default choice.
     if [ "$was" = nvidia ] && [ "$(env_get COMPOSE_FILE)" = docker-compose.yml:compose.gpu.yml ]; then
       env_set COMPOSE_FILE "$(gpu_detect files nvidia)"
     fi
@@ -475,7 +475,7 @@ gpu_refresh() {   # on Update: offer a card that wasn't there (or usable) before
   if ask "Loyd's model uses $(gpu_word "$was"), and this box can now use $(gpu_word "$new")${card:+: $card}. Switch?"; then
     gpu_use "$new"; ok "Switched to $(gpu_word "$new")."
   else
-    env_set LOYD_GPU_SKIP "$new"; say "Staying on $(gpu_word "$was"). Hi Hi won't ask again for this."
+    env_set LOYD_GPU_SKIP "$new"; say "Staying on $(gpu_word "$was"). Loyd won't ask again for this."
   fi
 }
 
@@ -560,7 +560,7 @@ menu() {
     banner
     status
     echo
-    echo "  $(c 1 w)  Open the Hi Hi window (your projects, a terminal and Loyd)"
+    echo "  $(c 1 w)  Open the Loyd window (your projects, a terminal and Loyd)"
     echo "  $(c 1 p)  Put the window on your phone"
     echo "  $(c 1 r)  Get Hi Hi's reminders on this computer"
     echo "  $(c 1 1)  Talk to Loyd"
@@ -608,7 +608,7 @@ main() {
   retire_old_helper
   install_loyd || { pause; exit 1; }
   echo
-  ok "Done. Next time, clicking Hi Hi opens the menu."
+  ok "Done. Next time, clicking Loyd opens the menu."
   pause
   menu
 }

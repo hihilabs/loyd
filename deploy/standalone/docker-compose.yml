@@ -43,7 +43,7 @@ services:
       - SETUID                        # read-only callers' commands run as nobody, away from his tokens
       - SETGID
 
-  # The Hi Hi window (gui.py): projects, a terminal and Loyd, in a desktop window or on a
+  # The Loyd window (gui.py): projects, a terminal and Loyd, in a desktop window or on a
   # phone. Only this machine can reach it; `hihi-window phone` puts Tailscale's https in
   # front for your phone. Off with `docker compose stop gui`.
   gui:
@@ -85,7 +85,7 @@ services:
     depends_on:
       - loyd
 
-  # In the Hi Hi hive (optional, `Join the Hi Hi hive` in the Hi Hi app, or README): checks in
+  # In the Hi Hi hive (optional, `Join the Hi Hi hive` in the Loyd app, or README): checks in
   # with Hi Hi as a worker node and answers its ai_task jobs with this box's model.
   # On with COMPOSE_PROFILES=ollama,hive and LOYD_HIVE_URL/NAME/KEY in .env.
   hive:

@@ -16,11 +16,11 @@ import java.util.regex.Pattern;
 
 /**
  * Where a shared thing goes: your own ideas, a locked board, or one person. It comes from another
- * app's Share menu (text or a link) or from the Share buttons in your Hi Hi. Nothing is sent until
+ * app's Share menu (text or a link) or from the Share buttons in your Loyd. Nothing is sent until
  * a destination is tapped.
  */
 public class ShareActivity extends Screen {
-    static final String IDEA = "idea", ALL = "all";      // JSON from the Hi Hi window
+    static final String IDEA = "idea", ALL = "all";      // JSON from the Loyd window
     private static final Pattern LINK = Pattern.compile("https?://\\S+");
 
     private final JSONArray ideas = new JSONArray();      // {title, thought, link}

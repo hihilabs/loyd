@@ -104,7 +104,7 @@ class Hive:
             pass
         if reply.get("command"):
             # Restart/update/stop from the dashboard are not taken here: this box is
-            # updated by its owner (Hi Hi app, `Update Loyd`), never remotely.
+            # updated by its owner (Loyd app, `Update Loyd`), never remotely.
             _log(f"ignored a '{reply['command']}' command from Hi Hi (update this box locally)")
         return True
 

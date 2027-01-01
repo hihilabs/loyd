@@ -31,7 +31,7 @@ def _board(board):
     board = str(board or "").strip().lower()
     rows = _q("SELECT id FROM locked_boards WHERE id=?", (board,)) if len(board) == 36 else []
     if not rows:
-        raise Refused("That board isn't on this Hi Hi. Make the room from My Hi Hi paired with this Hi Hi.")
+        raise Refused("That board isn't on this Loyd. Make the room from the Loyd app paired with this Loyd.")
     return board
 
 

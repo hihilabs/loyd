@@ -11,7 +11,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Ideas, events and reminders for your own Hi Hi, sent as the signed-in window would; kept on the phone
+ * Ideas, events and reminders for your own Loyd, sent as the signed-in window would; kept on the phone
  * until they get there.
  */
 final class Own {
@@ -30,7 +30,7 @@ final class Own {
         JSONArray waiting = queue(vault);
         waiting.put(new JSONObject().put("title", title).put("thought", thought).put("link", link));
         vault.save(waiting.toString());
-        return flush(context) == 0 ? "Added to your ideas" : "Kept on this phone. It goes when your Hi Hi is reachable "
+        return flush(context) == 0 ? "Added to your ideas" : "Kept on this phone. It goes when your Loyd is reachable "
                 + "and you are signed in.";
     }
 
@@ -43,7 +43,7 @@ final class Own {
     }
 
     /**
-     * One of Loyd's tools on your own Hi Hi (add_event, set_reminder), as the window's own buttons call
+     * One of Loyd's tools on your own Loyd (add_event, set_reminder), as the window's own buttons call
      * them, after the person said yes on the phone. Call inside App.run. Returns what to tell the person.
      */
     static String call(Context context, String tool, JSONObject args, String done) throws Exception {
@@ -54,12 +54,12 @@ final class Own {
         String[] problem = new String[1];
         int left = flushCalls(context, problem);
         if (problem[0] != null) return problem[0];
-        return left == 0 ? done : "Kept on this phone. It goes when your Hi Hi is reachable and you are signed in.";
+        return left == 0 ? done : "Kept on this phone. It goes when your Loyd is reachable and you are signed in.";
     }
 
     /**
-     * Sends the tool calls that wait; returns how many are still here. A call your Hi Hi turned down
-     * (a time already past, a Hi Hi without that tool) is dropped, and the last such answer goes in problem.
+     * Sends the tool calls that wait; returns how many are still here. A call your Loyd turned down
+     * (a time already past, a Loyd without that tool) is dropped, and the last such answer goes in problem.
      */
     static int flushCalls(Context context, String[] problem) throws Exception {
         Vault vault = new Vault(context, "calls.bin");
@@ -81,11 +81,11 @@ final class Own {
             try {
                 JSONObject answer = new JSONObject(r.body);
                 String text = answer.optString("text", "");
-                if (r.status != 200) said = answer.optString("error", "Your Hi Hi said no.");
+                if (r.status != 200) said = answer.optString("error", "Your Loyd said no.");
                 else if (text.startsWith("ERROR") || text.startsWith("DENIED")) said = text.replaceFirst("^(ERROR|DENIED): *", "");
-                else if (answer.has("confirm")) said = "Your Hi Hi wanted a yes in the window first.";
+                else if (answer.has("confirm")) said = "Your Loyd wanted a yes in the window first.";
             } catch (org.json.JSONException e) {
-                if (r.status != 200) said = "Your Hi Hi said no.";
+                if (r.status != 200) said = "Your Loyd said no.";
             }
             if (said != null && problem != null) problem[0] = "Not added: " + said;
             waiting.remove(0);

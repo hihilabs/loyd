@@ -210,8 +210,8 @@ final class Locked {
      * Refused when this account already holds someone else's keys.
      */
     void adopt(Locked from) throws Exception {
-        if (!from.ready()) throw new Refused("Set up rooms on your first Hi Hi before adding another.", 409);
-        if (!paired()) throw new Refused("Pair with this Hi Hi first.", 401);
+        if (!from.ready()) throw new Refused("Set up rooms on your first Loyd before adding another.", 409);
+        if (!paired()) throw new Refused("Pair with this Loyd first.", 401);
         if (ready() && personId().equals(from.personId())) return;
         JSONObject me = api("GET", "me", null);
         for (String k : new String[]{"pid", "enc", "sign", "rk"}) s.put(k, from.s.getString(k));
@@ -501,7 +501,7 @@ final class Locked {
         save();
     }
 
-    /** Pairs this phone with the Hi Hi in an invite link, as a new person with the name they gave. */
+    /** Pairs this phone with the Loyd in an invite link, as a new person with the name they gave. */
     void pairInvite(String server, String id, String secretB64url, String fingerprint, String name, String label)
             throws Exception {
         byte[] secret;

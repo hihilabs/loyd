@@ -35,23 +35,23 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
 
-/** A window onto the person's own Hi Hi: ask for its address once, then show it. Nothing of ours is built in. */
+/** A window onto the person's own Loyd: ask for its address once, then show it. Nothing of ours is built in. */
 public class MainActivity extends Activity {
     private static final String KEY = "address";
     static final String CHANGE = "change";              // PhoneActivity's "Change address"
     // Coming back from Locked boards: a room was made for a project, or a project is to be opened.
     static final String ROOM_MADE = "room_made", OPEN = "open_project", PLACE = "place", ID = "id", NAME = "name";
-    // Locked boards asks the window for a one-time code to add your own Hi Hi; what to reopen after.
+    // Locked boards asks the window for a one-time code to add your own Loyd; what to reopen after.
     static final String PAIR_BOARDS = "pair_boards";
     private String[] afterPair;
-    private WebView web;                                // your own Hi Hi
-    // Another place in the app, such as hihilabs.xyz: its own window beside your Hi Hi's, kept while
+    private WebView web;                                // your own Loyd
+    // Another place in the app, such as hihilabs.xyz: its own window beside your Loyd's, kept while
     // you switch. Added by the person; nothing of it is built in.
     private static final String PLACE2 = "place2";
     static final String PLACE_PAGE = "place_page";      // an alert from the other place: open that page there
     private WebView site;
     private boolean onSite;
-    private boolean homeDown;                           // your Hi Hi failed while the other place showed
+    private boolean homeDown;                           // your Loyd failed while the other place showed
     private FrameLayout stage;
     private Button placeButton;
     private boolean loaded;                             // the window's page has finished loading
@@ -204,7 +204,7 @@ public class MainActivity extends Activity {
         switchTo(false);
         if (boards == null) return;
         App.run(this, () -> {
-            App.join(this, address, boards, Build.MODEL);      // boards on other Hi His stay beside these
+            App.join(this, address, boards, Build.MODEL);      // boards on other Loyds stay beside these
             return getString(R.string.link_boards_done);
         }, said -> Toast.makeText(this, said, Toast.LENGTH_LONG).show());
     }
@@ -221,7 +221,7 @@ public class MainActivity extends Activity {
             FINGERPRINT = Pattern.compile("[0-9a-f]{64}");
 
     /**
-     * myhihi://join?u=<Hi Hi>&j=<invite>&k=<secret>&f=<inviter's fingerprint>: a texted invite, from the join
+     * myhihi://join?u=<Loyd>&j=<invite>&k=<secret>&f=<inviter's fingerprint>: a texted invite, from the join
      * page. Locked boards asks for a name first; nothing is sent before that.
      */
     private void joinLink(Uri to) {
@@ -358,7 +358,7 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Your Hi Hi serves a newer My Hi Hi (learned on the last sync): offer it once per version. Update
+     * Your Loyd serves a newer Loyd app (learned on the last sync): offer it once per version. Update
      * installs it here (Updater); the first time, Android's "Install unknown apps" switch for this app
      * has to be turned on, and from then on later versions can arrive by themselves. The browser stays
      * as the way round.
@@ -370,8 +370,8 @@ public class MainActivity extends Activity {
         String version = offer.optString("version"), file = offer.optString("file");
         if (version.equals(p.getString("app_declined", ""))) return;
         boolean allowed = Updater.allowed(this);
-        new AlertDialog.Builder(this).setTitle("My Hi Hi " + version + " is ready")
-                .setMessage("Your Hi Hi has a newer My Hi Hi. You have " + Updater.mine(this) + ". Everything in the app stays."
+        new AlertDialog.Builder(this).setTitle("Loyd " + version + " is ready")
+                .setMessage("Your Loyd has a newer Loyd app. You have " + Updater.mine(this) + ". Everything in the app stays."
                         + (allowed ? "" : "\n\nTo update here, Android needs this app's \"Install unknown apps\" switch on, "
                         + "once. Update opens it: turn it on and come back. After that, new versions can install "
                         + "by themselves (you can turn that off on the Phone screen)."))
@@ -384,13 +384,13 @@ public class MainActivity extends Activity {
                         }
                         return;
                     }
-                    Toast.makeText(this, "Getting My Hi Hi " + version + "...", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Getting Loyd " + version + "...", Toast.LENGTH_SHORT).show();
                     App.run(this, () -> {
                         try {
                             Updater.install(this, address, offer);
                             return null;                    // Android takes it from here
                         } catch (Exception e) {
-                            return "Couldn't update from your Hi Hi" + (e.getMessage() == null ? "." : ": " + e.getMessage())
+                            return "Couldn't update from your Loyd" + (e.getMessage() == null ? "." : ": " + e.getMessage())
                                     + " Try again, or use Browser.";
                         }
                     }, problem -> {
@@ -443,7 +443,7 @@ public class MainActivity extends Activity {
             Button open = new Button(this);
             open.setText("Open " + host(other));
             open.setAllCaps(false);
-            open.setOnClickListener(v -> {                  // the other place doesn't need your Hi Hi
+            open.setOnClickListener(v -> {                  // the other place doesn't need your Loyd
                 onSite = true;
                 show(address);
             });
@@ -568,15 +568,15 @@ public class MainActivity extends Activity {
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         field.setHint("hihilabs.xyz");
         new AlertDialog.Builder(this).setTitle("Another place")
-                .setMessage("A second site to keep inside My Hi Hi, such as hihilabs.xyz. You sign in there yourself, "
-                        + "and the switch at the bottom moves between it and your own Hi Hi. Your Hi Hi isn't told.")
+                .setMessage("A second site to keep inside Loyd, such as hihilabs.xyz. You sign in there yourself, "
+                        + "and the switch at the bottom moves between it and your own Loyd. Your Loyd isn't told.")
                 .setView(field)
                 .setPositiveButton("Add", (d, w) -> {
                     String typed = field.getText().toString().trim();
                     String address = clean(typed.isEmpty() ? "hihilabs.xyz" : typed);
                     String own = getPreferences(MODE_PRIVATE).getString(KEY, "");
                     if (address == null || address.equals(own)) {
-                        Toast.makeText(this, "That needs to be an https address other than your own Hi Hi.", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, "That needs to be an https address other than your own Loyd.", Toast.LENGTH_LONG).show();
                         return;
                     }
                     getPreferences(MODE_PRIVATE).edit().putString(PLACE2, address).apply();
@@ -593,7 +593,7 @@ public class MainActivity extends Activity {
             return;
         }
         new AlertDialog.Builder(this).setTitle(host(other))
-                .setItems(new String[]{"Open " + host(other), "Remove " + host(other) + " from My Hi Hi"}, (d, which) -> {
+                .setItems(new String[]{"Open " + host(other), "Remove " + host(other) + " from Loyd"}, (d, which) -> {
                     if (which == 0) switchTo(true);
                     else new AlertDialog.Builder(this)
                             .setMessage("Remove " + host(other) + "? Its window closes and this app forgets its sign-in. "
@@ -627,10 +627,10 @@ public class MainActivity extends Activity {
         switchTo(false);
     }
 
-    /** Shows the other place (true) or your own Hi Hi (false); both windows stay as they were. */
+    /** Shows the other place (true) or your own Loyd (false); both windows stay as they were. */
     private void switchTo(boolean other) {
         String address = place2();
-        if (!other && homeDown) {                           // back to your Hi Hi, which didn't load: try again
+        if (!other && homeDown) {                           // back to your Loyd, which didn't load: try again
             homeDown = false;
             onSite = false;
             String home = getPreferences(MODE_PRIVATE).getString(KEY, null);
@@ -739,7 +739,7 @@ public class MainActivity extends Activity {
                 web.evaluateJavascript(fetchBlob(url), null);
                 return;
             }
-            // A file from your Hi Hi, such as a newer My Hi Hi: the phone's browser downloads it.
+            // A file from your Loyd, such as a newer Loyd app: the phone's browser downloads it.
             if (url.startsWith("https://")) {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
@@ -845,7 +845,7 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         WebView now = onSite && site != null ? site : web;
         if (now != null && now.canGoBack()) now.goBack();
-        else if (onSite) switchTo(false);                  // back from the other place lands on your Hi Hi
+        else if (onSite) switchTo(false);                  // back from the other place lands on your Loyd
         else super.onBackPressed();
     }
 }

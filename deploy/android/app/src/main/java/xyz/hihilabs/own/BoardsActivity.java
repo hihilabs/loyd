@@ -22,7 +22,7 @@ import java.util.List;
 public class BoardsActivity extends Screen {
     private static final String LIST = "list", BOARD = "board";
     static final String ROOM = "room", NEW_ROOM = "new_room";
-    // A texted invite, opened from its link: the Hi Hi, the invite, its secret, the inviter's fingerprint.
+    // A texted invite, opened from its link: the Loyd, the invite, its secret, the inviter's fingerprint.
     static final String JOIN_SERVER = "join_u", JOIN_ID = "join_j", JOIN_SECRET = "join_k", JOIN_FP = "join_f";
     private String[] join;
     private String at = LIST, board;
@@ -59,8 +59,8 @@ public class BoardsActivity extends Screen {
         else list();
     }
 
-    /** A room for a project is a new locked board on your own Hi Hi, tied to the project there. Boards
-     * on other Hi His stay where they are: your own one is added beside them. */
+    /** A room for a project is a new locked board on your own Loyd, tied to the project there. Boards
+     * on other Loyds stay where they are: your own one is added beside them. */
     private void makeRoom() {
         at = BOARD;
         String home = Own.address(this);
@@ -71,21 +71,21 @@ public class BoardsActivity extends Screen {
         }, got -> {
             page("A room for " + name);
             if (home == null) {
-                say("Rooms live on your own Hi Hi. Set its address on the main screen first.", 15);
+                say("Rooms live on your own Loyd. Set its address on the main screen first.", 15);
                 button("Back", this::list);
                 return;
             }
             if (!(boolean) got[0]) {
                 String elsewhere = (String) got[1];
                 say((elsewhere.isEmpty() ? "" : "Your rooms are on " + Uri.parse(elsewhere).getHost()
-                        + ", and they stay there. ") + "A project's room lives on your own Hi Hi, so add it to Rooms "
+                        + ", and they stay there. ") + "A project's room lives on your own Loyd, so add it to Rooms "
                         + "first. One tap; the same keys and recovery code work on both.", 15);
-                button("Add my own Hi Hi", () -> addOwn(home, this::makeRoom));
+                button("Add my own Loyd", () -> addOwn(home, this::makeRoom));
                 button("Not now", this::list);
                 return;
             }
             say("A room for " + name + ": talk it over, keep its hot links in one place, and add friends. "
-                    + "Sealed on each phone, so not even your Hi Hi can read it. Your tasks stay where they are.", 15);
+                    + "Sealed on each phone, so not even your Loyd can read it. Your tasks stay where they are.", 15);
             button("Make the room", () -> App.run(this, () -> {
                 cur = App.on(this, home);
                 return cur.createBoard(name);
@@ -97,7 +97,7 @@ public class BoardsActivity extends Screen {
     }
 
     /**
-     * Puts your own Hi Hi beside the boards you have. Through Tailscale sign-in it needs no code; otherwise
+     * Puts your own Loyd beside the boards you have. Through Tailscale sign-in it needs no code; otherwise
      * the window (which is signed in) fetches a one-time code and hands it back, so there is nothing to type.
      */
     private void addOwn(String home, Runnable then) {
@@ -106,7 +106,7 @@ public class BoardsActivity extends Screen {
                 App.join(this, home, "", Build.MODEL);
                 return true;
             } catch (Locked.Refused e) {
-                if (e.status == 403) return false;          // no Tailscale sign-in on this Hi Hi: ask the window
+                if (e.status == 403) return false;          // no Tailscale sign-in on this Loyd: ask the window
                 throw e;
             }
         }, joined -> {
@@ -125,7 +125,7 @@ public class BoardsActivity extends Screen {
         String host = Uri.parse(j[0]).getHost();
         page("You're invited");
         say("Someone on " + host + " invited you to a room: notes sealed on each phone, so not even "
-                + "their Hi Hi can read them. Rooms you have anywhere else stay as they are.", 15);
+                + "their Loyd can read them. Rooms you have anywhere else stay as they are.", 15);
         EditText name = field("What should they call you?", InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         button("Join", () -> {
             String n = name.getText().toString().trim();
@@ -145,7 +145,7 @@ public class BoardsActivity extends Screen {
         button("Not now", this::list);
     }
 
-    /** Invite someone by text: a one-time link, and your Hi Hi's Tailscale share link so they can reach it. */
+    /** Invite someone by text: a one-time link, and your Loyd's Tailscale share link so they can reach it. */
     private void inviteScreen(Locked.Board b) {
         at = BOARD;
         android.content.SharedPreferences prefs = getSharedPreferences("invites", MODE_PRIVATE);
@@ -153,11 +153,11 @@ public class BoardsActivity extends Screen {
             @SuppressWarnings("unchecked") List<Locked.Invite> open = (List<Locked.Invite>) got[0];
             String server = (String) got[1];
             page("Invite to " + b.name);
-            say("You get a text to send: a link that works once, for a week. They tap it, install My Hi Hi if they "
+            say("You get a text to send: a link that works once, for a week. They tap it, install the Loyd app if they "
                     + "need to, and say their name. Your phone lets them in on its next sync; the link stands in "
                     + "for comparing codes in person.", 15);
-            say("So their phone can reach your Hi Hi, add your Tailscale share link. Make it once: in Tailscale's "
-                    + "admin page, Machines, your Hi Hi's row, Share, then copy a reusable link.", 14);
+            say("So their phone can reach your Loyd, add your Tailscale share link. Make it once: in Tailscale's "
+                    + "admin page, Machines, your Loyd's row, Share, then copy a reusable link.", 14);
             EditText ts = field("Tailscale share link (optional)", InputType.TYPE_TEXT_VARIATION_URI);
             ts.setText(prefs.getString("share:" + server, ""));
             button("Make an invite and text it", () -> {
@@ -169,7 +169,7 @@ public class BoardsActivity extends Screen {
                 prefs.edit().putString("share:" + server, share).apply();
                 App.run(this, () -> locked().invite(b.id), link -> {
                     String text = "Join my room \"" + b.name + "\" on Loyd. It's sealed, so only the people on it can read it.\n"
-                            + (share.isEmpty() ? "" : "1. Get onto my Hi Hi with Tailscale: " + share + "\n2. ")
+                            + (share.isEmpty() ? "" : "1. Get onto my Loyd with Tailscale: " + share + "\n2. ")
                             + "Open this on your phone: " + link + "\nThe link works once, for a week.";
                     startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, text), "Send the invite"));
@@ -192,8 +192,8 @@ public class BoardsActivity extends Screen {
     /** Another board server, by its address and the code it shows: your boards elsewhere stay. */
     private void addServer() {
         at = BOARD;
-        page("Add a Hi Hi");
-        say("Rooms on a friend's Hi Hi, or on another of yours, sit beside the ones you have. You stay one "
+        page("Add a Loyd");
+        say("Rooms on a friend's Loyd, or on another of yours, sit beside the ones you have. You stay one "
                 + "person on all of them, with the same keys and recovery code.", 15);
         EditText server = field("Its address", InputType.TYPE_TEXT_VARIATION_URI);
         EditText code = field("16-character code (none needed through Tailscale)", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
@@ -210,7 +210,7 @@ public class BoardsActivity extends Screen {
             }, ok -> sync(this::list));
         });
         String home = Own.address(this);
-        if (home != null) button("Add my own Hi Hi", () -> addOwn(home, this::list));
+        if (home != null) button("Add my own Loyd", () -> addOwn(home, this::list));
         button("Back", this::list);
     }
 
@@ -236,10 +236,10 @@ public class BoardsActivity extends Screen {
     private void pairScreen() {
         page("Rooms");
         say("Notes here are sealed on your phone. The server that carries them cannot read them.\n\n"
-                + "Your own Hi Hi can carry them: through Tailscale it needs no code, or type the one from "
-                + "Ideas, then Pair a phone, in your Hi Hi window. On another room server, use the code it shows.", 15);
+                + "Your own Loyd can carry them: through Tailscale it needs no code, or type the one from "
+                + "Ideas, then Pair a phone, in your Loyd window. On another room server, use the code it shows.", 15);
         String home = Own.address(this);
-        if (home != null) button("Use my own Hi Hi", () -> App.run(this, () -> {
+        if (home != null) button("Use my own Loyd", () -> App.run(this, () -> {
             locked().pair(home, "", Build.MODEL);
             return true;
         }, ok -> start()));
@@ -303,7 +303,7 @@ public class BoardsActivity extends Screen {
                 try {
                     l.sync();
                 } catch (java.io.IOException offline) {
-                    // that Hi Hi is out of reach: its boards show as they were
+                    // that Loyd is out of reach: its boards show as they were
                 }
             }
             return true;
@@ -352,7 +352,7 @@ public class BoardsActivity extends Screen {
             EditText words = field("Search your locked notes", 0);
             button("Search", () -> search(words.getText().toString()));
             button("People and codes", this::people);
-            button("Add a Hi Hi", this::addServer);
+            button("Add a Loyd", this::addServer);
             button("Refresh", () -> sync(this::list));
         });
     }
@@ -675,7 +675,7 @@ public class BoardsActivity extends Screen {
             @SuppressWarnings("unchecked") java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[1];
             int me = (int) got[2];
             page("Files on " + b.name);
-            say("Sealed on the phone that sent them: the Hi Hi keeps only locked pieces. Up to 25 MB each.", 14);
+            say("Sealed on the phone that sent them: the Loyd keeps only locked pieces. Up to 25 MB each.", 14);
             if (list.isEmpty()) say("None yet.", 15);
             for (Locked.Item it : list) {
                 say(it.title + " · " + Locked.sizeOf(it.file.optLong("size")) + " · " + names.get(it.author)

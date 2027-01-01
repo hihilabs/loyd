@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Hi Hi Window as an app of its own, no browser needed (2026-12-26, asked for by binsky).
+"""Loyd Window as an app of its own, no browser needed (2026-12-26, asked for by binsky).
 
 Shows the same page gui.py serves, in a GTK window, with the web engine Ubuntu ships for
 desktop apps (WebKitGTK). Its second tab, Ideas, is this Loyd's own idea board and the home for
@@ -20,7 +20,7 @@ The address comes in the environment, not as an argument, so the code in it stay
 `ps`. The Loyd and Ideas tabs write nothing to disk and signing in there lasts until you close it. The
 Schedule tab keeps you signed in (to Hi Hi, or the calendar you picked), as the phone app does,
 in ~/.local/share/hihi-window. Only the window's size and your schedule pick are saved
-besides. HIHI_SERVER names another Hi Hi. Needs python3-gi, gir1.2-gtk-3.0 and gir1.2-webkit2-4.1. GTK 3 on purpose: Ubuntu 26.04 on
+besides. HIHI_SERVER names another Loyd. Needs python3-gi, gir1.2-gtk-3.0 and gir1.2-webkit2-4.1. GTK 3 on purpose: Ubuntu 26.04 on
 Binsky-Box already had all three, and the GTK 4 engine would have been one more install.
 """
 import json
@@ -76,11 +76,11 @@ GLANCE_ONLY = r"""(function () {
   };
   (document.querySelector('main') || document.body).prepend(d);
 })();"""
-WAITING = """<!doctype html><meta charset="utf-8"><title>Hi Hi</title>
+WAITING = """<!doctype html><meta charset="utf-8"><title>Loyd</title>
 <body style="background:#120c1f;color:#ece6f7;font:15px/1.6 monospace;display:grid;place-content:center;height:90vh">
 <h1 style="color:#ff5fa8;font-size:20px">Waiting for Loyd</h1>
-<p>The window comes back by itself once he is running.<br>If he is stopped, open Hi Hi and pick 7 (Start).</p>"""
-OFFLINE = """<!doctype html><meta charset="utf-8"><title>Hi Hi</title>
+<p>The window comes back by itself once he is running.<br>If he is stopped, open Loyd and pick 7 (Start).</p>"""
+OFFLINE = """<!doctype html><meta charset="utf-8"><title>Loyd</title>
 <body style="background:#120c1f;color:#ece6f7;font:15px/1.6 monospace;display:grid;place-content:center;height:90vh">
 <h1 style="color:#ff5fa8;font-size:20px">Can't reach WHAT</h1>
 <p>Check this computer is online. The page comes back by itself.</p>"""
@@ -394,7 +394,7 @@ class App(Gtk.Application):
     def build(self):
         Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
         size = self.size()
-        self.win = Gtk.ApplicationWindow(application=self, title="Hi Hi", icon_name="hihi-window",
+        self.win = Gtk.ApplicationWindow(application=self, title="Loyd", icon_name="hihi-window",
                                          default_width=size["w"], default_height=size["h"])
         if size["max"]:
             self.win.maximize()
@@ -757,7 +757,7 @@ def main():
         print("Start it with hihi-window.", file=sys.stderr)
         return 2
     GLib.set_prgname(APP_ID)
-    GLib.set_application_name("Hi Hi")
+    GLib.set_application_name("Loyd")
     app = App(url)
     try:
         app.register(None)

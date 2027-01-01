@@ -27,12 +27,12 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * My Hi Hi updates itself from your own Hi Hi. After a sync has learned that your Hi Hi serves a newer
- * My Hi Hi (so only when the phone can reach it, over Tailscale), and while the app isn't on screen, it
+ * The Loyd app updates itself from your own Loyd. After a sync has learned that your Loyd serves a newer
+ * Loyd (so only when the phone can reach it, over Tailscale), and while the app isn't on screen, it
  * downloads that file and hands it to Android. On Android 12 and later, an app that updates itself and
  * may install apps ("Install unknown apps", allowed once) is updated without a tap; when Android still
  * wants one, a notification asks. Android checks that the new file is signed with the same key, so only
- * a My Hi Hi built with this app's key can replace it. A switch on the Phone screen turns this off.
+ * a Loyd built with this app's key can replace it. A switch on the Phone screen turns this off.
  */
 public class Updater extends BroadcastReceiver {
     private static final String AUTO = "app_auto", TRIED = "app_tried", QUIET = "app_quiet", CHANNEL = "update";
@@ -62,7 +62,7 @@ public class Updater extends BroadcastReceiver {
         }
     }
 
-    /** The newer My Hi Hi your Hi Hi offers, as {version, file}, or null. */
+    /** The newer Loyd app your Loyd offers, as {version, file}, or null. */
     static JSONObject offer(Context c) {
         try {
             JSONObject offer = new JSONObject(Phone.prefs(c).getString("app_offer", ""));
@@ -112,7 +112,7 @@ public class Updater extends BroadcastReceiver {
         PackageInfo got = c.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
         if (got == null || !c.getPackageName().equals(got.packageName) || !version.equals(got.versionName)) {
             apk.delete();
-            throw new IOException("That file isn't My Hi Hi " + version + ".");
+            throw new IOException("That file isn't Loyd " + version + ".");
         }
         PackageInstaller installer = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -146,7 +146,7 @@ public class Updater extends BroadcastReceiver {
         String cookie = CookieManager.getInstance().getCookie(address);
         if (cookie != null) http.setRequestProperty("Cookie", cookie);
         try {
-            if (http.getResponseCode() != 200) throw new IOException("Your Hi Hi said " + http.getResponseCode() + ".");
+            if (http.getResponseCode() != 200) throw new IOException("Your Loyd said " + http.getResponseCode() + ".");
             long size = http.getContentLengthLong();
             if (size > BIGGEST) throw new IOException("That file is too big.");
             try (InputStream in = http.getInputStream(); OutputStream out = new FileOutputStream(to)) {
@@ -174,7 +174,7 @@ public class Updater extends BroadcastReceiver {
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(in.getAction())) {
             if (p.getBoolean(QUIET, false)) {
                 p.edit().remove(QUIET).remove(TRIED).apply();
-                tell(c, "My Hi Hi updated to " + mine(c), "It updated itself from your Hi Hi. Everything in the app stayed.", null);
+                tell(c, "Loyd updated to " + mine(c), "It updated itself from your Loyd. Everything in the app stayed.", null);
             }
             return;
         }
@@ -192,7 +192,7 @@ public class Updater extends BroadcastReceiver {
                     // fall through to the notification
                 }
             }
-            tell(c, "My Hi Hi " + (version == null ? "" : version + " ") + "is ready",
+            tell(c, "Loyd " + (version == null ? "" : version + " ") + "is ready",
                     "Tap to update. Android asks this time.", PendingIntent.getActivity(c, 5, confirm,
                             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         } else if (status != PackageInstaller.STATUS_SUCCESS) {

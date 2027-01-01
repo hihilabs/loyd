@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Puts Hi Hi in your app grid (no sudo). Then click Hi Hi to set up Loyd.
+# Puts Loyd in your app grid (no sudo). Then click it to set up Loyd.
 #   curl -fsSL https://raw.githubusercontent.com/hihilabs/loyd/main/deploy/desktop/install.sh | bash
 #   Runs the newest Loyd release. HIHI_BRANCH=main (or another branch) to follow a branch instead.
 set -euo pipefail
@@ -28,4 +28,4 @@ get hihi-window.desktop "$APPS/hihi-window.desktop"
 sed -i "s|^Exec=hihi-window$|Exec=$BIN/hihi-window|" "$APPS/hihi-window.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
-printf '\033[32m✓ Hi Hi is in your apps.\033[0m Open the app grid and click Hi Hi (or run: hihi).\nOnce Loyd is set up, Hi Hi Window opens your projects in a window (or run: hihi-window).\n'
+printf '\033[32m✓ Loyd is in your apps.\033[0m Open the app grid and click Loyd (or run: hihi).\nOnce Loyd is set up, Loyd Window opens your projects in a window (or run: hihi-window).\n'
