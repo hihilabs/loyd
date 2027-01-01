@@ -15,6 +15,8 @@ import org.json.JSONObject;
 /**
  * Home screen: the next thing on the calendar, one task, the next reminder, and today's habits.
  * Tap a habit to tick it off (it goes to your Hi Hi on the next sync); tap the rest to open the app.
+ * Below them, when the phone is connected to another place (hihilabs.xyz): its next event and how many
+ * alerts and messages wait there; tap that line to open the place.
  * Shows what the last sync brought, so it works with the server unreachable.
  */
 public class TodayWidget extends AppWidgetProvider {
@@ -63,6 +65,16 @@ public class TodayWidget extends AppWidgetProvider {
                     // our own JSON
                 }
             }
+        }
+        String site = Site.todayLine(c);
+        v.setViewVisibility(R.id.w_site, site == null ? View.GONE : View.VISIBLE);
+        if (site != null) {
+            JSONObject p = Site.paired(c);
+            v.setTextViewText(R.id.w_site, site);
+            if (p != null) v.setOnClickPendingIntent(R.id.w_site, PendingIntent.getActivity(c, 4,
+                    new Intent(c, MainActivity.class).putExtra(MainActivity.PLACE_PAGE, p.optString("base"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         }
         return v;
     }
