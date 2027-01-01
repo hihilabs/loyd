@@ -191,6 +191,7 @@ dialog img { display: block; width: min(260px, 70vw); margin: 4px auto; border-r
 #board { width: min(720px, 96vw); height: 90dvh; overflow-y: auto; }
 #board[open] { display: flex; flex-direction: column; gap: 10px; }
 #board > * { flex: none; }
+#dialog .new-room { display: grid; gap: 6px; } #dialog .idea-row { width: 100%; text-align: left; }
 /* The desktop window's Ideas tab (/#ideas): the board is the page. */
 body.ideas-page #board { position: fixed; inset: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none;
   border: 0; border-radius: 0; padding: 22px max(22px, calc((100vw - 980px) / 2)); }

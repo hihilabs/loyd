@@ -1563,7 +1563,8 @@ async function showIdea(id) {
         el('p', { class: 'meta' }, `An opinion from ${i.checked_by}, not a fact check.`)) : null,
     i.check_note && el('p', { class: 'err' }, i.check_note),
     el('p', { class: 'meta' }, `Status: ${STATE[i.status]}`),
-    el('div', { class: 'quick' }, el('button', { type: 'button', onclick: e => shareIdeas([i], false, e.currentTarget) }, 'Share')),
+    el('div', { class: 'quick' }, el('button', { type: 'button', onclick: e => shareIdeas([i], false, e.currentTarget) }, 'Share'),
+      window.locked && el('button', { type: 'button', onclick: () => shareToRoom(i) }, 'Share to a room')),
     me.operator && el('div', { class: 'quick' },
       !i.checking && el('button', { type: 'button', onclick: () => act(() => api('ideas/check', { id })) }, i.verdict ? 'Check again' : 'Check it'),
       i.status !== 'shelved' && el('button', { type: 'button', onclick: () => act(() => api('ideas/set', { id, status: 'shelved' })) }, 'Shelve'),
@@ -1580,6 +1581,41 @@ async function showIdea(id) {
     me.operator && noteForm);
   if (focused) noteBox.focus();
   if (i.checking) ideaTimer = setTimeout(() => openIdea === id && showIdea(id), 4000);
+}
+
+// Share to a room (binsky 2027-01-01: rooms are the one way to share). The idea goes in sealed, as
+// a note of kind "idea" (the phone shows it as talk), and the idea keeps a note of where it went.
+async function shareToRoom(i) {
+  const L = window.locked;
+  try {
+    if (!await L.ready()) return dialog('Share to a room', el('p', {}, 'This window needs your room keys first.'),
+      el('p', { class: 'hint' }, 'On the Ideas page, under Rooms, choose Open my rooms here and type the recovery code from My Hi Hi.'));
+    const rooms = (await L.boards()).filter(b => b.readable);
+    const err = el('p', { class: 'err', role: 'alert' });
+    const send = async (board, name) => {
+      err.textContent = '';
+      try {
+        await L.post(board, { v: 1, kind: 'idea', text: plain(i), url: /^https?:\/\//.test(i.link) ? i.link : '', title: i.title,
+          reply_to: null, at: new Date().toISOString() });
+        if (me.operator) await api('ideas/note', { id: i.id, text: `Shared to the room ${name}.` }).catch(() => {});
+        dialog('Shared', el('p', {}, `"${i.title}" is in ${name}.`),
+          el('div', { class: 'quick' }, el('button', { type: 'button', onclick: () => { $('dialog').close(); L.open(board); } }, 'Open the room')));
+        if (openIdea === i.id) showIdea(i.id);
+      } catch (x) { err.textContent = x.message; }
+    };
+    const name = el('input', { name: 'room', placeholder: 'A new room\u2019s name', 'aria-label': 'New room name', autocomplete: 'off', value: i.title.slice(0, 80) });
+    const go = async () => {
+      err.textContent = '';
+      try { const id = await L.createRoom(name.value); await L.boards(); await send(id, name.value.trim()); } catch (x) { err.textContent = x.message; }
+    };
+    name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    const make = el('div', { class: 'new-room' }, el('h3', {}, 'Or a new room'), name,
+      el('div', { class: 'quick' }, el('button', { type: 'button', class: 'go', onclick: go }, 'Make it and share')));
+    dialog('Share to a room', el('p', { class: 'hint' }, 'Everyone in the room sees it. It stays sealed: only their devices can read it.'),
+      rooms.length > 0 && el('h3', {}, 'Your rooms'),
+      ...rooms.map(b => el('button', { type: 'button', class: 'idea-row', onclick: () => send(b.id, b.name) }, el('span', { class: 'nm' }, b.name))),
+      !rooms.length && el('p', { class: 'meta' }, 'No rooms yet. Make one for it:'), make, err);
+  } catch (x) { dialog('Share to a room', el('p', { class: 'err' }, x.message)); }
 }
 
 function useIdea(i) {
