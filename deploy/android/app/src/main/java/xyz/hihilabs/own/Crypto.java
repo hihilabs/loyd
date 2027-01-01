@@ -133,6 +133,10 @@ final class Crypto {
         return hex(Hkdf.computeHkdf("HMACSHA256", secret, utf8("hihi-locked-v1"), utf8("invite-auth"), 32));
     }
 
+    static String sha256hex(byte[] data) throws GeneralSecurityException {
+        return hex(MessageDigest.getInstance("SHA-256").digest(data));
+    }
+
     static String sha256hex(String text) throws GeneralSecurityException {
         return hex(MessageDigest.getInstance("SHA-256").digest(utf8(text)));
     }
