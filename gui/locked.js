@@ -476,7 +476,7 @@
       await this.pairHere();
       try {
         if ((await this.api('GET', 'me')).key)
-          throw new Refused('You already have rooms on this Loyd. Type the recovery code the Loyd app showed you instead.', 409);
+          throw new Refused('You already have rooms on this Loyd. Type your recovery code above instead.', 409);
         const code = await this.newIdentity();
         await this.save();
         return code;
@@ -840,7 +840,7 @@
       } catch (x) { err.textContent = x.message; }
     } },
     el('h2', {}, 'Open my rooms here'),
-    el('p', { class: 'locked-hint' }, 'Type the recovery code the Loyd app showed you when you first set up rooms. It opens the copy ' +
+    el('p', { class: 'locked-hint' }, 'Type the recovery code you got when you first set up rooms, in the Loyd app or a Loyd window. It opens the copy ' +
       'of your keys kept on this Loyd. The code isn’t kept; the keys stay in this browser until you forget it.'),
     el('label', {}, 'Recovery code', code), err,
     el('p', {}, el('button', { class: 'go' }, 'Open'), ' ', el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Cancel')),
