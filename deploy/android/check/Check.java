@@ -119,6 +119,7 @@ final class Check {
         a.flush();
         g.write(board, "hi from geoff", "", null, "2027-01-01T00:00:04Z");
         g.flush();
+        System.out.println("INVITE " + a.invite(board));
         System.out.println("RECOVERY " + recovery);
         System.out.println("BOARD " + board);
         System.out.flush();
@@ -131,6 +132,9 @@ final class Check {
             if (it.isFile() && it.title.equals("window.bin")) file = it;
         }
         ok(said != null && said.author == a.me(), "the phone reads what the window wrote, as me");
+        ok(a.boards().stream().anyMatch(b -> "Window room".equals(b.name)), "and opens the room the window made (its envelope and signature)");
+        ok(a.members(board).stream().anyMatch(p -> p.name.equals("Sam") && p.verified),
+                "the phone let in the person who joined from a browser by its invite");
         ok(file != null && a.getFile(file).length == 300000, "and opens the window's file");
         g.sync();
         ok(g.items(board).stream().anyMatch(it -> it.text.equals("from the window")), "so does the friend");

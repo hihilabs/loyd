@@ -43,8 +43,8 @@ const refused = async (fn) => { try { await fn(); } catch (e) { return e.message
   const got = await new Promise((done, fail) => {
     phone.stdout.on('data', d => {
       out += d;
-      const r = /RECOVERY (\S+)/.exec(out), b = /BOARD (\S+)/.exec(out);
-      if (r && b) done({ recovery: r[1], board: b[1] });
+      const r = /RECOVERY (\S+)/.exec(out), b = /BOARD (\S+)/.exec(out), i = /INVITE (\S+)/.exec(out);
+      if (r && b && i) done({ recovery: r[1], board: b[1], invite: i[1] });
     });
     phone.on('exit', c => fail(new Error('phone side stopped: ' + c + '\n' + out)));
   });
@@ -68,9 +68,41 @@ const refused = async (fn) => { try { await fn(); } catch (e) { return e.message
   await L.write(got.board, 'from the window');
   await L.putFile(got.board, 'window.bin', 'application/octet-stream', Uint8Array.from({ length: 300000 }, (_, i) => (i * 7919) & 255), '');
   ok((await L.items(got.board)).some(i => i.text === 'from the window' && L.name(i.author) === 'You'), 'it writes, as me');
+
+  // The window makes a room and invites by link; someone with no app joins from their own browser.
+  const fresh = () => { delete require.cache[require.resolve('../gui/locked.js')]; const x = require('../gui/locked.js'); x.base = server; x.store = null; return x; };
+  const room = await L.createRoom('Window room');
+  ok((await L.boards()).some(b => b.id === room && b.name === 'Window room'), 'the window makes a room');
+  const link = await L.invite(room);
+  const q = new URLSearchParams(link.slice(link.indexOf('#') + 1));
+  ok(link.startsWith(server + '#j=') && q.get('f') === await L.fingerprint(), 'an invite is one link, with my fingerprint');
+  const sam = fresh();
+  ok(/wrong|expired/.test(await refused(() => sam.join(q.get('j'), T.b64(new Uint8Array(32)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_'), q.get('f'), 'Eve'))),
+     'a made-up secret is refused');
+  const samCode = await sam.join(q.get('j'), q.get('k'), q.get('f'), 'Sam');
+  ok(/^([A-Z2-7]{4}-){7}[A-Z2-7]{4}$/.test(samCode), 'joining in a browser makes keys and shows a recovery code once');
+  ok(await sam.ready() && (await sam.boards()).length === 0, 'they wait to be let in');
+  ok(/used/.test(await refused(() => fresh().join(q.get('j'), q.get('k'), q.get('f'), 'Eve'))), 'the link works once');
+  await L.boards();                                                     // the maker's next visit: proof checked, keys handed on
+  ok((await L.invites(room)).length === 0, "the maker's window checks the proof and lets them in");
+  const theirs = await sam.boards();
+  ok(theirs.length === 1 && theirs[0].name === 'Window room' && theirs[0].readable, 'the friend opens the room');
+  await sam.write(room, 'hello from Sam');
+  ok((await L.items(room)).some(i => i.text === 'hello from Sam' && L.name(i.author) === 'Sam'), 'and writes in it');
+  ok(T.b64(T.unbase32(samCode)).length === 28, "their recovery code reads back");
+  const again = fresh();
+  again.dev = { token: sam.dev.token, user: sam.dev.user };
+  await again.restore(samCode);
+  ok((await again.boards())[0].readable, 'their recovery code opens their keys in another browser');
+
+  // The phone's texted invite, joined from a browser.
+  const pq = new URLSearchParams(got.invite.slice(got.invite.indexOf('#') + 1));
+  const sam2 = fresh();
+  await sam2.join(pq.get('j'), pq.get('k'), pq.get('f'), 'Sam');
   phone.stdin.write('go\n');
   const done = await new Promise(r2 => phone.on('exit', r2));
   process.stdout.write(out.split('\n').filter(l => l.startsWith('ok') || l.startsWith('FAILED')).map(l => l + '\n').join(''));
   ok(done === 0, 'the phone read it all back');
+  ok((await sam2.boards()).some(b => b.name === 'Band room' && b.readable), "someone who joined from a browser by the phone's invite opens the room");
   console.log(passed + ' passed');
 })().catch(e => { console.log('FAILED: ' + e.stack); process.exit(1); });

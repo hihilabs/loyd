@@ -51,7 +51,19 @@
     }
     return out;
   }
+  function base32(bytes) {
+    let out = '', bits = 0, have = 0;
+    for (const b of bytes) {
+      bits = ((bits << 8) | b) & 0xffff; have += 8;
+      while (have >= 5) { have -= 5; out += B32[(bits >> have) & 31]; }
+    }
+    if (have > 0) out += B32[(bits << (5 - have)) & 31];
+    return out;
+  }
   const uuid = () => globalThis.crypto.randomUUID();
+  const random = n => globalThis.crypto.getRandomValues(new Uint8Array(n));
+  const b64url = bytes => b64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64url = s => unb64(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4));
 
   // ── crypto: HKDF, AES-GCM, X25519, Ed25519, HPKE base mode (RFC 9180) ────────
   async function hmac(key, data) {
@@ -116,6 +128,40 @@
     const k = await subtle.importKey('raw', key, 'AES-GCM', false, ['decrypt']);
     return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: none }, k, ct));
   }
+
+  /** Seals a board key to someone's X25519 public key: HPKE base mode, a fresh ephemeral key each time. */
+  async function hpkeSeal(recipientPublic, plain, info) {
+    const e = await subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+    const pkE = new Uint8Array(await subtle.exportKey('raw', e.publicKey));
+    const prk = await labeledExtract(KEM, new Uint8Array(0), 'eae_prk', await dh(e.privateKey, recipientPublic));
+    const shared = await labeledExpand(KEM, prk, 'shared_secret', join(pkE, recipientPublic), 32);
+    const none = new Uint8Array(0);
+    const context = join(Uint8Array.of(0), await labeledExtract(SUITE, none, 'psk_id_hash', none),
+      await labeledExtract(SUITE, none, 'info_hash', info));
+    const secret = await labeledExtract(SUITE, shared, 'secret', none);
+    const key = await labeledExpand(SUITE, secret, 'key', context, 32);
+    const nonce = await labeledExpand(SUITE, secret, 'base_nonce', context, 12);
+    const k = await subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
+    return join(pkE, new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: none }, k, plain)));
+  }
+
+  /** A raw 32-byte private key out of a freshly made, still extractable key (PKCS#8 ends with it). */
+  const rawPrivate = async key => new Uint8Array(await subtle.exportKey('pkcs8', key)).slice(-32);
+  async function sealWith(key, plain, aad) {
+    const nonce = random(12);
+    return join(nonce, new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: utf8(aad) }, key, plain)));
+  }
+  async function openWith(key, data, aad) {
+    return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: utf8(aad) }, key, data.subarray(12)));
+  }
+  async function hmacWith(key, data) {
+    const k = await subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return new Uint8Array(await subtle.sign('HMAC', k, data));
+  }
+  /** Invites: one secret in the link, two keys from it (as on the phone, Crypto.inviteAuth/inviteProof). */
+  const inviteAuth = async secret => hex(await hkdf(secret, V, 'invite-auth', 32));
+  const inviteProof = async (secret, person, encPublic, signPublic) => b64(await hmacWith(await hkdf(secret, V, 'invite-proof', 32),
+    utf8(V + '|invite|' + person + '|' + encPublic + '|' + signPublic)));
 
   /** True when the private X25519 key belongs to that public key (a throwaway key pair checks it). */
   async function encMatches(encPriv, encPublic) {
@@ -228,9 +274,171 @@
       const signed = new Uint8Array(await subtle.sign({ name: 'Ed25519' }, signPriv, probe));
       if (!await encMatches(encPriv, encPublic) || !await verify(signPublic, signed, probe))
         throw new Refused("This Hi Hi's copy of your keys doesn't match your recovery copy. Don't use it for rooms.", 409);
-      this.dev = { ...this.dev, person: me.person, enc: encPriv, encPublic, signPublic, verified: secret.verified || {} };
-      if (this.store) await this.store.set(this.dev);
+      this.dev = { ...this.dev, person: me.person, enc: encPriv, encPublic, signPublic, verified: secret.verified || {},
+        sign: await privateKey('Ed25519', unb64(secret.sign), ['sign']),
+        rk: await subtle.importKey('raw', rk, 'AES-GCM', false, ['encrypt', 'decrypt']), invites: {} };
+      await this.save();
       this.cache.clear();
+    },
+
+    async save() { if (this.store) await this.store.set(this.dev); },
+
+    /**
+     * A new person, made in this browser (someone joining with no My Hi Hi): keys, a recovery copy on
+     * this Hi Hi, and the recovery code, returned once to show and never kept.
+     */
+    async newIdentity() {
+      const e = await subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+      const g = await subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+      const encRaw = await rawPrivate(e.privateKey), signRaw = await rawPrivate(g.privateKey);
+      const encPublic = new Uint8Array(await subtle.exportKey('raw', e.publicKey));
+      const signPublic = new Uint8Array(await subtle.exportKey('raw', g.publicKey));
+      const code = random(20), person = uuid();
+      const rk = await subtle.importKey('raw', await hkdf(code, V, 'recovery', 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+      const blob = await sealWith(rk, utf8(JSON.stringify({ enc: b64(encRaw), sign: b64(signRaw), verified: {} })), V + '|recovery|' + person);
+      await this.api('PUT', 'key', { person, enc_public: b64(encPublic), sign_public: b64(signPublic), recovery_blob: b64(blob) });
+      this.dev = { ...this.dev, person, encPublic, signPublic, verified: {}, invites: {}, rk,
+        enc: await privateKey('X25519', encRaw, ['deriveBits']), sign: await privateKey('Ed25519', signRaw, ['sign']) };
+      encRaw.fill(0); signRaw.fill(0);
+      await this.save();
+      return base32(code).replace(/(.{4})(?=.)/g, '$1-');
+    },
+
+    /** Saves who this person has checked into the recovery copy, so another device of theirs knows too. */
+    async putKey() {
+      const me = await this.api('GET', 'me');
+      const aad = V + '|recovery|' + this.dev.person;
+      const secret = JSON.parse(dec.decode(await openWith(this.dev.rk, unb64(me.recovery_blob), aad)));
+      secret.verified = { ...(secret.verified || {}), ...this.dev.verified };
+      const blob = await sealWith(this.dev.rk, utf8(JSON.stringify(secret)), aad);
+      await this.api('PUT', 'key', { person: this.dev.person, enc_public: b64(this.dev.encPublic),
+        sign_public: b64(this.dev.signPublic), recovery_blob: b64(blob) });
+    },
+
+    async fingerprint() { return fingerprint(this.dev.encPublic, this.dev.signPublic); },
+
+    async envelope(board, epoch, user, person, encPublic, key) {
+      const info = utf8(V + '|board-key|' + board + '|' + epoch + '|' + person);
+      const sealedBytes = await hpkeSeal(encPublic, key, info);
+      const signature = new Uint8Array(await subtle.sign({ name: 'Ed25519' }, this.dev.sign, join(info, sealedBytes)));
+      return { user, sealed: b64(sealedBytes), signature: b64(signature) };
+    },
+
+    /** A new room, with its first key sealed to me. */
+    async createRoom(name) {
+      name = String(name || '').trim();
+      if (!name) throw new Refused('Give the room a name.', 400);
+      if (name.length > 80) throw new Refused('That name is too long.', 400);
+      const id = uuid(), key = random(32);
+      const nameData = await seal(key, utf8(name), V + '|name|' + id + '|1');
+      const env = await this.envelope(id, 1, this.dev.user, this.dev.person, this.dev.encPublic, key);
+      await this.api('POST', 'boards', { id, name_data: b64(nameData), envelope: { sealed: env.sealed, signature: env.signature } });
+      this.room(id).keys[1] = key;
+      return id;
+    },
+
+    /** People on a room who lack its keys get every one I hold, if I checked them. */
+    async handOn(board) {
+      const c = this.room(board);
+      if (!c.card || c.card.needs_rotation || !c.keys[c.card.epoch]) return;
+      const rows = (await this.api('GET', 'boards/' + board + '/members')).members;
+      for (const m of rows) {
+        if (m.id === this.dev.user || m.has_current_key || !m.key) continue;
+        if (!await this.trusted(m.id, m.key.person)) continue;
+        for (const epoch of Object.keys(c.keys)) {
+          try {
+            await this.api('POST', 'boards/' + board + '/keys', { epoch: +epoch,
+              envelopes: [await this.envelope(board, +epoch, m.id, m.key.person, unb64(m.key.enc_public), c.keys[epoch])] });
+          } catch (e) { if (e.status !== 409) throw e; }
+        }
+      }
+    },
+
+    // ── invites: a one-time link, by email from here (or by text from the phone) ──
+    async invite(board) {
+      const c = this.room(board);
+      if (!c.card || c.card.owner !== this.dev.user) throw new Refused('Only the person who made the room invites people.', 403);
+      const secret = random(32), id = uuid();
+      await this.api('POST', 'boards/' + board + '/invites', { id, digest: hex(await sha256(utf8(await inviteAuth(secret)))) });
+      this.dev.invites = { ...(this.dev.invites || {}), [id]: { board, secret: b64(secret) } };
+      await this.save();
+      return this.origin() + '#j=' + id + '&k=' + b64url(secret) + '&f=' + await this.fingerprint();
+    },
+
+    origin() {
+      if (this.base) return this.base;
+      return location.origin + '/';
+    },
+
+    async invites(board) {
+      const rows = (await this.api('GET', 'boards/' + board + '/invites')).invites;
+      return rows.map(r => ({ id: r.id, expires: r.expires, used: r.user != null, mine: !!(this.dev.invites || {})[r.id],
+        bad: !!((this.dev.invites || {})[r.id] || {}).bad }));
+    },
+
+    async takeBack(board, id) {
+      await this.api('DELETE', 'boards/' + board + '/invites/' + id);
+      delete (this.dev.invites || {})[id];
+      await this.save();
+    },
+
+    /** Someone used one of this browser's invites: if their keys carry the link's proof, they are let in. */
+    async checkInvites() {
+      const mine = this.dev.invites || {};
+      const boardsDone = new Set();
+      let changed = false;
+      for (const [id, inv] of Object.entries(mine)) {
+        if (boardsDone.has(inv.board)) continue;
+        boardsDone.add(inv.board);
+        let rows;
+        try { rows = (await this.api('GET', 'boards/' + inv.board + '/invites')).invites; } catch (e) {
+          if (e.status === 404) { delete mine[id]; changed = true; continue; }
+          throw e;
+        }
+        const open = new Set(rows.map(r => r.id));
+        for (const r of rows) {
+          const kept = mine[r.id];
+          if (!kept || r.user == null || !r.proof || kept.bad) continue;
+          const p = this.people.get(r.user);
+          if (!p || !p.key) continue;                                   // their keys aren't up yet
+          const want = await inviteProof(unb64(kept.secret), p.key.person, p.key.enc_public, p.key.sign_public);
+          if (want !== r.proof) { kept.bad = true; changed = true; continue; }
+          this.dev.verified = { ...this.dev.verified, [p.key.person]: await fingerprint(unb64(p.key.enc_public), unb64(p.key.sign_public)) };
+          await this.api('POST', 'boards/' + inv.board + '/members', { user: r.user });
+          await this.api('DELETE', 'boards/' + inv.board + '/invites/' + r.id);
+          delete mine[r.id];
+          changed = true;
+          await this.putKey();
+        }
+        for (const [other, o] of Object.entries(mine)) if (o.board === inv.board && !open.has(other)) { delete mine[other]; changed = true; }
+      }
+      if (changed) await this.save();
+    },
+
+    /**
+     * Joins a room by an invite link, in this browser, as a new person: pairs, makes keys (the recovery
+     * code comes back once), sends the proof, and takes the inviter as checked (their fingerprint was in
+     * the link). Being let in waits for the inviter's next visit.
+     */
+    async join(id, secretB64url, hostFingerprint, name) {
+      const secret = unb64url(secretB64url);
+      if (secret.length !== 32 || !/^[0-9a-f]{64}$/.test(hostFingerprint)) throw new Refused('That invite link is broken. Ask for a new one.', 400);
+      name = String(name || '').trim();
+      if (!name) throw new Refused('Say what people should call you.', 400);
+      this.dev = null;
+      const r = await this.api('POST', 'pair', { invite: id, auth: await inviteAuth(secret), name, label: 'a browser' });
+      this.dev = { token: r.token, user: r.user, name: r.name };
+      const code = await this.newIdentity();
+      await this.api('POST', 'invite/proof', { id, proof: await inviteProof(secret, this.dev.person, b64(this.dev.encPublic), b64(this.dev.signPublic)) });
+      await this.loadPeople();
+      for (const p of this.people.values()) {
+        if (p.key && await fingerprint(unb64(p.key.enc_public), unb64(p.key.sign_public)) === hostFingerprint) {
+          this.dev.verified = { ...this.dev.verified, [p.key.person]: hostFingerprint };
+          await this.putKey();
+        }
+      }
+      await this.save();
+      return code;
     },
 
     /** The whole set-up from the window: it asks this Hi Hi for a pairing code (you are signed in). */
@@ -297,6 +505,7 @@
     async boards() {
       await this.load();
       await this.loadPeople();
+      if (Object.keys(this.dev.invites || {}).length) await this.checkInvites();
       const r = await this.api('GET', 'boards');
       const out = [];
       for (const b of r.boards) {
@@ -306,6 +515,7 @@
         let name = null;
         const k = c.keys[b.name_epoch];
         if (k) try { name = dec.decode(await open(k, unb64(b.name_data), V + '|name|' + b.id + '|' + b.name_epoch)); } catch { /* unreadable */ }
+        try { await this.handOn(b.id); } catch { /* next time */ }
         out.push({ id: b.id, name: name || 'A room you can’t open here yet', readable: !!name, mine: b.owner === this.dev.user,
           waiting: !name && c.unchecked ? this.name(c.unchecked) : null });
       }
@@ -468,14 +678,110 @@
     }
     let list;
     try { list = await L.boards(); } catch (e) { where.replaceChildren(el('p', { class: 'err' }, e.message)); return; }
+    const make = el('button', { type: 'button', onclick: () => makeRoom(where) }, 'Make a room');
     where.replaceChildren(
       list.length ? el('ul', { class: 'locked-list' }, list.map(b => el('li', {},
         el('button', { type: 'button', disabled: !b.readable, onclick: () => openRoom(b.id, b.name) }, b.name),
         b.waiting ? el('span', { class: 'locked-hint' }, ' · check ' + b.waiting + ' on your phone first') : null)))
-        : el('p', { class: 'locked-hint' }, 'No rooms on this Hi Hi yet. Make one in My Hi Hi on your phone.'),
-      el('p', {}, el('button', { type: 'button', onclick: () => mount(where) }, 'Refresh'), ' ',
-        el('button', { type: 'button', onclick: async () => { if (confirm('Forget your keys in this browser? Your phone keeps them.')) { await L.forget(); mount(where); } } },
+        : el('p', { class: 'locked-hint' }, L.dev.guest ? 'You’re in once the person who invited you next opens their rooms. ' +
+          'Check back here then.' : 'No rooms on this Hi Hi yet.'),
+      el('p', {}, L.dev.guest ? null : make, ' ', el('button', { type: 'button', onclick: () => mount(where) }, 'Refresh'), ' ',
+        el('button', { type: 'button', onclick: async () => { if (confirm(L.dev.guest ? 'Forget your keys in this browser? Only your recovery code brings them back.' : 'Forget your keys in this browser? Your phone keeps them.')) { await L.forget(); mount(where); } } },
           'Forget this browser')));
+  }
+
+  function ask(title, hint, fields, go) {
+    const err = el('p', { class: 'err', role: 'alert' });
+    const inputs = fields.map(f => el('input', { autocomplete: 'off', spellcheck: 'false', ...f.attrs }));
+    const d = el('dialog', { class: 'locked-dialog' }, el('form', { method: 'dialog', onsubmit: async e => {
+      e.preventDefault();
+      err.textContent = '';
+      try { if (await go(...inputs.map(i => i.value), d) !== false) { d.close(); d.remove(); } } catch (x) { err.textContent = x.message; }
+    } },
+    el('h2', {}, title), hint ? el('p', { class: 'locked-hint' }, hint) : null,
+    fields.map((f, i) => el('label', {}, f.label, inputs[i])), err,
+    el('p', {}, el('button', { class: 'go' }, 'OK'), ' ', el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Cancel'))));
+    document.body.append(d);
+    d.showModal();
+    if (inputs[0]) inputs[0].focus();
+    return d;
+  }
+
+  function makeRoom(where) {
+    ask('Make a room', 'Sealed here before it leaves this browser. Only the people you invite can read it.',
+      [{ label: 'Name', attrs: { placeholder: 'Band practice', required: true, maxlength: 80 } }],
+      async name => { const id = await L.createRoom(name); await mount(where); openRoom(id, name.trim()); });
+  }
+
+  /** The invite as an email draft in your own mail app: nothing here sends mail. */
+  function inviteByEmail(board, name) {
+    const shareKey = 'hihi-tailscale-share';
+    const d = ask('Invite to ' + name, 'You get an email draft in your own mail app, with a link that works once, for a week. ' +
+      'They open it, say their name and make keys in their browser (or in My Hi Hi). They get in the next time you open ' +
+      'your rooms here. To reach this Hi Hi they need Tailscale: add your share link once (Tailscale admin page, Machines, ' +
+      'this Hi Hi, Share, a reusable link).',
+      [{ label: 'Their email (you can leave it empty)', attrs: { type: 'email', placeholder: 'friend@example.com' } },
+        { label: 'Tailscale share link (optional)', attrs: { type: 'url', placeholder: 'https://login.tailscale.com/admin/invite/…', value: localStorage.getItem(shareKey) || '' } }],
+      async (to, share) => {
+        share = share.trim();
+        if (share && !/^https:\/\//.test(share)) throw new Refused('The share link needs to start with https://', 400);
+        localStorage.setItem(shareKey, share);
+        const link = await L.invite(board);
+        const body = 'Join my room "' + name + '" on Loyd. It is sealed, so only the people in it can read it.\n\n' +
+          (share ? '1. Get onto my Hi Hi with Tailscale: ' + share + '\n2. ' : '') + 'Open this link: ' + link +
+          '\n\nThe link works once, for a week.';
+        const mail = 'mailto:' + encodeURIComponent(to.trim()) + '?subject=' + encodeURIComponent('Join my room: ' + name) +
+          '&body=' + encodeURIComponent(body);
+        const form = d.querySelector('form');
+        form.replaceChildren(el('h2', {}, 'Invite ready'),
+          el('p', {}, el('a', { class: 'go button', href: mail }, 'Open the email draft')),
+          el('p', { class: 'locked-hint' }, 'Or copy the link and send it another way:'),
+          el('input', { readonly: true, value: link, onfocus: e => e.target.select() }),
+          el('p', {}, el('button', { type: 'button', onclick: () => navigator.clipboard && navigator.clipboard.writeText(link) }, 'Copy link'), ' ',
+            el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Done')));
+        return false;
+      });
+  }
+
+  async function invitesDialog(board, name) {
+    const list = await L.invites(board);
+    const d = el('dialog', { class: 'locked-dialog' });
+    const redraw = () => { d.close(); d.remove(); invitesDialog(board, name); };
+    d.append(el('h2', {}, 'Invites to ' + name),
+      list.length ? el('ul', { class: 'locked-list' }, list.map(v => el('li', {},
+        (v.bad ? 'Used with keys that didn’t come with the link: not let in' : v.used ? 'Used: they get in when you next open your rooms' + (v.mine ? '' : ' on the phone that made it') : 'Not used yet') +
+        ' · until ' + String(v.expires).slice(0, 10) + ' ',
+        el('button', { type: 'button', onclick: async () => { await L.takeBack(board, v.id); redraw(); } }, 'Take back')))) : el('p', { class: 'locked-hint' }, 'No open invites.'),
+      el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); inviteByEmail(board, name); } }, 'Invite by email'), ' ',
+        el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Close')));
+    document.body.append(d);
+    d.showModal();
+  }
+
+  /** The join page's "Join in this browser": a name, keys made here, the recovery code shown once. */
+  function joinHere(hash, where) {
+    ask('Join the room', 'You join as a new person on this Hi Hi, with keys made in this browser. Nobody else, not even ' +
+      'this Hi Hi, can read the room.', [{ label: 'What should people call you?', attrs: { required: true, maxlength: 60, autocapitalize: 'words' } }],
+    async (name, d) => {
+      const code = await L.join(hash.get('j'), hash.get('k'), hash.get('f'), name);
+      L.dev.guest = true;
+      await L.save();
+      d.querySelector('form').replaceChildren(el('h2', {}, 'Your recovery code'),
+        el('p', { class: 'locked-code' }, code),
+        el('p', { class: 'locked-hint' }, 'Write it down somewhere safe. This browser holds your keys; if you clear it, or move to ' +
+          'My Hi Hi later, the person who runs this Hi Hi can pair the new one and this code brings your keys across. It isn’t kept anywhere.'),
+        el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); guestPage(where); } }, 'I have written it down')));
+      return false;
+    });
+  }
+
+  /** Someone with no Hi Hi account of their own, only rooms: their rooms, and nothing else of this Hi Hi. */
+  function guestPage(where) {
+    const box = el('section', { class: 'locked-guest' }, el('h2', {}, 'Your rooms'));
+    const list = el('div');
+    box.append(list);
+    where.replaceChildren(box);
+    mount(list);
   }
 
   function setup(where) {
@@ -520,7 +826,9 @@
     const act = fn => async (...args) => { err.textContent = ''; try { await fn(...args); } catch (e) { err.textContent = e.message; } };
     const reload = () => openRoom(board, name);
     const mine = it => it.author === L.dev.user || L.room(board).card.owner === L.dev.user;
+    const owner = L.room(board).card.owner === L.dev.user;
     const head = el('header', { class: 'locked-head' }, el('h2', {}, name),
+      owner ? el('button', { type: 'button', onclick: act(() => invitesDialog(board, name)) }, 'Invite') : null,
       el('button', { type: 'button', onclick: act(reload) }, 'Refresh'), el('button', { type: 'button', onclick: () => d.close() }, 'Close'));
     const links = r.pins.length ? el('section', { class: 'locked-pins' }, r.pins.map(p => pinButton(p))) : null;
     const talk = el('section', { class: 'locked-talk' }, r.talk.map(it => el('article', { class: r.depth.get(it.id) ? 'reply' : null },
@@ -548,8 +856,8 @@
       await L.write(board, text, replyTo && replyTo.id);
       reload();
     });
-    d.replaceChildren(head, links, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, el('button', { class: 'go' }, 'Send'), ' ',
-      el('button', { type: 'button', onclick: () => file.click() }, 'Add a file'), file)) : null, err);
+    d.replaceChildren(...[head, links, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, el('button', { class: 'go' }, 'Send'), ' ',
+      el('button', { type: 'button', onclick: () => file.click() }, 'Add a file'), file)) : null, err].filter(Boolean));
     talk.scrollTop = talk.scrollHeight;
   }
 
@@ -579,9 +887,16 @@
   }
 
   L.mount = mount;
+  L.joinHere = joinHere;
+  /** For the page before sign-in: someone with only rooms on this Hi Hi sees them instead of a sign-in form. */
+  globalThis.lockedGuest = async where => {
+    if (!await L.ready() || !L.dev.guest) return false;
+    guestPage(where);
+    return true;
+  };
   globalThis.lockedRooms = mount;          // the Ideas page's Rooms section calls this
   L.open = id => L.boards().then(list => { const b = list.find(x => x.id === id); if (b && b.readable) openRoom(b.id, b.name); });
-  L._test = { hpkeOpen, open, seal, verify, hkdf, unbase32, fingerprint, encMatches, privateKey, arrange, fill, b64, unb64, utf8, join };
+  L._test = { hpkeSeal, base32, inviteProof, inviteAuth, hpkeOpen, open, seal, verify, hkdf, unbase32, fingerprint, encMatches, privateKey, arrange, fill, b64, unb64, utf8, join };
   globalThis.locked = L;
   if (typeof module !== 'undefined') module.exports = L;
 })();
