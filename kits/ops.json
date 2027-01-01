@@ -17,7 +17,7 @@
      "description": "All containers with image and status (running and stopped).",
      "run": "docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}'"},
     {"name": "container_logs", "mode": "read", "verified": true, "needs": ["docker"], "timeout": 60,
-     "description": "The last N log lines of one container, stdout and stderr together.",
+     "description": "The last N log lines of one container, stdout and stderr together. Go straight here when the user names a container and asks why it crashed or what it is saying.",
      "params": {"name": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
                          "description": "exact container name"},
                 "lines": {"type": "integer", "min": 1, "max": 2000, "default": 100,
