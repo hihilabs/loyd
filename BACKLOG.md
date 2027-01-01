@@ -12,10 +12,10 @@ If an item turns out bigger than one PR, split it here and do the first piece.
       runs a DSPy version of `brain.py`'s YES/NO router on exported rated traces and reports its
       accuracy next to the current prompt. Optional deps in `requirements-dspy.txt`; local models
       only; tests must not need DSPy installed. Needs enough rated traces first.
-- [ ] **Wording fixes, measured** (tuning rung 2, `kb/tuning.md`): say in `netdiag_dns_lookup`'s
-      description when to pass `type` (mail = MX), in `netdiag_triage`'s when to pass `service`,
-      and in `build_system` that a chat question needs no tool and that an answer should follow
-      once the output names the cause. Keep each change only if the eval score does not drop.
+- [ ] **Guard: a call with missing required arguments** (tuning rung 3): when the model calls a
+      tool without an argument its schema requires (seen: `netdiag_port({})` after a port check),
+      answer with a one-line "needs host and port" instead of running it, and count it in traces.
+      Measure with `--loop` on the hard set, three passes before and after.
 ## Needs a human
 
 - [ ] camagent: decide on agreement-gated auto-accept (both models agree → accept, else review) and Qwen + valid-list snap for refrigerant (36% → 86%). See `kb/vision-accuracy.md`.
@@ -39,6 +39,7 @@ If an item turns out bigger than one PR, split it here and do the first piece.
 
 ## Done
 
+- [x] Wording fixes, measured: DNS `type`, triage `service`, container-logs hint, and "answer once the output shows the cause" in the system prompt. On qwen4 the strict answer score went 8/11 to 11/11 (twice), nothing dropped; the container-logs hint is unproven — `kb/tuning.md` "Wording fixes, measured"
 - [x] Eval through the real loop: `scripts/eval_tools.py --loop` plays each case through `loyd_core.LoydAgent` with canned results as the executor, so the repeat guard and step limit count; extra calls are counted, not fatal — tests/test_eval_tools.py. First real numbers (qwen4 on Basalt: strict 8/11 answers, loop 11/11) are in `kb/tuning.md`.
 - [x] Harder eval + docs: `evals/hard.jsonl` (22 cases: no-tool, ambiguous/negated, multi-step with canned output; new "answer" score), six models scored in `kb/tuning.md` (tuning ladder, findings), `MAP.md` quick-glance page with a test that keeps it current — tests/test_eval_tools.py, tests/test_docs.py
 - [x] Pocket Loyd 3/n: no-model mode — `loyd --no-model` (or `LOYD_NO_MODEL=1`): a numbered tool menu; a number, name or fragment runs a tool (asks for its parameters, or take `name=value`), any other text searches the notes; `/menu` and `/run` do the same inside a normal session. Same executor, y/N gate and audit log; no model is contacted — `nomodel.py`, tests/test_nomodel.py

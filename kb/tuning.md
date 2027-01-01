@@ -87,6 +87,42 @@ Tokyo7's local model is now `qwen4`, served by Basalt over the OpenAI-style API
   OpenAI path sends no fixed temperature. Re-score the older models in loop mode before
   ranking them against this.
 
+## Wording fixes, measured (rung 2, 2026-12-31)
+Four small edits, all aimed at misses the models shared: `netdiag_dns_lookup` says when
+to pass `type`; `netdiag_triage` says to pass `service` when a site is named;
+`ops_container_logs` says to go straight there for a crashed container; and system-prompt
+rule 4 says to answer once a tool's output shows the cause instead of double-checking.
+Scored on qwen4 (Basalt), same code before and after except the wording.
+
+| measure | before | after |
+|---|---|---|
+| hard, strict: tool (2 passes) | 21, 22 /22 | 22, 22 /22 |
+| hard, strict: tool+args | 17, 18 /22 | 19, 19 /22 |
+| hard, strict: answer | **8, 8 /11** | **11, 11 /11** |
+| hard, loop: answer (3 passes) | 11, 10, 11 /11 | 11, 10, 11 /11 |
+| hard, loop: extra calls in multi-step cases | 4, 3, 3 | 0, 3, 1 |
+| easy sets, strict: tool | 33, 32 /34 | 32, 33 /34 |
+
+- **Proven: "answer once you know."** In strict mode the model used to make one more call
+  before answering on three tasks; now it answers at once, in both passes. Through the
+  loop the answers were already right, and it now wanders a little less (10 extra calls
+  before, 4 after, over three passes), though three passes is thin evidence for the size
+  of that.
+- **No drop anywhere.** The easy sets move between 32 and 33 from run to run before and
+  after alike: that is this model's noise (no fixed temperature on the OpenAI path), so
+  score any change at least twice.
+- **Not proven: the crashed-container wording.** One of the two "look at its logs" tasks
+  (ops-15 / ops-16) is still answered with the container list or `get_container_status`
+  on every run. Kept because it does no harm; a better fix may be fewer overlapping
+  container tools on the menu.
+- One multi-step case (hard-step-04, "port closed, then is the host up?") failed once in
+  three passes both before and after: after the port check it called the port tool again
+  with no arguments. Worth a guard (rung 3), not a wording change.
+- Counting fix found on the way: `--loop` used to keep a one-call case running after the
+  right call, and the model then tried other tools; such cases now stop at the first
+  call, so "extra calls" means multi-step cases only. (The 16 extra calls in the table
+  above were counted the old way.)
+
 ## The tuning ladder (cheapest first)
 Each rung is tried only after the one before it has been measured.
 
