@@ -176,6 +176,11 @@ public class MainActivity extends Activity {
      */
     private void link(Intent in) {
         Uri to = in == null ? null : in.getData();
+        if (to != null && "myhihi".equals(to.getScheme()) && "join".equals(to.getHost())) {
+            in.setData(null);
+            joinLink(to);
+            return;
+        }
         if (to == null || !"myhihi".equals(to.getScheme()) || !"link".equals(to.getHost())) return;
         in.setData(null);                                   // once, not again on the next rotation
         String u = to.getQueryParameter("u"), c = to.getQueryParameter("c"), b = to.getQueryParameter("b");
@@ -210,6 +215,26 @@ public class MainActivity extends Activity {
         for (int i = 0; i < values.length; i++)
             js.append(i == 0 ? "" : ",").append(org.json.JSONObject.quote(values[i] == null ? "" : values[i]));
         web.evaluateJavascript(js.append(")").toString(), null);
+    }
+
+    private static final Pattern UUID_RE = Pattern.compile("[0-9a-f-]{36}"), SECRET = Pattern.compile("[A-Za-z0-9_-]{43}"),
+            FINGERPRINT = Pattern.compile("[0-9a-f]{64}");
+
+    /**
+     * myhihi://join?u=<Hi Hi>&j=<invite>&k=<secret>&f=<inviter's fingerprint>: a texted invite, from the join
+     * page. Locked boards asks for a name first; nothing is sent before that.
+     */
+    private void joinLink(Uri to) {
+        String u = to.getQueryParameter("u"), j = to.getQueryParameter("j"), k = to.getQueryParameter("k"),
+                f = to.getQueryParameter("f");
+        String server = u == null ? null : clean(u);
+        if (server == null || j == null || k == null || f == null || !UUID_RE.matcher(j).matches()
+                || !SECRET.matcher(k).matches() || !FINGERPRINT.matcher(f).matches()) {
+            Toast.makeText(this, "That invite link is broken. Ask for a new one.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        startActivity(new Intent(this, BoardsActivity.class).putExtra(BoardsActivity.JOIN_SERVER, server)
+                .putExtra(BoardsActivity.JOIN_ID, j).putExtra(BoardsActivity.JOIN_SECRET, k).putExtra(BoardsActivity.JOIN_FP, f));
     }
 
     /** myhihi://boards?code=…: the window's one-time code, fetched because Locked boards asked for it. */
@@ -730,6 +755,10 @@ public class MainActivity extends Activity {
                 if (same(to, home)) return false;
                 if ("myhihi".equals(to.getScheme()) && "share".equals(to.getHost())) {
                     share(to);
+                    return true;
+                }
+                if ("myhihi".equals(to.getScheme()) && "join".equals(to.getHost())) {
+                    joinLink(to);
                     return true;
                 }
                 if ("myhihi".equals(to.getScheme()) && "boards".equals(to.getHost())) {

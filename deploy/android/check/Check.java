@@ -10,6 +10,7 @@ import java.util.List;
  * Runs the app's locked-board code, off the phone, against a real board server (two people, two phones).
  * Never point it at a live server: it replaces both accounts' keys.
  *   Check room
+ *   Check invite <server> <codeA>
  *   Check two <server1> <server2> <codeA@1> <codeA@2> <codeB@2> <codeB@2 again>
  *   Check vectors <locked-vectors.json>
  *   Check server <http://host:port/> <codeA> <codeB> <codeA2> <codeB2>
@@ -42,6 +43,7 @@ final class Check {
 
     public static void main(String[] args) throws Exception {
         if (args[0].equals("room")) room();
+        else if (args[0].equals("invite")) invite(args[1], args[2]);
         else if (args[0].equals("two")) two(args[1], args[2], args[3], args[4], args[5], args[6]);
         else if (args[0].equals("vectors")) vectors(args[1]);
         else server(args[1], args[2], args[3], args[4], args[5]);
@@ -86,6 +88,50 @@ final class Check {
         ok(room.talk.size() == 7, "a loop of replies loses nothing");
         ok(Locked.firstLink("look https://x.com/a?b=1, nice").equals("https://x.com/a?b=1"), "a pasted link is found");
         ok(Locked.firstLink("no link here").isEmpty(), "no link, no link");
+    }
+
+    /** A board's maker texts an invite; a friend with no account joins by the link alone. */
+    static void invite(String url, String codeA) throws Exception {
+        Locked a = new Locked(new Wire(), new Memory());
+        a.pair(url, codeA, "A");
+        a.newKeys(false);
+        String board = a.createBoard("Friends & collaborators");
+        a.write(board, "welcome", "", null, "2027-01-01T00:00:00Z");
+        a.flush();
+        String link = a.invite(board);
+        ok(link.startsWith(url + "#j=") && link.contains("&k=") && link.endsWith("&f=" + a.myFingerprint()),
+                "the invite is one link, with my fingerprint in it");
+        java.util.Map<String, String> q = new java.util.HashMap<>();
+        for (String kv : link.substring(link.indexOf('#') + 1).split("&")) q.put(kv.split("=")[0], kv.split("=")[1]);
+        ok(a.invites(board).size() == 1 && !a.invites(board).get(0).used, "the invite waits, unused");
+        Locked g = new Locked(new Wire(), new Memory());
+        ok(refused(() -> g.pairInvite(url, q.get("j"), Crypto.b64url(Crypto.random(32)), q.get("f"), "Geoff", "Pixel"))
+                .contains("wrong"), "a made-up secret is refused");
+        g.pairInvite(url, q.get("j"), q.get("k"), q.get("f"), "Geoff", "Pixel");
+        ok(g.paired() && g.joining() && g.myName().equals("Geoff"), "the friend pairs by the link, under their own name");
+        Locked h = new Locked(new Wire(), new Memory());
+        ok(refused(() -> h.pairInvite(url, q.get("j"), q.get("k"), q.get("f"), "Someone", "x")).contains("used"),
+                "the link works once");
+        g.newKeys(false);
+        g.sync();
+        ok(!g.joining() && g.person(a.me()).verified && g.byInvite(a.me()), "the friend knows the maker from the link");
+        a.sync();
+        ok(a.person(g.me()).verified && a.byInvite(g.me()) && a.invites(board).isEmpty(), "the maker's phone checks the proof and lets them in");
+        g.sync();
+        ok(g.boards().size() == 1 && g.boards().get(0).name.equals("Friends & collaborators")
+                && g.items(board).get(0).text.equals("welcome"), "the friend reads the room");
+        g.write(board, "thanks!", "", null, "2027-01-01T00:01:00Z");
+        g.flush();
+        a.sync();
+        ok(a.items(board).size() == 2, "and writes in it");
+        byte[] s1 = Crypto.random(32), s2 = Crypto.random(32);
+        ok(!Crypto.inviteProof(s1, "p", "e", "s").equals(Crypto.inviteProof(s2, "p", "e", "s"))
+                && !Crypto.inviteProof(s1, "p", "e", "s").equals(Crypto.inviteProof(s1, "p", "e2", "s")),
+                "a proof holds only for that link and those keys");
+        String second = a.invite(board);
+        String sid = second.substring(second.indexOf("#j=") + 3, second.indexOf("&k="));
+        a.takeBack(board, sid);
+        ok(a.invites(board).isEmpty(), "an invite can be taken back");
     }
 
     /** One person on two board servers: the second takes the first's keys, so friends see one person. */

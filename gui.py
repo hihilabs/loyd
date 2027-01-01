@@ -1373,7 +1373,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise Oops("Sign in first.", 401)
                 return fn(self, q, ident)
             body = self._body() if self.command == "POST" else q
-            if fn in (Handler.login, Handler.healthz):
+            if fn in (Handler.login, Handler.healthz, Handler.app_info):
                 return fn(self, body)
             ident = self._ident()
             if ident is None:
@@ -1444,6 +1444,11 @@ class Handler(BaseHTTPRequestHandler):
     # signing in
     def healthz(self, _q):
         self._send({"ok": True})
+
+    def app_info(self, _q):
+        """Which My Hi Hi this box serves, for a friend's join page before they have signed in to anything.
+        Only the file name and version: the file itself is served to anyone who reaches the box already."""
+        self._send({"app": newest_app()})
 
     def login(self, body):
         if self.server.throttle.blocked():
@@ -1960,7 +1965,7 @@ def upload_cap():
     return int((min(most, cap) if cap > 0 else most) * 1024 * 1024)
 
 
-GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminders": Handler.reminder_list, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/me": Handler.me, "/api/place": Handler.place_info,
+GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminders": Handler.reminder_list, "/api/idea": Handler.idea, "/healthz": Handler.healthz, "/api/app": Handler.app_info, "/api/me": Handler.me, "/api/place": Handler.place_info,
         "/api/project": Handler.project, "/api/memory": Handler.memory, "/api/tools": Handler.tool_list,
         "/api/glance": Handler.glance, "/api/job": Handler.job, "/api/jobs": Handler.jobs, "/api/chats": Handler.chats,
         "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain,

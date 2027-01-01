@@ -1724,10 +1724,31 @@ function pickApp(hash) {
   });
 }
 
+// A texted invite to a locked board: #j=<invite>&k=<secret>&f=<fingerprint>. Only the My Hi Hi app can use it
+// (the keys live there), so this page hands it over, or points at the app first. Nothing is sent from here.
+function joinPage(hash) {
+  history.replaceState(null, '', '/');                 // the secret has no business in the history
+  const link = 'myhihi://join?' + new URLSearchParams({ u: location.origin + '/', j: hash.get('j'), k: hash.get('k'), f: hash.get('f') });
+  $('app').hidden = true; $('signin').hidden = false;
+  $('signin-form').hidden = true;
+  const get = el('p', { class: 'hint' }, 'No app yet? Install My Hi Hi, then tap the link in your text again.');
+  const box = el('div', { class: 'pick' },
+    el('p', {}, 'You\'re invited to a locked board on this Hi Hi. It opens in the My Hi Hi app, which keeps the keys; ' +
+      'you pick the name people see.'),
+    el('a', { class: 'go button', href: link }, 'Open in My Hi Hi'), get);
+  $('signin').append(box);
+  fetch('/api/app').then(r => r.ok ? r.json() : {}).then(r => {
+    if (r.app && /^my-hihi-[0-9.]+\.apk$/.test(r.app.file)) get.replaceChildren('No app yet? ', el('a', { href: r.app.file, download: '' }, 'Get My Hi Hi ' + r.app.version),
+      ', install it, then tap the link in your text again.');
+  }).catch(() => {});
+}
+
 (async () => {
   document.querySelectorAll('.logo').forEach(l => { l.textContent = LOGO; });
   if ('serviceWorker' in navigator && !/HiHiWindow/.test(navigator.userAgent)) navigator.serviceWorker.register('sw.js').catch(() => {});
   const hash = new URLSearchParams(decodeURIComponent(location.hash).replace(/^#/, ''));
+  if (/^[0-9a-f-]{36}$/.test(hash.get('j') || '') && /^[A-Za-z0-9_-]{43}$/.test(hash.get('k') || '')
+      && /^[0-9a-f]{64}$/.test(hash.get('f') || '')) return joinPage(hash);
   const m = /^[A-Za-z0-9-]+$/.test(hash.get('c') || '') && [null, hash.get('c')];
   // The phone code scanned with the camera: offer the My Hi Hi app first. Nothing is used until a tap.
   if (m && /^[A-Za-z0-9-]+$/.test(hash.get('a') || '') && !inApp && await pickApp(hash)) return;
