@@ -324,3 +324,25 @@ pre.log { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-si
 .tag { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--pink); color: var(--on-pink); align-self: center; }
 dialog ol.steps { padding-left: 1.3em; margin: 6px 0 10px; } dialog ol.steps li { margin: 4px 0; }
 dialog a.button.go { background: var(--pink); color: var(--on-pink); font-weight: 700; text-align: center; }
+
+/* ── the code view ── */
+#codeview { width: min(1280px, 97vw); height: 92dvh; max-width: none; max-height: none; }
+#codeview[open] { display: flex; flex-direction: column; gap: 8px; }
+#codeview h3 { font-size: 13px; color: var(--soft); margin: 0 0 6px; }
+.code-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .code-bar .path { overflow-wrap: anywhere; }
+.code-bar select { font: inherit; color: var(--text); background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
+.code-bar button[aria-pressed="true"] { border-color: var(--pink); color: var(--pink); }
+.code-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); gap: 12px; }
+.code-main .files, .code-main .reader { overflow: auto; min-width: 0; }
+.file { display: flex; gap: 8px; width: 100%; text-align: left; background: none; border-color: transparent; color: var(--text); padding: 3px 8px; }
+.file .nm { flex: 1; overflow-wrap: anywhere; } .file.dir .nm { color: var(--blue); } .file:disabled { opacity: .5; } .file[aria-current="true"] { border-color: var(--pink); }
+.file .mark { font-size: 12px; color: var(--amber); } .file .mark.new { color: var(--mint); } .file .mark.gone, .file .mark.clash { color: var(--red); }
+.src { display: flex; overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; } .src pre, pre.src { margin: 0; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre; tab-size: 4; }
+.src pre { padding: 8px 12px; } .src .no { color: var(--faint); text-align: right; user-select: none; border-right: 1px solid var(--line); position: sticky; left: 0; background: var(--pane); }
+pre.src.diff { display: block; padding: 8px 12px; margin-top: 6px; } #codeview .add { color: var(--mint); } #codeview .del { color: var(--red); } #codeview .at { color: var(--blue); }
+@media (max-width: 760px) {
+  #codeview { width: 100vw; height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  .code-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); } .code-bar button, .code-bar select, .file { min-height: 44px; align-items: center; }
+  #codeview[data-reading="true"] .files, #codeview[data-reading="false"] .reader .meta:only-child { display: none; }
+  #codeview[data-reading="false"] .code-main { grid-template-rows: auto minmax(0, 1fr); } #codeview[data-reading="false"] .reader { order: -1; }
+}

@@ -88,6 +88,11 @@ uses the browser. Without a desktop:
   knows the open project. `Ctrl+J` or `!` runs a shell command. `/` lists the rest.
 - **Right:** the project's hard stops, tasks, memory and notes.
 
+**Code** (a button on each project and machine, or `/code`) shows files and what changed since the last
+commit, on this computer or any machine you connected. A project can point to its folder on one of
+them. It only looks. Files that usually hold keys (`.env`, `*.pem`, `.ssh`) stay closed, and it needs
+an operator sign-in, as the shell does.
+
 The window keeps itself up to date while you can see it: this computer every 30 seconds, places
 over the network every 2 to 3 minutes. Sub-projects fold under their parent, which shows their
 numbers with its own. Loyd's answers appear as he writes them, and Stop stops him. A shell command

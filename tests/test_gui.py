@@ -714,8 +714,10 @@ def test_the_page_never_turns_text_into_html():
 
 
 def test_the_page_calls_only_addresses_the_server_has():
-    with open(os.path.join(gui.STATIC, "app.js")) as f:
-        js = f.read()
+    js = ""
+    for name in ("app.js", "code.js"):
+        with open(os.path.join(gui.STATIC, name)) as f:
+            js += f.read()
     called = {"/api/" + p for p in re.findall(r"api\('([a-z/]+)'", js)} | set(re.findall(r"fetch\('(/api/[a-z]+(?:/[a-z]+)*)'", js)) \
         | {"/api/" + p for p in re.findall(r"post\('([a-z/]+)'", js)}
     native = {"/healthz", "/api/phone/sync"}                           # the last one is the My Hi Hi app's
