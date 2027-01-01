@@ -23,9 +23,15 @@ Env (also read from $HIHI_HOME/helpers.env):
   HIHI_CLAUDE             path of claude           HIHI_CLAUDE_MODEL    its model
   HIHI_OPENCODE           path of opencode-cli     HIHI_OPENCODE_MODEL  opencode/big-pickle
   HIHI_HELPERS_SOCKET     default: the stack's bridge/helpers.sock
+  HIHI_HELPERS_ONLY       offer only these, e.g. "opencode,three" (default: whoever is installed)
+  HIHI_OPENCODE_THREE     turns on "Try 3 ways": up to three models, asked at once, none told what the
+                          others said. Commas between them; a|b means b answers when a can't.
+  HIHI_OLLAMA_URL         http://127.0.0.1:11434, for ollama/ models
+  HIHI_THREE_TIMEOUT      seconds each of the three may take, its fallback included (150)
 
 Protocol: one JSON line in, JSON lines out. {"op":"list"} or
-{"op":"ask","who":"claude|opencode","prompt":"..."}. Hanging up stops the run.
+{"op":"ask","who":"claude|opencode|three","prompt":"..."}. Hanging up stops the run.
+"three" sends one {"kind":"try","name":"<model>","text":"..." or "error":"..."} for each.
 Stdlib only.
 """
 import glob
@@ -116,7 +122,29 @@ def opencode_model():
     return settings().get("HIHI_OPENCODE_MODEL") or "opencode/big-pickle"
 
 
+def three_ways():
+    """[[model, its fallback...], ...]: at most three ways, and only models that can't bill an API."""
+    ways = []
+    for way in (settings().get("HIHI_OPENCODE_THREE") or "").split(","):
+        models = [m.strip() for m in way.split("|") if ALLOWED_OPENCODE.match(m.strip())]
+        if models:
+            ways.append(models)
+    return ways[:3]
+
+
 def available():
+    only = {x.strip() for x in (settings().get("HIHI_HELPERS_ONLY") or "").split(",") if x.strip()}
+    return [h for h in installed() if not only or h["id"] in only]
+
+
+def may_ask(who):
+    only = {x.strip() for x in (settings().get("HIHI_HELPERS_ONLY") or "").split(",") if x.strip()}
+    if only and who not in only:
+        return False
+    return who in RUNNERS or (who == "three" and len(three_ways()) > 1)
+
+
+def installed():
     out = []
     if claude_program():
         out.append({"id": "claude", "name": "Claude",
@@ -125,6 +153,10 @@ def available():
         out.append({"id": "opencode", "name": "OpenCode",
                     "about": f"OpenCode with {opencode_model()}. It answers from your question and project "
                              "notes; it can't open files or change anything"})
+    if opencode_program() and len(three_ways()) > 1:
+        out.append({"id": "three", "name": "Try 3 ways",
+                    "about": "OpenCode asks " + ", ".join(w[0].split("/", 1)[1] for w in three_ways()) +
+                             " the same thing, each on its own, and Loyd picks the best answer"})
     return out
 
 
@@ -168,17 +200,54 @@ def claude_read(line, seen):
             yield {"kind": "answer", "text": text}
 
 
-def opencode_run():
-    model = opencode_model()
+_flags = {}
+COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def takes_standalone(program):
+    """OpenCode 2's `run` has --standalone. 1.x always runs on its own, and refuses the flag."""
+    key = (program, os.path.getmtime(program))
+    if key not in _flags:
+        try:
+            r = subprocess.run([program, "run", "--help"], stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, timeout=20, env=clean_env())
+            _flags[key] = "--standalone" in r.stdout + r.stderr
+        except (OSError, subprocess.TimeoutExpired):
+            return True
+    return _flags[key]
+
+
+def opencode_run(model=None, data=None):
+    """`data`: a folder of its own for OpenCode's database, which two runs at once can't share."""
+    model = model or opencode_model()
     if not ALLOWED_OPENCODE.match(model):
         raise ValueError(f"{model} could bill an API. Use a free, OpenCode Go or Ollama model.")
     # No tools at all. OpenCode 2 reads `permissions`, 1.x reads `permission`.
     env = clean_env()
-    env["OPENCODE_CONFIG_CONTENT"] = json.dumps(
-        {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}], "model": model, "autoupdate": False})
+    program = opencode_program()
+    two = bool(program) and takes_standalone(program)   # each version refuses the other's rules
+    config = {"model": model, "autoupdate": False}
+    if two:
+        config["permissions"] = [{"action": "*", "resource": "*", "effect": "deny"}]
+    else:
+        config["permission"] = {"*": "deny"}
+    if model.startswith("ollama/"):                     # also for naming the session: nothing goes to a cloud model
+        url = (settings().get("HIHI_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
+        config.update(small_model=model, provider={"ollama": {
+            "npm": "@ai-sdk/openai-compatible", "options": {"baseURL": f"{url}/v1"},
+            "models": {model.split("/", 1)[1]: {}}}})
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
     env["OPENCODE_PERMISSION"] = json.dumps({"*": "deny"})
     # --standalone: a private server. A shared background one ignores the rules above.
-    return [opencode_program(), "run", "--standalone", "--format", "json", "-m", model], env
+    if data:
+        signed_in = os.path.join(env.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share"), "opencode/auth.json")
+        os.makedirs(os.path.join(data, "opencode"), exist_ok=True)
+        if os.path.isfile(signed_in):
+            shutil.copy2(signed_in, os.path.join(data, "opencode/auth.json"))
+        env["XDG_DATA_HOME"] = data
+    # 1.x asks the model to name the session too, unless it has a name.
+    alone = ["--standalone"] if two else ["--title", "Hi Hi"]
+    return [program, "run", *alone, "--format", "json", "-m", model], env
 
 
 def opencode_read(line, seen):
@@ -213,9 +282,47 @@ def stop(proc):
             continue
 
 
-def ask(who, prompt, emit, gone):
+_local_model = threading.Lock()                         # one graphics card: local models take turns
+
+
+def ask_three(prompt, emit, gone):
+    """The same question to each of three_ways(), at once. None is told about the others."""
+    def one(way):
+        name, why = way[0], "no answer"
+        end = time.time() + int(settings().get("HIHI_THREE_TIMEOUT") or 150)
+        for name in way:
+            said = {}
+            local = name.startswith("ollama/")
+            while local and not _local_model.acquire(timeout=0.5):
+                if gone():
+                    return
+                if time.time() > end:
+                    return emit({"kind": "try", "name": name, "error": "the graphics card was busy with the others"})
+            try:
+                with tempfile.TemporaryDirectory(prefix="hihi-three-") as data:
+                    ask("opencode", prompt, lambda ev, said=said: said.update({ev["kind"]: ev.get("text")}), gone,
+                        build=lambda name=name, data=data: opencode_run(name, data), most=max(5, end - time.time()))
+            finally:
+                if local:
+                    _local_model.release()
+            if gone():
+                return
+            if (said.get("answer") or "").strip():
+                return emit({"kind": "try", "name": name, "text": said["answer"]})
+            why = said.get("error") or why
+        emit({"kind": "try", "name": name, "error": why})
+
+    runs = [threading.Thread(target=one, args=(w,), daemon=True) for w in three_ways()]
+    for r in runs:
+        r.start()
+    for r in runs:
+        r.join()
+
+
+def ask(who, prompt, emit, gone, build=None, most=TIMEOUT_S):
     """Run one of them on one question. `gone()` says the window hung up."""
-    build, read = RUNNERS[who]
+    default, read = RUNNERS[who]
+    build = build or default
     name = "Claude" if who == "claude" else "OpenCode"
     try:
         cmd, env = build()
@@ -241,8 +348,9 @@ def ask(who, prompt, emit, gone):
         while sel.get_map():
             if gone():
                 return
-            if time.time() - t0 > TIMEOUT_S:
-                return emit({"kind": "error", "text": f"{name} took over {TIMEOUT_S // 60} minutes, so it was stopped."})
+            if time.time() - t0 > most:
+                took = f"{most // 60:.0f} minutes" if most >= 120 else f"{most:.0f} seconds"
+                return emit({"kind": "error", "text": f"{name} took over {took}, so it was stopped."})
             for key, _ in sel.select(timeout=0.5):
                 chunk = os.read(key.fileobj.fileno(), 65536)
                 if not chunk:
@@ -254,7 +362,7 @@ def ask(who, prompt, emit, gone):
                     if not line:
                         continue
                     if key.data == "err":
-                        last_words = (last_words + [line])[-5:]
+                        last_words = (last_words + [COLOUR.sub("", line)])[-5:]
                         continue
                     for event in read(line, seen):
                         emit(event)
@@ -285,10 +393,13 @@ class Handler(socketserver.StreamRequestHandler):
         except (OSError, ValueError, AttributeError):
             return
 
+        writing = threading.Lock()
+
         def emit(event):
             try:
-                self.wfile.write(json.dumps(event).encode() + b"\n")
-                self.wfile.flush()
+                with writing:                           # three may answer at once
+                    self.wfile.write(json.dumps(event).encode() + b"\n")
+                    self.wfile.flush()
             except OSError:
                 pass
 
@@ -303,12 +414,12 @@ class Handler(socketserver.StreamRequestHandler):
         if op == "list":
             return emit({"helpers": available()})
         who, prompt = req.get("who"), req.get("prompt")
-        if op != "ask" or who not in RUNNERS or not isinstance(prompt, str) or not prompt.strip():
+        if op != "ask" or not may_ask(who) or not isinstance(prompt, str) or not prompt.strip():
             return emit({"kind": "error", "text": "The helper didn't understand that."})
         if not _one_at_a_time.acquire(blocking=False):
             return emit({"kind": "error", "text": "Claude or OpenCode is already answering. Try again when it's done."})
         try:
-            ask(who, prompt, emit, gone)
+            ask_three(prompt, emit, gone) if who == "three" else ask(who, prompt, emit, gone)
         finally:
             _one_at_a_time.release()
 
@@ -355,6 +466,7 @@ def main(argv):
         print(f"folder they may read: {folder()}")
         print(f"claude:   {claude_program() or 'not found'}")
         print(f"opencode: {opencode_program() or 'not found'}  model {opencode_model()}")
+        print("3 ways:   " + (", ".join(" or ".join(w) for w in three_ways()) or "off (HIHI_OPENCODE_THREE)"))
         return 0
     if argv:
         print("usage: hihi-helpers [check]", file=sys.stderr)

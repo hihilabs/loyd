@@ -173,6 +173,14 @@ Code uses your claude.ai plan, OpenCode its free models, OpenCode Go or Ollama; 
 never used. Settings go in `~/.local/share/hihi/helpers.env`; `hihi-helpers check` (in
 `deploy/desktop/`) says what it found. Free OpenCode models may keep what you send them.
 
+**Try 3 ways:** set `HIHI_OPENCODE_THREE` in `helpers.env` to three models, for example
+`opencode-go/glm-5.3|ollama/qwen3.5:4b,opencode-go/kimi-k3,opencode-go/deepseek-v4-pro` (`a|b`: b
+answers when a can't). A button and `/three` ask all three at once. None is told what the others
+said; Loyd picks one and every try is shown. Use OpenCode Go or Ollama models here: OpenCode's free
+ones refuse a request without tools. With `LOYD_AUTO_HELP=three` in `.env`, Loyd does this by
+himself when he ends without an answer, at most 12 times an hour. Then only your question and his
+own try are sent: no project notes, no earlier chat.
+
 **Playing Lysergic:** with the Lysergic synth on this computer, put `LOYD_SYNTH=on` in `.env`,
 run `docker compose up -d`, and open the window from Hi Hi. Then ask Loyd for a sound: "darker",
 "slower, more delay", "a new hard pattern", "load Chrome Squelch", "play it". It works while
