@@ -762,6 +762,20 @@ def _first(d, *keys, default=None):
     return default
 
 
+def _count(v):
+    """How many notes a task has. A Loyd sends a number; Hi Hi sends the task's own text
+    under the same name (2027-01-01: that text crashed the project page), so text counts as none."""
+    if isinstance(v, bool):
+        return 0
+    if isinstance(v, int):
+        return max(0, v)
+    if isinstance(v, list):
+        return len(v)
+    if isinstance(v, str) and v.strip().isdigit():
+        return int(v.strip())
+    return 0
+
+
 def list_projects(place, ident):
     if "list_projects" not in place.names():
         return []
@@ -790,7 +804,7 @@ def get_project(place, pid, ident):
     tasks = sorted(({"id": t["id"], "title": t.get("title") or "", "status": t.get("status") or "todo",
                      "priority": t.get("priority") or "", "due": t.get("due_date"), "url": t.get("url"),
                      "loyd": t.get("with_loyd"),         # None: a Hi Hi older than give_to_loyd
-                     "notes": int(t.get("notes") or 0)}
+                     "notes": _count(t.get("notes"))}
                     for t in full.get("tasks") or []), key=lambda t: order.get(t["status"], 3))
     notes = (brief.get("pinned_notes") or []) + (brief.get("recent_notes") or [])
     stops = brief.get("hard_stops") or []
