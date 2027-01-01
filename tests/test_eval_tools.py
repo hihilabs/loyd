@@ -439,3 +439,60 @@ def test_main_loop_flag(stub, capsys):
     s = stub(lambda body: {"content": "memory"})
     assert ev.main(["--model", "m", "--url", s.url, "--sets", "ops", "--no-core", "--loop"]) == 0
     assert "through Loyd's real loop" in capsys.readouterr().out
+
+
+# ---- an OpenAI-style model server (llama.cpp, Basalt): both modes ----
+
+class StubOpenAI:
+    """Answers /v1/chat/completions from a per-task script; records every request."""
+
+    def __init__(self, replies):
+        self.requests, left = [], {t: list(r) for t, r in replies.items()}
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append((self.path, body))
+                msg = left[body["messages"][1]["content"]].pop(0)
+                out = json.dumps({"choices": [{"message": {"role": "assistant", **msg}}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_port}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def _oa_call(tool, /, **args):
+    return {"content": None, "tool_calls": [{"id": "c1", "type": "function",
+                                             "function": {"name": tool, "arguments": json.dumps(args)}}]}
+
+
+@pytest.mark.parametrize("loop", [False, True])
+def test_openai_style_server_works_in_both_modes(hardset, monkeypatch, loop):
+    monkeypatch.setenv("LOYD_LLM_API", "openai")
+    s = StubOpenAI({
+        "what is RAM?": [{"content": "RAM is working memory."}],
+        "which container restarts and why?": [
+            _oa_call("ops_containers"), _oa_call("ops_container_logs", name="worker"),
+            {"content": "The worker restarts: it cannot reach Redis."}]})
+    try:
+        r = ev.run("qwen4", s.url, ["mix"], core=False, eval_dir=hardset, loop=loop)
+    finally:
+        s.close()
+    k = r["kits"]["mix"]
+    assert (k["tool_ok"], k["args_ok"], k["answer_ok"], k["errors"]) == (2, 2, 2, 0)
+    assert all(path == "/v1/chat/completions" for path, _ in s.requests)
+    last = [b for _, b in s.requests if b["messages"][1]["content"].startswith("which")][-1]["messages"]
+    assert last[-1]["role"] == "tool" and last[-1]["tool_call_id"] and last[-1]["content"] == "cannot reach redis"
+    assert isinstance(last[-2]["tool_calls"][0]["function"]["arguments"], str)      # OpenAI wants a string

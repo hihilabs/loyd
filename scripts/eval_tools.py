@@ -198,6 +198,10 @@ def menu_for(case, schemas, max_tools):
 
 def chat(url, model, messages, schemas, timeout=120, num_ctx=None):
     """One turn. Context and thinking follow Loyd's own settings (LOYD_NUM_CTX, LOYD_LLM_THINK)."""
+    if (os.getenv("LOYD_LLM_API", "") or "ollama").strip().lower() == "openai":
+        # An OpenAI-style server (llama.cpp, Basalt, vLLM): use Loyd's own client, which
+        # turns the messages into that shape and back. It sends no temperature, as in use.
+        return LoydAgent(model=model, ollama_url=url, timeout=timeout)._chat(messages, tools=schemas)[0]
     num_ctx = int(num_ctx or os.getenv("LOYD_NUM_CTX", "").strip() or 8192)
     payload = {"model": model, "stream": False, "tools": schemas,
                "options": {"num_ctx": num_ctx, "temperature": 0}, "messages": messages}
@@ -411,6 +415,9 @@ def main(argv=None):
     ap.add_argument("--no-core", action="store_true", help="menu = the kits' tools only")
     ap.add_argument("--max-tools", type=int, default=0, help="cut the menu to N tools (expected tool kept)")
     ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument("--api", choices=["ollama", "openai"],
+                    help="how the model server speaks (default: LOYD_LLM_API, else ollama); "
+                         "openai = /v1/chat/completions, e.g. llama.cpp or Basalt")
     ap.add_argument("--loop", action="store_true",
                     help="play each case through Loyd's real agent loop (repeat guard, step limit) "
                          "instead of failing on the first extra call")
@@ -422,6 +429,8 @@ def main(argv=None):
         os.environ["LOYD_NUM_CTX"] = str(a.num_ctx)
     if a.think:
         os.environ["LOYD_LLM_THINK"] = a.think
+    if a.api:
+        os.environ["LOYD_LLM_API"] = a.api
     names = [k.strip() for k in a.kits.split(",") if k.strip()] or available_kits()
     try:
         report = run(a.model, a.url, names, core=not a.no_core, max_tools=a.max_tools, timeout=a.timeout,
