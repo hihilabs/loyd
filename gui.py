@@ -106,7 +106,7 @@ CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"        # no I, L, O, U, 0, 1: e
 
 # Tools that belong to a project's memory, wherever that memory lives.
 PROJECT_READS = {"list_projects", "get_project", "project_brief", "task_brief", "list_open_gaps", "search_history"}
-PROJECT_WRITES = {"create_project", "create_project_memory", "create_project_note", "create_task", "update_task",
+PROJECT_WRITES = {"create_project", "create_project_memory", "create_project_note", "create_task", "update_task", "move_task",
                   "log_handoff", "log_gap", "give_to_loyd"}
 PROJECT_TOOLS = PROJECT_READS | PROJECT_WRITES
 SHELL_TOOLS = {"run_shell", "run_in_tmux"}
@@ -1349,7 +1349,7 @@ class Chat:
         def should_confirm(name, args):
             if name not in offered or readonly:
                 return False                            # refused below anyway
-            if name == "update_task" and args.get("status") == "done" and not SAID_DONE.search(text):
+            if name in ("update_task", "move_task") and args.get("status") == "done" and not SAID_DONE.search(text):
                 return True                             # "execute them" is not "mark it done"
             if name in PROJECT_WRITES:
                 return memory.kind != "local"           # Hi Hi's and other people's records
