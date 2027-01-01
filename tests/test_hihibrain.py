@@ -138,3 +138,13 @@ def test_the_local_model_gets_a_short_project_list():
     for same in ("ERROR: hihilabs refused the call", "not json", '{"other": 1}'):
         assert hihibrain.for_small_model("list_projects", {}, same) == same
     assert hihibrain.for_small_model("project_brief", {}, full) == full
+
+
+def test_moving_a_task_is_for_operators_and_asks_first(monkeypatch):
+    # 2027-01-01 binsky on the Pixel: "No way to complete / alt task on tap". The window's task
+    # buttons move one Hi Hi task's status; update_task itself stays off the door.
+    assert "move_task" in hihibrain.ALLOWED and "update_task" not in hihibrain.ALLOWED
+    assert "move_task" in hihibrain.OPERATOR_ONLY and "move_task" in hihibrain.WRITES
+    monkeypatch.setattr(hihibrain, "call", lambda name, args, cmd=None: "moved")
+    assert hihibrain._guarded("move_task", {"task_id": 1, "status": "done"}, True).startswith("DENIED: move_task changes a task")
+    assert hihibrain._guarded("move_task", {"task_id": 1, "status": "done"}, False) == "moved"
