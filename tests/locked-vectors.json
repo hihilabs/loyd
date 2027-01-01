@@ -1,0 +1,14 @@
+{
+ "_": "test keys only, made for this file",
+ "enc_private": "IMqG8jJAInxj7gIO7/RoCN4Peo7l2ll3QPdWr5FmekI=",
+ "enc_public": "BXRH75Y1uWpKKiFwcAqCpxMU3YjkbZofio8+DQF1J2M=",
+ "sign_private": "AXk3gsBope9PVBnZK6SwAvFfCI+CyN3VQyN2F2qp/QU=",
+ "sign_public": "q2nFecpTzd5jSb2iw1QLYJ4W0ucp9iworCZ0Evvjc20=",
+ "envelope_info": "hihi-locked-v1|board-key|11111111-1111-4111-8111-111111111111|1|33333333-3333-4333-8333-333333333333",
+ "board_key": "/wauHcBDh1E6B2pUXqeLEiHg2HbnFBg9f5Yp+OxOt7U=",
+ "sealed": "Mc/NhxfI8HfZpvX1ymxU1pkyliQjRkqQ1yGtH2b4PB0cYNKFXFTkZhU8tC8x7Ld4zwrLAk0nW33/J7MBl1EZHgayXIEWlSIZ1NR6BQj0S1o=",
+ "signature": "U95jhCQTw0vzC5RY/s7HD9jhWkIKTagKMlyg/x2zWAFXa6wOnIC7bTv+kBM9Mdlj+9QKn53xHaJ7Ewee4EMDBg==",
+ "item_aad": "hihi-locked-v1|item|11111111-1111-4111-8111-111111111111|22222222-2222-4222-8222-222222222222|1|33333333-3333-4333-8333-333333333333",
+ "item_json": "{\"v\": 1, \"text\": \"hello\"}",
+ "item_data": "pGy69o4Vj8tuqWIkGAWKkLNzLUA7ScPZKwd8/R/j3h/s1q5PqET+2/pu0avzdTUb7nRnKZ8="
+}

@@ -12,6 +12,7 @@ import java.util.List;
  *   Check room
  *   Check invite <server> <codeA>
  *   Check files <server> <codeA>
+ *   Check desktop <server> <codeA>   (the window's side runs in tests/locked_window.js)
  *   Check two <server1> <server2> <codeA@1> <codeA@2> <codeB@2> <codeB@2 again>
  *   Check vectors <locked-vectors.json>
  *   Check server <http://host:port/> <codeA> <codeB> <codeA2> <codeB2>
@@ -46,6 +47,7 @@ final class Check {
         if (args[0].equals("room")) room();
         else if (args[0].equals("invite")) invite(args[1], args[2]);
         else if (args[0].equals("files")) files(args[1], args[2]);
+        else if (args[0].equals("desktop")) desktop(args[1], args[2]);
         else if (args[0].equals("two")) two(args[1], args[2], args[3], args[4], args[5], args[6]);
         else if (args[0].equals("vectors")) vectors(args[1]);
         else server(args[1], args[2], args[3], args[4], args[5]);
@@ -90,6 +92,48 @@ final class Check {
         ok(room.talk.size() == 7, "a loop of replies loses nothing");
         ok(Locked.firstLink("look https://x.com/a?b=1, nice").equals("https://x.com/a?b=1"), "a pasted link is found");
         ok(Locked.firstLink("no link here").isEmpty(), "no link, no link");
+    }
+
+    /**
+     * The phone's side of the window joining as a second device: sets up a room, prints the recovery
+     * code, waits for the window to write, then reads what the window wrote.
+     */
+    static void desktop(String url, String codeA) throws Exception {
+        Locked a = new Locked(new Wire(), new Memory());
+        a.pair(url, codeA, "A");
+        String recovery = a.newKeys(false);
+        String board = a.createBoard("Band room");
+        String link = a.invite(board);
+        java.util.Map<String, String> q = new java.util.HashMap<>();
+        for (String kv : link.substring(link.indexOf('#') + 1).split("&")) q.put(kv.split("=")[0], kv.split("=")[1]);
+        Locked g = new Locked(new Wire(), new Memory());
+        g.pairInvite(url, q.get("j"), q.get("k"), q.get("f"), "Geoff", "Pixel");
+        g.newKeys(false);
+        g.sync();
+        a.sync();
+        g.sync();
+        a.write(board, "first https://example.com/set", Locked.firstLink("first https://example.com/set"), null, "2027-01-01T00:00:00Z");
+        a.write(board, Locked.PIN, "Playlist", "https://example.com/list", "Playlist", null, "2027-01-01T00:00:01Z");
+        a.writeButton(board, "Geoff", Locked.CALL, "+1 503 555 0100", "2027-01-01T00:00:02Z");
+        a.putFile(board, "notes.txt", "text/plain", Crypto.utf8("sealed on the phone"), "", "2027-01-01T00:00:03Z");
+        a.flush();
+        g.write(board, "hi from geoff", "", null, "2027-01-01T00:00:04Z");
+        g.flush();
+        System.out.println("RECOVERY " + recovery);
+        System.out.println("BOARD " + board);
+        System.out.flush();
+        new java.io.BufferedReader(new java.io.InputStreamReader(System.in)).readLine();
+        a.sync();
+        List<Locked.Item> items = a.items(board);
+        Locked.Item said = null, file = null;
+        for (Locked.Item it : items) {
+            if (it.text.equals("from the window")) said = it;
+            if (it.isFile() && it.title.equals("window.bin")) file = it;
+        }
+        ok(said != null && said.author == a.me(), "the phone reads what the window wrote, as me");
+        ok(file != null && a.getFile(file).length == 300000, "and opens the window's file");
+        g.sync();
+        ok(g.items(board).stream().anyMatch(it -> it.text.equals("from the window")), "so does the friend");
     }
 
     /** Files and buttons in a room: sealed in pieces, read back whole, and refused when changed. */

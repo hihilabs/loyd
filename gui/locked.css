@@ -1,0 +1,22 @@
+/* Rooms in the window (locked.js): the list on the Ideas page and one room in a wide dialog. */
+.locked-hint { color: var(--soft); }
+.locked-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.locked-list button { text-align: left; color: var(--text); }
+dialog.locked-room { width: min(880px, 96vw); height: min(92dvh, 1000px); display: flex; flex-direction: column; gap: 10px; }
+dialog.locked-room:not([open]) { display: none; }
+.locked-head { display: flex; gap: 8px; align-items: center; }
+.locked-head h2 { flex: 1; font-size: 18px; color: var(--pink); margin: 0; }
+.locked-pins { display: flex; flex-wrap: wrap; gap: 8px; }
+.locked-pin { border: 1px solid var(--pink); border-radius: 6px; padding: 8px 14px; color: var(--text); text-decoration: none; font-weight: 700; }
+.locked-pin:hover { background: var(--raise); }
+.locked-pin small { color: var(--faint); font-weight: 400; }
+.locked-talk { flex: 1; overflow-y: auto; display: grid; align-content: start; gap: 12px; padding-right: 6px; }
+.locked-talk article.reply { margin-left: 28px; border-left: 2px solid var(--line); padding-left: 10px; }
+.locked-talk .who { color: var(--faint); font-size: 13px; }
+.locked-talk .who strong { color: var(--pink); }
+.locked-talk .said { white-space: pre-wrap; overflow-wrap: anywhere; }
+.locked-talk .said.faint { color: var(--faint); }
+.locked-talk .said a { color: var(--blue); }
+.locked-talk .acts { display: flex; gap: 6px; margin-top: 4px; }
+.locked-talk .acts button { font-size: 13px; padding: 2px 8px; }
+.locked-write textarea { width: 100%; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
