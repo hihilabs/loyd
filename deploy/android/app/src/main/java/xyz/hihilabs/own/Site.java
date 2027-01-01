@@ -54,7 +54,9 @@ public class Site extends BroadcastReceiver {
         } catch (Exception ignored) {
             // nothing kept
         }
-        Phone.prefs(c).edit().remove(AFTER).remove(WRITTEN).remove("site_unpaired").apply();
+        Phone.prefs(c).edit().remove(AFTER).remove(WRITTEN).remove("site_unpaired").remove(TODAY).apply();
+        cards(c, new JSONArray());                          // its lock-screen cards go too
+        TodayWidget.refresh(c);
         try {                                               // and its calendar goes from the phone
             c.getContentResolver().delete(Phone.ours(CalendarContract.Calendars.CONTENT_URI, ACCOUNT),
                     CalendarContract.Calendars.ACCOUNT_NAME + "=? AND " + CalendarContract.Calendars.ACCOUNT_TYPE + "=?",
@@ -78,7 +80,7 @@ public class Site extends BroadcastReceiver {
         synchronized (Site.class) {
             try {
                 String base = p.getString("base");
-                Locked.Reply r = Wire.send("GET", base + "device/api/events?days=60", headers(p.getString("token")), null);
+                Locked.Reply r = Wire.send("GET", base + "device/api/events?days=60", headers(c, p.getString("token")), null);
                 if (r.status != 200) return;
                 JSONArray rows = new JSONObject(r.body).optJSONArray("events");
                 if (rows == null) return;
@@ -140,6 +142,7 @@ public class Site extends BroadcastReceiver {
             http.setReadTimeout(30000);
             http.setRequestMethod("POST");
             http.setRequestProperty("Authorization", "Bearer " + p.getString("token"));
+            http.setRequestProperty("X-Hihi-App", app(context));
             http.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8");
             http.setDoOutput(true);
             try (java.io.OutputStream out = http.getOutputStream()) {
@@ -162,6 +165,144 @@ public class Site extends BroadcastReceiver {
         }
     }
 
+    /** Everything the other place has for this phone, in order. Off the main thread; each step on its own. */
+    static void everything(Context c) {
+        alerts(c);
+        events(c);
+        today(c);
+        live(c);
+    }
+
+    static final String TODAY = "site_today";
+
+    /**
+     * Off the main thread: the other place's part of the home screen widget (GET /device/api/today):
+     * its next event, and how many alerts and messages wait there. Kept for the widget, which draws
+     * what the last sync brought.
+     */
+    static void today(Context context) {
+        Context c = context.getApplicationContext();
+        JSONObject p = paired(c);
+        if (p == null) return;
+        try {
+            Locked.Reply r = Wire.send("GET", p.getString("base") + "device/api/today", headers(c, p.getString("token")), null);
+            if (r.status != 200) return;
+            JSONObject t = new JSONObject(r.body), keep = new JSONObject();
+            JSONArray ev = t.optJSONArray("events");
+            if (ev != null && ev.length() > 0) keep.put("event", ev.getJSONObject(0));
+            JSONObject a = t.optJSONObject("alerts"), m = t.optJSONObject("messages");
+            keep.put("alerts", a == null ? 0 : a.optInt("count")).put("messages", m == null ? 0 : m.optInt("count"));
+            String was = Phone.prefs(c).getString(TODAY, "");
+            if (keep.toString().equals(was)) return;
+            Phone.prefs(c).edit().putString(TODAY, keep.toString()).apply();
+            TodayWidget.refresh(c);
+        } catch (Exception ignored) {
+            // offline: the widget keeps what it had
+        }
+    }
+
+    /** The widget's line for the other place, or null when none is connected or nothing came yet. */
+    static String todayLine(Context c) {
+        String host = host(c);
+        if (host == null) return null;
+        try {
+            JSONObject t = new JSONObject(Phone.prefs(c).getString(TODAY, ""));
+            JSONObject e = t.optJSONObject("event");
+            StringBuilder b = new StringBuilder(host);
+            b.append(e == null ? " · nothing coming up" : " · " + e.optString("when") + "  " + e.optString("title"));
+            int alerts = t.optInt("alerts"), messages = t.optInt("messages");
+            if (alerts > 0 || messages > 0) {
+                b.append('\n');
+                if (alerts > 0) b.append("🔔 ").append(alerts).append(alerts == 1 ? " alert" : " alerts");
+                if (alerts > 0 && messages > 0) b.append("  ·  ");
+                if (messages > 0) b.append("✉ ").append(messages).append(messages == 1 ? " message" : " messages");
+            }
+            return b.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static final String LIVE = "site_live", LIVE_CHANNEL = "site_live";
+
+    /**
+     * Off the main thread: the other place's lock-screen cards (GET /device/api/live), a Loyd timeline
+     * at work (ongoing, with its progress) or one stopped on you (one alert). The phone's cards are
+     * made to match that list exactly, so a card the place no longer sends is taken down.
+     */
+    static void live(Context context) {
+        Context c = context.getApplicationContext();
+        JSONObject p = paired(c);
+        if (p == null) return;
+        synchronized (Site.class) {
+            try {
+                Locked.Reply r = Wire.send("GET", p.getString("base") + "device/api/live", headers(c, p.getString("token")), null);
+                if (r.status != 200) return;
+                JSONArray list = new JSONObject(r.body).optJSONArray("cards");
+                cards(c, list == null ? new JSONArray() : list);
+            } catch (Exception ignored) {
+                // offline: the cards stay as they were
+            }
+        }
+    }
+
+    /** Shows these cards and takes down the rest. A card is shown again only when it changed. */
+    static void cards(Context c, JSONArray list) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        JSONObject was;
+        try {
+            was = new JSONObject(Phone.prefs(c).getString(LIVE, "{}"));
+        } catch (Exception e) {
+            was = new JSONObject();
+        }
+        JSONObject now = new JSONObject();
+        JSONObject p = paired(c);
+        String base = p == null ? null : p.optString("base");
+        try {
+            for (int i = 0; base != null && i < list.length() && i < 8; i++) {
+                JSONObject card = list.optJSONObject(i);
+                if (card == null || card.optString("key").isEmpty()) continue;
+                String key = card.getString("key"), print = card.toString();
+                now.put(key, print);
+                if (print.equals(was.optString(key, null))) continue;   // the same: leave it (and dismissed stays so)
+                if (nm.areNotificationsEnabled()) nm.notify("live:" + key, 7200, card(c, base, card));
+            }
+        } catch (Exception ignored) {
+            // our own JSON
+        }
+        for (java.util.Iterator<String> it = was.keys(); it.hasNext(); ) {
+            String key = it.next();
+            if (!now.has(key)) nm.cancel("live:" + key, 7200);
+        }
+        Phone.prefs(c).edit().putString(LIVE, now.toString()).apply();
+    }
+
+    private static Notification card(Context c, String base, JSONObject card) {
+        String host = Uri.parse(base).getHost();
+        boolean alert = card.optBoolean("alert"), ongoing = card.optBoolean("ongoing");
+        String channel = alert ? CHANNEL : LIVE_CHANNEL;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (alert) nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Alerts from " + host, NotificationManager.IMPORTANCE_HIGH));
+        else nm.createNotificationChannel(new NotificationChannel(LIVE_CHANNEL, "Work going on at " + host, NotificationManager.IMPORTANCE_LOW));
+        String link = card.optString("link");
+        String page = base + (link.startsWith("/") && !link.startsWith("//") ? link.substring(1) : "");
+        PendingIntent open = PendingIntent.getActivity(c, ("live:" + card.optString("key")).hashCode(),
+                new Intent(c, MainActivity.class).putExtra(MainActivity.PLACE_PAGE, page)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        String pub = card.optString("public", host);
+        Notification locked = new Notification.Builder(c, channel).setSmallIcon(R.drawable.stat)
+                .setContentTitle(pub).setSubText(host).build();
+        Notification.Builder n = new Notification.Builder(c, channel).setSmallIcon(R.drawable.stat)
+                .setContentTitle(card.optString("title")).setContentText(card.optString("text"))
+                .setSubText(host).setContentIntent(open).setOnlyAlertOnce(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(locked)
+                .setOngoing(ongoing).setAutoCancel(!ongoing);
+        int total = card.optInt("total"), done = card.optInt("done");
+        if (ongoing && total > 0) n.setProgress(total, Math.min(done, total), false);
+        return n.build();
+    }
+
     static String host(Context c) {
         JSONObject p = paired(c);
         return p == null ? null : Uri.parse(p.optString("base")).getHost();
@@ -181,10 +322,22 @@ public class Site extends BroadcastReceiver {
         return token != null && token.matches("hihi_[A-Za-z0-9_\\-]{16,200}") ? token : null;
     }
 
-    private static Map<String, String> headers(String token) {
+    private static Map<String, String> headers(Context c, String token) {
         Map<String, String> h = new HashMap<>();
         h.put("Authorization", "Bearer " + token);
+        h.put("X-Hihi-App", app(c));
         return h;
+    }
+
+    /** What this phone runs, for the place's Phones page: "myhihi-0.24 (24)", told apart from its own app. */
+    static String app(Context c) {
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            long code = android.os.Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            return "myhihi-" + pi.versionName + " (" + code + ")";
+        } catch (Exception e) {
+            return "myhihi-0 (0)";
+        }
     }
 
     /** Off the main thread: the site's waiting alerts as notifications, then tells it they were shown. */
@@ -196,7 +349,7 @@ public class Site extends BroadcastReceiver {
             try {
                 String base = p.getString("base"), token = p.getString("token");
                 long after = Phone.prefs(c).getLong(AFTER, 0);
-                Locked.Reply r = Wire.send("GET", base + "device/api/alerts?after=" + after, headers(token), null);
+                Locked.Reply r = Wire.send("GET", base + "device/api/alerts?after=" + after, headers(c, token), null);
                 if (r.status == 401) {
                     Phone.prefs(c).edit().putBoolean("site_unpaired", true).apply();
                     return;
@@ -213,7 +366,7 @@ public class Site extends BroadcastReceiver {
                 }
                 if (last == after) return;
                 Phone.prefs(c).edit().putLong(AFTER, last).apply();
-                Wire.send("GET", base + "device/api/alerts?after=" + last, headers(token), null);  // shown: drop them
+                Wire.send("GET", base + "device/api/alerts?after=" + last, headers(c, token), null);  // shown: drop them
             } catch (Exception ignored) {
                 // offline: the next sync asks again
             }

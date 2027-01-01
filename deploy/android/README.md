@@ -8,6 +8,13 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.24: **hihilabs.xyz on the home screen and the lock screen.** With the phone connected to the other
+place (Settings, Other place), the widget gains a line for it: its next event, and how many alerts
+and messages wait there; tap it to open that place. Its lock-screen cards come too: a Loyd timeline
+at work shows as a quiet card with its progress, and one stopped on you as one alert. The cards
+match what the place sends on each sync, so a finished one goes away by itself, and the locked
+screen shows only the short public line. The phone now tells the place what it runs
+("myhihi-0.24 (24)"), so its Phones page can name it.
 0.23: **Locked boards are called Rooms now**, in the bottom bar and on every screen, the same word
 the Hi Hi window uses. Nothing else changes: the same rooms, keys and recovery code. Friends can
 also join your rooms from a browser now, with no app (an email or texted invite from the window
