@@ -307,3 +307,8 @@ a.button { display: block; padding: 10px 14px; border-radius: 4px; text-decorati
 /* the window's log (Log button): long lines wrap, the newest at the bottom */
 pre.log { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12px; color: var(--soft); background: var(--pane);
   border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; margin: 8px 0; max-height: 50vh; overflow: auto; }
+/* task rows on a project's page: a long title shows three lines; the sheet has all of it */
+#detail .task .tt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#detail .done-list summary { font-size: 12px; } #detail .done-list .task { opacity: .85; }
+.quick.moves { margin-top: 10px; } .quick.moves button { padding: 5px 14px; }
+@media (max-width: 760px) { .quick.moves button { min-height: 44px; flex: 1; } }
