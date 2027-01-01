@@ -3,7 +3,9 @@
 
 Shows the same page gui.py serves, in a GTK window, with the web engine Ubuntu ships for
 desktop apps (WebKitGTK). Its second tab is Hi Hi's idea board, the same page and the same
-ideas as on the phone, from hihilabs.xyz. hihi-window starts it; run by hand it needs the address:
+ideas as on the phone, from hihilabs.xyz. The third, Schedule (2027-01-01, asked for by binsky),
+shows your day from wherever you pick: Hi Hi's glance or calendar, Google Calendar, Outlook,
+Proton, or any calendar's web address. hihi-window starts it; run by hand it needs the address:
 
   HIHI_URL=http://127.0.0.1:8849/#c=<one-time code> hihi-app
   hihi-app --check      exit 0 if this computer has what the app needs
@@ -15,8 +17,9 @@ library, no history (music in hihi stops at the remote bar; more belongs in iChu
 
 The address comes in the environment, not as an argument, so the code in it stays out of
 `ps`. The Loyd tab writes nothing to disk and signing in there lasts until you close it. The
-Ideas tab keeps you signed in to Hi Hi, as the phone app does, in ~/.local/share/hihi-window.
-Only the window's size is saved besides. HIHI_SERVER names another Hi Hi. Needs python3-gi, gir1.2-gtk-3.0 and gir1.2-webkit2-4.1. GTK 3 on purpose: Ubuntu 26.04 on
+Ideas and Schedule tabs keep you signed in (to Hi Hi, or the calendar you picked), as the phone
+app does, in ~/.local/share/hihi-window. Only the window's size and your schedule pick are saved
+besides. HIHI_SERVER names another Hi Hi. Needs python3-gi, gir1.2-gtk-3.0 and gir1.2-webkit2-4.1. GTK 3 on purpose: Ubuntu 26.04 on
 Binsky-Box already had all three, and the GTK 4 engine would have been one more install.
 """
 import json
@@ -36,16 +39,50 @@ except (ImportError, ValueError) as e:
 
 APP_ID = "xyz.hihilabs.Window"                      # hihi-window.desktop's StartupWMClass
 STATE = os.path.join(GLib.get_user_state_dir(), "hihi-window.json")
-SIGNED_IN = os.path.join(GLib.get_user_data_dir(), "hihi-window")     # the Ideas tab's cookies
+SIGNED_IN = os.path.join(GLib.get_user_data_dir(), "hihi-window")     # the Ideas and Schedule tabs' cookies
 HIHI = "https://hihilabs.xyz"
 IDEAS = "/ideas/"
+# Where the Schedule tab can get your day from: (key, name, what it is, address, sites). Hi Hi's
+# pages are paths on Hi Hi and use the Ideas tab's sign-in. The others are the provider's own web
+# page, signed in on that page once; `sites` are where a click may go inside the tab (their
+# sign-in pages too). Any other link opens in your browser.
+SCHEDULES = (
+    ("hihi", "Hi Hi today", "The glance: what is on now, next and later today", "/dash/", ()),
+    ("hihi-week", "Hi Hi calendar", "Your Hi Hi week, where you add and change things", "/calendar/", ()),
+    ("google", "Google Calendar", "Sign in with your Google account on the page",
+     "https://calendar.google.com/calendar/r/day", ("google.com",)),
+    ("outlook", "Outlook", "Outlook.com or Microsoft 365, signed in on the page",
+     "https://outlook.live.com/calendar/",
+     ("live.com", "outlook.com", "office.com", "microsoft.com", "microsoftonline.com")),
+    ("proton", "Proton Calendar", "Proton's encrypted calendar, signed in on the page",
+     "https://calendar.proton.me/", ("proton.me",)),
+)
+# A dash-mode sign-in (a phone approved this window without "Full hihi") sends every page to the
+# glance, so the Ideas tab showed the calendar. Say so there, with a way out.
+GLANCE_ONLY = r"""(function () {
+  if (document.getElementById('hihi-window-glance')) return;
+  var d = document.createElement('div');
+  d.id = 'hihi-window-glance';
+  d.style.cssText = 'margin:0 0 18px;padding:14px 18px;border-radius:14px;background:#2a1840;' +
+    'border:1px solid #ff5fa8;color:#ece6f7;font:16px/1.5 system-ui,sans-serif';
+  d.innerHTML = '<b>Your ideas can’t open here yet.</b> This window is signed in to Hi Hi for the glance only. ' +
+    'Sign in again and tick <b>Full hihi</b> when your phone asks. To keep this glance, pick ' +
+    '<b>Hi Hi today</b> in the Schedule tab.<br>' +
+    '<button type="button" style="margin-top:10px;padding:8px 16px;border:0;border-radius:10px;' +
+    'background:#ff5fa8;color:#120c1f;font:600 15px system-ui,sans-serif;cursor:pointer">Sign in again</button>';
+  d.querySelector('button').onclick = function () {
+    var f = document.getElementById('dz-out');
+    if (f) f.submit(); else location.href = '/login/';
+  };
+  (document.querySelector('main') || document.body).prepend(d);
+})();"""
 WAITING = """<!doctype html><meta charset="utf-8"><title>Hi Hi</title>
 <body style="background:#120c1f;color:#ece6f7;font:15px/1.6 monospace;display:grid;place-content:center;height:90vh">
 <h1 style="color:#ff5fa8;font-size:20px">Waiting for Loyd</h1>
 <p>The window comes back by itself once he is running.<br>If he is stopped, open Hi Hi and pick 7 (Start).</p>"""
 OFFLINE = """<!doctype html><meta charset="utf-8"><title>Hi Hi</title>
 <body style="background:#120c1f;color:#ece6f7;font:15px/1.6 monospace;display:grid;place-content:center;height:90vh">
-<h1 style="color:#ff5fa8;font-size:20px">Can't reach Hi Hi</h1>
+<h1 style="color:#ff5fa8;font-size:20px">Can't reach WHAT</h1>
 <p>Check this computer is online. The page comes back by itself.</p>"""
 
 
@@ -57,6 +94,39 @@ def origin(url):
 def local(url):
     u = urlsplit(url or "")
     return u.scheme == "http" and u.hostname == "127.0.0.1"
+
+
+def site_of(host):
+    """example.com for www.example.com. A guess, right for the calendars a person types here."""
+    return ".".join((host or "").split(".")[-2:])
+
+
+def on_site(url, sites):
+    u = urlsplit(url or "")
+    host = u.hostname or ""
+    return u.scheme == "https" and any(host == s or host.endswith("." + s) for s in sites)
+
+
+def schedule_address(pick, hihi):
+    """(address, sites) for a schedule pick, or None for one that makes no sense (any more)."""
+    src = pick.get("src") if isinstance(pick, dict) else None
+    for key, _name, _what, where, sites in SCHEDULES:
+        if key == src:
+            return (hihi + where, ()) if where.startswith("/") else (where, sites)
+    url = pick.get("url") if src == "other" and isinstance(pick.get("url"), str) else ""
+    u = urlsplit(url)
+    if u.scheme == "https" and u.hostname and "." in u.hostname:
+        return url, (site_of(u.hostname),)
+    return None
+
+
+def typed_address(text):
+    """An https address from what was typed in Another calendar, or None."""
+    text = (text or "").strip()
+    if text and "://" not in text:
+        text = "https://" + text
+    u = urlsplit(text)
+    return text if u.scheme == "https" and u.hostname and "." in u.hostname and " " not in text else None
 
 
 def server():
@@ -175,6 +245,17 @@ BAR_CSS = b"""
 #media scale trough { background: #3a2f5e; border-color: #3a2f5e; }
 #media scale highlight { background: #ff5fa8; border-color: #ff5fa8; }
 """
+PICK_CSS = b"""
+#pick { background: #120c1f; }
+#pick label { color: #ece6f7; }
+#pick label.title { color: #ff5fa8; font-size: 20px; font-weight: bold; }
+#pick label.dim { color: #9d93b8; }
+#pick label.warn { color: #ffb86b; }
+#pick button.choice { background: #1a1230; border: 1px solid #2e2450; box-shadow: none; padding: 10px 14px; }
+#pick button.choice:hover, #pick button.choice.chosen { border-color: #ff5fa8; }
+#pick entry { background: #1a1230; color: #ece6f7; border-color: #2e2450; }
+#pick button.go { background: #ff5fa8; color: #120c1f; border: 0; box-shadow: none; font-weight: bold; }
+"""
 
 
 class Bar(Gtk.Box):
@@ -273,10 +354,13 @@ class App(Gtk.Application):
     def __init__(self, url):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.url, self.home = url, url.split("#")[0]
-        self.win = self.view = self.ideas = self.stack = self.back = None
+        self.win = self.view = self.ideas = self.sched = self.stack = self.schedule = self.back = None
         self.hihi = server()
+        self.state = self.load_state()
         self.retry = {}                     # view -> the timer waiting to bring it back
         self.lost = {}                      # view -> the address to bring back
+        self.came = {}                      # view -> the path it showed last, to see a sign-in finish
+        self.sched_home, self.sched_sites, self.sched_started = None, (), False
 
     # A second click on the icon lands in the window that is already open, with a fresh code
     # it needs only if that window has been signed out meanwhile.
@@ -315,11 +399,18 @@ class App(Gtk.Application):
         if size["max"]:
             self.win.maximize()
         self.view = self.make_view(WebKit.WebContext.new_ephemeral())
-        self.ideas = self.make_view(self.kept_context())
-        self.ideas.connect("load-changed", self.on_loaded)
+        kept = self.kept_context()
+        self.ideas = self.make_view(kept)
+        self.sched = self.make_view(kept)               # the same sign-ins as Ideas, so Hi Hi asks once
+        for v in (self.ideas, self.sched):
+            v.connect("load-changed", self.on_loaded)
+        self.schedule = Gtk.Stack()                     # the picker, then the calendar's page
+        self.schedule.add_named(self.make_picker(), "pick")
+        self.schedule.add_named(self.sched, "page")
         self.stack = Gtk.Stack()
         self.stack.add_titled(self.view, "loyd", "Loyd")
         self.stack.add_titled(self.ideas, "ideas", "Ideas")
+        self.stack.add_titled(self.schedule, "schedule", "Schedule")
         self.bar = Bar()
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.pack_start(self.stack, True, True, 0)
@@ -332,8 +423,13 @@ class App(Gtk.Application):
         self.back = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.BUTTON)
         self.back.set_tooltip_text("Back")
         self.back.set_no_show_all(True)
-        self.back.connect("clicked", lambda *_: self.ideas.go_back())
+        self.back.connect("clicked", lambda *_: self.go_back())
         bar.pack_start(self.back)
+        self.change = Gtk.Button(label="Change")
+        self.change.set_tooltip_text("Pick where your schedule comes from")
+        self.change.set_no_show_all(True)
+        self.change.connect("clicked", lambda *_: self.pick_schedule())
+        bar.pack_end(self.change)
         self.win.set_titlebar(bar)
         self.stack.connect("notify::visible-child", self.on_switch)
         self.win.connect("delete-event", self.on_close)
@@ -344,7 +440,8 @@ class App(Gtk.Application):
                                ("normal", ["<Ctrl>0"], lambda: self.zoom(0)),
                                ("loyd", ["<Ctrl>1"], lambda: self.stack.set_visible_child_name("loyd")),
                                ("ideas", ["<Ctrl>2"], lambda: self.stack.set_visible_child_name("ideas")),
-                               ("back", ["<Alt>Left"], lambda: self.shown().go_back()),
+                               ("schedule", ["<Ctrl>3"], lambda: self.stack.set_visible_child_name("schedule")),
+                               ("back", ["<Alt>Left"], self.go_back),
                                ("full", ["F11"], self.full),
                                ("music", ["<Ctrl>m"], self.bar.toggle)):
             a = Gio.SimpleAction.new(name, None)
@@ -380,57 +477,185 @@ class App(Gtk.Application):
                                                             WebKit.CookiePersistentStorage.SQLITE)
         return context
 
-    def shown(self):
-        return self.stack.get_visible_child()
+    # ── the Schedule tab ─────────────────────────────────────────────────────────────────
+    def make_picker(self):
+        css = Gtk.CssProvider()
+        css.load_from_data(PICK_CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, halign=Gtk.Align.CENTER,
+                      valign=Gtk.Align.CENTER, margin=24, width_request=min(460, self.size()["w"] - 48))
 
-    # Hi Hi is asked for nothing until its tab is first opened.
-    def on_switch(self, *_):
-        if self.shown() is self.ideas and not self.ideas.get_uri():
-            self.ideas.load_uri(self.hihi + IDEAS)
+        def text(words, *classes, markup=False):
+            label = Gtk.Label(xalign=0, wrap=True, max_width_chars=52)
+            (label.set_markup if markup else label.set_text)(words)
+            for c in classes:
+                label.get_style_context().add_class(c)
+            col.pack_start(label, False, False, 0)
+            return label
+        text("Where should your schedule come from?", "title")
+        text("Pick one. Change, at the top, brings you back here.", "dim")
+        self.choices = {}
+        chosen = (self.state.get("schedule") or {}).get("src") if isinstance(self.state.get("schedule"), dict) else None
+        for key, name, what, _where, _sites in SCHEDULES:
+            b = Gtk.Button()
+            b.get_style_context().add_class("choice")
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            top, under = Gtk.Label(xalign=0), Gtk.Label(label=what, xalign=0, wrap=True)
+            top.set_markup(f"<b>{GLib.markup_escape_text(name)}</b>")
+            under.get_style_context().add_class("dim")
+            inner.pack_start(top, False, False, 0)
+            inner.pack_start(under, False, False, 0)
+            b.add(inner)
+            b.connect("clicked", lambda _b, k=key: self.show_schedule({"src": k}))
+            self.choices[key] = b
+            col.pack_start(b, False, False, 0)
+        text("<b>Another calendar</b>: its web address (Fastmail, Nextcloud, Apple iCloud…)", markup=True).set_margin_top(6)
+        row = Gtk.Box(spacing=8)
+        self.other = Gtk.Entry(placeholder_text="https://", hexpand=True)
+        old = self.state.get("schedule")
+        if isinstance(old, dict) and old.get("src") == "other" and isinstance(old.get("url"), str):
+            self.other.set_text(old["url"])
+        self.other.connect("activate", self.on_other)
+        go = Gtk.Button(label="Show")
+        go.get_style_context().add_class("go")
+        go.connect("clicked", self.on_other)
+        row.pack_start(self.other, True, True, 0)
+        row.pack_start(go, False, False, 0)
+        col.pack_start(row, False, False, 0)
+        self.other_note = text("", "warn")
+        text("You sign in on the calendar's own page once and the window remembers it, as the Ideas tab does.", "dim")
+        self.mark_chosen(chosen)
+        scroll = Gtk.ScrolledWindow(name="pick", hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.add(col)
+        return scroll
+
+    def mark_chosen(self, key):
+        for k, b in self.choices.items():
+            (b.get_style_context().add_class if k == key else b.get_style_context().remove_class)("chosen")
+
+    def on_other(self, *_):
+        url = typed_address(self.other.get_text())
+        if not url:
+            self.other_note.set_text("Type a web address that starts with https://")
+            return
+        self.other_note.set_text("")
+        self.show_schedule({"src": "other", "url": url})
+
+    def show_schedule(self, pick):
+        got = schedule_address(pick, self.hihi)
+        if not got:
+            return self.pick_schedule()
+        self.sched_home, self.sched_sites = got
+        self.state["schedule"] = pick
+        self.save_state()
+        self.mark_chosen(pick.get("src"))
+        self.lost.pop(self.sched, None)
+        self.schedule.set_visible_child(self.sched)
+        self.sched.load_uri(self.sched_home)
         self.show_back()
-        self.shown().grab_focus()
+        self.sched.grab_focus()
+
+    def pick_schedule(self):
+        self.schedule.set_visible_child_name("pick")
+        self.show_back()
+
+    def page(self):
+        """The web page in front, or None while the schedule picker shows."""
+        shown = self.stack.get_visible_child()
+        if shown is self.schedule:
+            return self.sched if self.schedule.get_visible_child() is self.sched else None
+        return shown
+
+    # Hi Hi is asked for nothing until its tab is first opened, and the schedule the same.
+    def on_switch(self, *_):
+        if self.page() is self.ideas and not self.ideas.get_uri():
+            self.ideas.load_uri(self.hihi + IDEAS)
+        if self.stack.get_visible_child() is self.schedule and not self.sched_started:
+            self.sched_started = True
+            if schedule_address(self.state.get("schedule"), self.hihi):
+                self.show_schedule(self.state["schedule"])
+            else:
+                self.pick_schedule()
+        self.show_back()
+        page = self.page()
+        if page is not None:
+            page.grab_focus()
 
     def show_back(self):
         # Nothing to go back to from the sign-in page.
-        path = urlsplit(self.ideas.get_uri() or "").path
-        self.back.set_visible(self.shown() is self.ideas and self.ideas.can_go_back() and path != "/login/")
+        page = self.page()
+        path = urlsplit(page.get_uri() or "").path if page is not None else ""
+        self.back.set_visible(page is not None and page is not self.view and page.can_go_back() and path != "/login/")
+        self.change.set_visible(page is self.sched)
 
-    # Signed out, the board sends you to the admin's sign-in: use Hi Hi's own instead.
+    def go_back(self):
+        page = self.page()
+        if page is not None:
+            page.go_back()
+
+    def home_of(self, view):
+        if view is self.view:
+            return self.home
+        if view is self.sched and self.sched_home:
+            return self.sched_home
+        return self.hihi + IDEAS
+
+    # Signed out, the board sends you to the admin's sign-in: use Hi Hi's own instead, and come
+    # back to the page the tab is for once signed in.
     def on_loaded(self, view, event):
         if event != WebKit.LoadEvent.FINISHED:
             return
-        if urlsplit(view.get_uri() or "").path == "/admin/login/":
-            view.load_uri(f"{self.hihi}/login/?next={IDEAS}")
+        uri = view.get_uri() or ""
+        path, came = urlsplit(uri).path, self.came.get(view, "")
+        self.came[view] = path
+        if origin(uri) == origin(self.hihi):
+            want = urlsplit(self.home_of(view)).path
+            if path == "/admin/login/" or (path == "/login/" and "next=" not in urlsplit(uri).query):
+                view.load_uri(f"{self.hihi}/login/?next={want}")
+            elif came.startswith("/login/") and path in ("/", "/ai/") and want != path:
+                view.load_uri(self.hihi + want)
+            elif view is self.ideas and path == "/dash/":
+                view.evaluate_javascript(GLANCE_ONLY, -1, None, None, None, None, None)
         self.show_back()
 
     # keys
     def reload(self):
-        view = self.shown()
+        view = self.page()
+        if view is None:
+            return
         if view is self.view:
             view.load_uri(self.home)
         else:
-            view.load_uri(self.lost.pop(view, None) or view.get_uri() or self.hihi + IDEAS)
+            view.load_uri(self.lost.pop(view, None) or view.get_uri() or self.home_of(view))
 
     def zoom(self, by):
-        view = self.shown()
-        view.set_zoom_level(min(2.5, max(0.6, view.get_zoom_level() + by)) if by else 1.0)
+        view = self.page()
+        if view is not None:
+            view.set_zoom_level(min(2.5, max(0.6, view.get_zoom_level() + by)) if by else 1.0)
 
     def full(self):
         state = self.win.get_window().get_state()
         (self.win.unfullscreen if state & Gdk.WindowState.FULLSCREEN else self.win.fullscreen)()
 
-    # Only Hi Hi's own pages are shown here. Any other link opens in your browser.
+    # Only the tab's own pages are shown in it. Any other link opens in your browser.
+    def ours(self, view, url):
+        if view is self.view:
+            return origin(url) == origin(self.home)
+        if view is self.sched and self.sched_sites:
+            return on_site(url, self.sched_sites)
+        return origin(url) == origin(self.hihi)
+
     def on_policy(self, view, decision, kind):
         if kind == WebKit.PolicyDecisionType.RESPONSE:
             return False
         action = decision.get_navigation_action()
         url = action.get_request().get_uri()
-        ours = self.home if view is self.view else self.hihi
         if kind == WebKit.PolicyDecisionType.NAVIGATION_ACTION:
-            if origin(url) == origin(ours) or url == "about:blank":
+            if self.ours(view, url) or url == "about:blank":
                 return False
-            # A video inside an idea's page loads here too. Only what you click goes to the browser.
-            if view is self.ideas and not action.is_user_gesture() and urlsplit(url or "").scheme == "https":
+            # A video inside an idea's page, or a sign-in's own hops, load here too. Only what
+            # you click goes to the browser.
+            if view is not self.view and not action.is_user_gesture() and urlsplit(url or "").scheme == "https":
                 return False
         decision.ignore()
         if urlsplit(url or "").scheme == "https":
@@ -457,14 +682,15 @@ class App(Gtk.Application):
         return True
 
     def wait(self, view, url):
-        home = self.home if view is self.view else self.hihi + IDEAS
-        self.lost[view] = self.home if view is self.view else url or home
-        view.load_alternate_html(WAITING if view is self.view else OFFLINE, home, home)
+        home = self.home_of(view)
+        self.lost[view] = home if view is self.view else url or home
+        what = "Hi Hi" if origin(home) == origin(self.hihi) else "your calendar"
+        view.load_alternate_html(WAITING if view is self.view else OFFLINE.replace("WHAT", what), home, home)
         if not self.retry.get(view):
             self.retry[view] = GLib.timeout_add_seconds(2, self.knock, view)
 
     def knock(self, view):
-        u = urlsplit(self.home if view is self.view else self.hihi)
+        u = urlsplit(self.home_of(view))
         try:
             Gio.SocketClient(timeout=1).connect_to_host(u.hostname, u.port or (443 if u.scheme == "https" else 80),
                                                         None).close()
@@ -476,29 +702,40 @@ class App(Gtk.Application):
             view.load_uri(url)
         return False
 
-    # the window's size, kept for next time
+    # the window's size and the schedule pick, kept for next time
     @staticmethod
-    def size():
-        out = {"w": 1280, "h": 820, "max": False}
+    def load_state():
         try:
             with open(STATE) as f:
                 got = json.load(f)
+            return got if isinstance(got, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def size(self):
+        out = {"w": 1280, "h": 820, "max": False}
+        got = self.state
+        try:
             out.update(w=min(8000, max(360, int(got["w"]))), h=min(8000, max(300, int(got["h"]))), max=got["max"] is True)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError):
             pass
         return out
+
+    def save_state(self):
+        try:
+            os.makedirs(os.path.dirname(STATE), exist_ok=True)
+            with open(STATE, "w") as f:
+                json.dump(self.state, f)
+        except OSError:
+            pass
 
     def on_close(self, win, _event):
         w, h = win.get_size()
         if win.is_maximized():                          # keep the size it goes back to
             old = self.size()
             w, h = old["w"], old["h"]
-        try:
-            os.makedirs(os.path.dirname(STATE), exist_ok=True)
-            with open(STATE, "w") as f:
-                json.dump({"w": w, "h": h, "max": win.is_maximized()}, f)
-        except OSError:
-            pass
+        self.state.update(w=w, h=h, max=win.is_maximized())
+        self.save_state()
         return False
 
 

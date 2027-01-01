@@ -8,6 +8,14 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called My Hi Hi; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.20: **invite someone to a room by text.** On a board you made, People, Invite by text makes a link
+that works once, for a week, and opens the phone's share sheet. Add your Hi Hi's Tailscale share link
+once (Tailscale admin page, Machines, your Hi Hi, Share, a reusable link) and the text carries both:
+first join my Hi Hi with Tailscale, then open this. The friend's browser shows Open in My Hi Hi (or Get
+My Hi Hi), their app asks only for a name, makes keys and sends a proof bound to the link's secret;
+your phone checks that proof on its next sync and lets them in, shown as "checked by your invite".
+The server keeps only a hash of the pairing part, never the secret. Self-hosted only: nothing goes
+through hihilabs.xyz.
 0.19: **the app's own screens in your theme.** Locked boards, rooms, sharing and New idea take the
 colours of the theme picked in the window (Theme button), and follow it as it changes, Match included.
 In a room, who wrote reads in the accent (you in the second one), when in grey, links in the link

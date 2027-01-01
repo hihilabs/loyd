@@ -22,6 +22,9 @@ import java.util.List;
 public class BoardsActivity extends Screen {
     private static final String LIST = "list", BOARD = "board";
     static final String ROOM = "room", NEW_ROOM = "new_room";
+    // A texted invite, opened from its link: the Hi Hi, the invite, its secret, the inviter's fingerprint.
+    static final String JOIN_SERVER = "join_u", JOIN_ID = "join_j", JOIN_SECRET = "join_k", JOIN_FP = "join_f";
+    private String[] join;
     private String at = LIST, board;
     // Opened from a project's front page: its room, or a room to make. Used once, on the first screen.
     private String roomBoard, place, project, projectName;
@@ -37,8 +40,12 @@ public class BoardsActivity extends Screen {
         project = in.getStringExtra(MainActivity.ID);
         projectName = in.getStringExtra(MainActivity.NAME);
         if (place == null || project == null) newRoom = false;
+        if (in.getStringExtra(JOIN_ID) != null)
+            join = new String[]{in.getStringExtra(JOIN_SERVER), in.getStringExtra(JOIN_ID), in.getStringExtra(JOIN_SECRET),
+                    in.getStringExtra(JOIN_FP)};
         page("Locked boards");
-        start();
+        if (join != null) joinScreen();
+        else start();
     }
 
     /** The first screen once the boards are open: a project's room if one was asked for, else the list. */
@@ -107,6 +114,78 @@ public class BoardsActivity extends Screen {
             else startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     .putExtra(MainActivity.PAIR_BOARDS, true).putExtra(MainActivity.PLACE, place)
                     .putExtra(MainActivity.ID, project).putExtra(MainActivity.NAME, projectName));
+        });
+    }
+
+    /** Someone texted an invite: the friend says what to call them, and the link does the rest. */
+    private void joinScreen() {
+        String[] j = join;
+        join = null;
+        at = BOARD;
+        String host = Uri.parse(j[0]).getHost();
+        page("You're invited");
+        say("Someone on " + host + " invited you to a locked board: notes sealed on each phone, so not even "
+                + "their Hi Hi can read them. Boards you have anywhere else stay as they are.", 15);
+        EditText name = field("What should they call you?", InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        button("Join", () -> {
+            String n = name.getText().toString().trim();
+            if (n.isEmpty()) {
+                name.setError("A first name is enough.");
+                return;
+            }
+            App.run(this, () -> {
+                Locked l = App.joinInvite(this, j[0], j[1], j[2], j[3], n, Build.MODEL);
+                cur = l;
+                return l.ready() ? null : l.newKeys(false);
+            }, code -> {
+                if (code != null) codeScreen(code);         // a first board server: keys, shown once
+                else sync(this::list);
+            });
+        });
+        button("Not now", this::list);
+    }
+
+    /** Invite someone by text: a one-time link, and your Hi Hi's Tailscale share link so they can reach it. */
+    private void inviteScreen(Locked.Board b) {
+        at = BOARD;
+        android.content.SharedPreferences prefs = getSharedPreferences("invites", MODE_PRIVATE);
+        App.run(this, () -> new Object[]{locked().invites(b.id), locked().server()}, got -> {
+            @SuppressWarnings("unchecked") List<Locked.Invite> open = (List<Locked.Invite>) got[0];
+            String server = (String) got[1];
+            page("Invite to " + b.name);
+            say("You get a text to send: a link that works once, for a week. They tap it, install My Hi Hi if they "
+                    + "need to, and say their name. Your phone lets them in on its next sync; the link stands in "
+                    + "for comparing codes in person.", 15);
+            say("So their phone can reach your Hi Hi, add your Tailscale share link. Make it once: in Tailscale's "
+                    + "admin page, Machines, your Hi Hi's row, Share, then copy a reusable link.", 14);
+            EditText ts = field("Tailscale share link (optional)", InputType.TYPE_TEXT_VARIATION_URI);
+            ts.setText(prefs.getString("share:" + server, ""));
+            button("Make an invite and text it", () -> {
+                String share = ts.getText().toString().trim();
+                if (!share.isEmpty() && !share.startsWith("https://")) {
+                    ts.setError("That needs to be a link starting https://");
+                    return;
+                }
+                prefs.edit().putString("share:" + server, share).apply();
+                App.run(this, () -> locked().invite(b.id), link -> {
+                    String text = "Join my room \"" + b.name + "\" on Loyd. It's sealed, so only the people on it can read it.\n"
+                            + (share.isEmpty() ? "" : "1. Get onto my Hi Hi with Tailscale: " + share + "\n2. ")
+                            + "Open this on your phone: " + link + "\nThe link works once, for a week.";
+                    startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, text), "Send the invite"));
+                    inviteScreen(b);
+                });
+            });
+            if (!open.isEmpty()) say("Open invites", 14);
+            for (Locked.Invite v : open) {
+                say((v.bad ? "Someone used this one with keys that didn't come with your link. They were not let in."
+                        : v.used ? "Used: they get in on your next sync" : "Not used yet") + " · until " + v.expires.replaceFirst("T.*", ""), 14);
+                actions("Take back", (Runnable) () -> App.run(this, () -> {
+                    locked().takeBack(b.id, v.id);
+                    return true;
+                }, ok -> inviteScreen(b)));
+            }
+            button("Back", () -> members(b));
         });
     }
 
@@ -242,19 +321,23 @@ public class BoardsActivity extends Screen {
         App.run(this, () -> {
             List<Locked.Board> boards = new java.util.ArrayList<>();
             int waiting = 0, servers = 0;
+            boolean joining = false;
             for (Locked l : App.all(this)) {
+                joining |= l.joining();
                 if (!l.ready()) continue;
                 servers++;
                 boards.addAll(l.boards());
                 waiting += l.waiting();
             }
             java.util.Collections.sort(boards, (a, b) -> a.name.compareToIgnoreCase(b.name));
-            return new Object[]{boards, waiting, servers};
+            return new Object[]{boards, waiting, servers, joining};
         }, got -> {
             @SuppressWarnings("unchecked") List<Locked.Board> boards = (List<Locked.Board>) got[0];
             boolean several = (int) got[2] > 1;
             page("Locked boards");
             if ((int) got[1] > 0) say(got[1] + " waiting to be sent", 14);
+            if ((boolean) got[3]) say("You're waiting to be let in to a board you were invited to. It shows up here once "
+                    + "the person who invited you has synced.", 14);
             if (boards.isEmpty()) say("No boards yet.", 15);
             for (Locked.Board b : boards) {
                 String where = several ? "  ·  " + Uri.parse(b.server).getHost().replaceFirst("\\..*", "") : "";
@@ -474,13 +557,19 @@ public class BoardsActivity extends Screen {
     private void members(Locked.Board b) {
         App.run(this, () -> {
             Locked l = locked();
-            return new Object[]{l.members(b.id), l.people()};
+            List<Locked.Person> members = l.members(b.id);
+            java.util.Set<Integer> invited = new java.util.HashSet<>();
+            for (Locked.Person p : members) if (l.byInvite(p.id)) invited.add(p.id);
+            return new Object[]{members, l.people(), invited};
         }, got -> {
             @SuppressWarnings("unchecked") List<Locked.Person> members = (List<Locked.Person>) got[0];
             @SuppressWarnings("unchecked") List<Locked.Person> everyone = (List<Locked.Person>) got[1];
+            @SuppressWarnings("unchecked") java.util.Set<Integer> invited = (java.util.Set<Integer>) got[2];
             page("On " + b.name);
+            if (b.mine) button("Invite by text", () -> inviteScreen(b));
             for (Locked.Person p : members) {
-                say(p.name + (p.id == b.owner ? " (made it)" : "") + (p.verified || p.name.equals("You") ? "" : " · not checked"), 16);
+                say(p.name + (p.id == b.owner ? " (made it)" : "") + (p.name.equals("You") ? ""
+                        : !p.verified ? " · not checked" : invited.contains(p.id) ? " · checked by your invite" : ""), 16);
                 if (!p.verified && !p.name.equals("You") && p.fingerprint != null) button("Check " + p.name, () -> verify(p));
                 if (b.mine && p.id != b.owner)
                     button("Remove " + p.name, () -> confirm("Remove " + p.name + "? They keep what they already saw.",

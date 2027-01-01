@@ -30,6 +30,8 @@ MAX_ITEM = 256 * 1024
 MAX_OWNER_TOTAL = 200 * 1024 * 1024
 MAX_BOARDS = 50
 MAX_TOKENS = 10
+MAX_INVITES = 20                 # open invites on one board
+INVITE_DAYS = 7
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_MINUTES = 15
 
@@ -138,7 +140,9 @@ def _allowed(login):
 def pair(body, headers):
     label = str(body.get("label") or "Phone").strip()[:60]
     code = "".join(c for c in str(body.get("code") or "").upper() if c.isalnum())
-    if code:
+    if body.get("invite"):
+        pid = _accept(body)
+    elif code:
         row = _one("SELECT * FROM board_pairings WHERE digest=?", (_digest(code),))
         if row is None or row["expires"] < time.time():
             raise Refused("that code is wrong or has expired", 403)
@@ -160,6 +164,75 @@ def pair(body, headers):
     _q("DELETE FROM board_tokens WHERE person=? AND id NOT IN (SELECT id FROM board_tokens WHERE person=? "
        "ORDER BY created DESC, id DESC LIMIT ?)", (pid, pid, MAX_TOKENS), write=True)
     return {"token": raw, "user": pid, "name": _name(pid)}
+
+
+def _accept(body):
+    """A texted invite, used once: a new person on this Hi Hi, named by themselves. Being let in to the
+    board still waits on the maker's phone checking their proof (invite_proof)."""
+    iid = _uuid(body.get("invite"), "invite")
+    auth = str(body.get("auth") or "")
+    if not re.fullmatch(r"[0-9a-f]{64}", auth):
+        raise Refused("that invite link is broken", 403)
+    name = " ".join(str(body.get("name") or "").split())[:60]
+    if not name:
+        raise Refused("say what they should call you", 400)
+
+    def go(con):
+        row = con.execute("SELECT * FROM board_invites WHERE id=? AND digest=?", (iid, _digest(auth))).fetchone()
+        if row is None or row["expires"] < time.time():
+            raise Refused("that invite is wrong or has expired: ask for a new one", 403)
+        if row["person"] is not None:
+            raise Refused("that invite has been used: ask for a new one", 403)
+        con.execute("INSERT INTO board_people (login, name, created) VALUES (?,?,?)",
+                    ("invite:" + iid, name, time.time()))
+        pid = con.execute("SELECT id FROM board_people WHERE login=?", ("invite:" + iid,)).fetchone()[0]
+        con.execute("UPDATE board_invites SET person=? WHERE id=?", (pid, iid))
+        return pid
+    return _tx(go)
+
+
+def invites_(me, pk, data, method):
+    """The maker's open invites to a board: make one (a hash of its pairing part), or list them."""
+    b = _board(me, pk)
+    if b["owner"] != me:
+        raise Refused("only the person who made the board invites people", 403)
+    if method == "POST":
+        iid = _uuid(data.get("id"), "id")
+        digest = str(data.get("digest") or "")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise Refused("digest is missing")
+
+        def go(con):
+            con.execute("DELETE FROM board_invites WHERE expires<?", (time.time(),))
+            n = con.execute("SELECT COUNT(*) FROM board_invites WHERE board=?", (b["id"],)).fetchone()[0]
+            if n >= MAX_INVITES:
+                raise Refused("that's a lot of open invites: take some back first", 413)
+            con.execute("INSERT INTO board_invites (id, board, inviter, digest, expires, created) VALUES (?,?,?,?,?,?)",
+                        (iid, b["id"], me, digest, time.time() + INVITE_DAYS * 86400, time.time()))
+        _tx(go)
+    rows = _q("SELECT * FROM board_invites WHERE board=? AND expires>=? ORDER BY created", (b["id"], time.time()))
+    return {"invites": [{"id": r["id"], "user": r["person"], "proof": r["proof"], "expires": _iso(r["expires"])}
+                        for r in rows]}
+
+
+def invite_(me, pk, iid, method):
+    """Take an invite back (the maker), or it is done."""
+    b = _board(me, pk)
+    if b["owner"] != me:
+        raise Refused("only the person who made the board invites people", 403)
+    _q("DELETE FROM board_invites WHERE board=? AND id=?", (b["id"], _uuid(iid, "invite")), write=True)
+    return {"ok": True}
+
+
+def invite_proof(me, data, _q_):
+    """The invited phone's proof that its keys came with the link: checked by the maker's phone only."""
+    iid = _uuid(data.get("id"), "id")
+    proof = _b64(data.get("proof"), "proof", size=None, most=100)
+    row = _one("SELECT * FROM board_invites WHERE id=?", (iid,))
+    if row is None or row["person"] != me:
+        raise Refused("no such invite", 404)
+    _q("UPDATE board_invites SET proof=? WHERE id=?", (proof, iid), write=True)
+    return {"ok": True}
 
 
 def who(headers):
@@ -490,6 +563,9 @@ ROUTES = [
     (rf"boards/{_ID}", ("DELETE",), lambda me, m, d, q, how: board_(me, m[0], how)),
     (rf"boards/{_ID}/members", ("GET", "POST"), lambda me, m, d, q, how: members_(me, m[0], d, how)),
     (rf"boards/{_ID}/members/(\d+)", ("DELETE",), lambda me, m, d, q, how: member_(me, m[0], int(m[1]))),
+    (rf"boards/{_ID}/invites", ("GET", "POST"), lambda me, m, d, q, how: invites_(me, m[0], d, how)),
+    (rf"boards/{_ID}/invites/{_ID}", ("DELETE",), lambda me, m, d, q, how: invite_(me, m[0], m[1], how)),
+    (r"invite/proof", ("POST",), lambda me, m, d, q, how: invite_proof(me, d, q)),
     (rf"boards/{_ID}/keys", ("GET", "POST"), lambda me, m, d, q, how: keys_(me, m[0], d, how)),
     (rf"boards/{_ID}/items", ("GET", "POST"), lambda me, m, d, q, how: items_(me, m[0], d, how, q)),
     (rf"boards/{_ID}/items/{_ID}", ("PUT", "DELETE"), lambda me, m, d, q, how: item_(me, m[0], m[1], d, how)),

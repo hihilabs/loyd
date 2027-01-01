@@ -1,5 +1,6 @@
 // Lets the phone install Hi Hi, and says so plainly when the computer can't be reached.
-// Nothing is kept for later: the page and your projects always come from your own computer.
+// The worker keeps nothing for later: the page always comes from your own computer. (The page
+// itself keeps a last-known copy of each project you open, per person, in localStorage: app.js SNAP.)
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 const AWAY = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="5"><title>Hi Hi</title>

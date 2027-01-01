@@ -21,7 +21,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHIPPED = {1: "852ced4f21baf0e1", 2: "721a37f0af4094aa",   # first 16 hex of each step's SQL, as shipped
            3: "e56ab4dfe9dde133",                     # the weekly report (myweek.py)
            4: "b053d6c464ed5729",                     # project rooms (rooms.py)
-           5: "54d92f42c499f3f7"}                     # notes on a task
+           5: "54d92f42c499f3f7",                     # notes on a task
+           6: "6f3a456a0c560bfd"}                     # invites to a locked board (boards.py)
 
 
 def fingerprint(n):
@@ -331,11 +332,12 @@ def hihi_update(tmp_path, exec_says, run_says):
     (stack / "data" / "brain.db").write_bytes(b"x")
     src = open(os.path.join(ROOT, "deploy", "desktop", "hihi")).read()
     funcs = "\n".join(re.search(rf"^{f}\(\) \{{.*?^\}}", src, re.M | re.S).group(0)
-                      for f in ("dc", "dq", "backup_brain", "get_update", "update_loyd"))
+                      for f in ("dc", "dq", "backup_brain", "get_update", "stale_self", "update_loyd"))
     script = (f'STACK={stack}; LOYD_DIR={tmp_path}; DOCKER=(docker)\n'
               'ok() { echo "OK $*"; }; bad() { echo "BAD $*"; }; warn() { :; }; say() { :; }\n'
               'git() { echo PULLED; }; gpu_refresh() { :; }; warm_up() { :; }; refresh_app() { :; }\n'
-              f'{funcs}\nupdate_loyd; echo "code=$?"\n')
+              f'{funcs}\nupdate_branch() {{ git pull; }}   # its own tests are in test_standalone_tuning\n'
+              'update_loyd; echo "code=$?"\n')
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                          env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}",
                               "FAKE_EXEC": exec_says, "FAKE_RUN": run_says}).stdout

@@ -79,3 +79,63 @@ def test_bad_requests_are_answered_plainly(server, owner):
 def test_the_tables_come_from_the_memory_file_steps():
     import brainfile
     assert "board_items" in brainfile.STEPS[1][0] and boards.MAX_ITEM == 256 * 1024   # step 2
+
+
+BOARD = "6f1c1f7e-8a3e-4b6e-9a3c-1d2e3f4a5b6c"
+INVITE = "0b7e3c52-1f0a-4d7e-9c3b-5a6e7f8091a2"
+
+
+def _maker(server, owner):
+    """A paired person who made a board (written straight in: keys and sealed names are the app's business)."""
+    import hashlib
+    import time
+    code = owner.post("/api/boards/code")[1]["code"]
+    got = call(server, "POST", "pair", {"code": code})[1]
+    boards._q("INSERT INTO locked_boards (id, owner, name_data, created) VALUES (?,?,?,?)",
+              (BOARD, got["user"], "AAAA", time.time()), write=True)
+    boards._q("INSERT INTO board_members (board, person, created) VALUES (?,?,?)",
+              (BOARD, got["user"], time.time()), write=True)
+    auth = "ab" * 32
+    return {"Authorization": "Bearer " + got["token"]}, auth, hashlib.sha256(auth.encode()).hexdigest()
+
+
+def test_a_texted_invite_pairs_one_new_person_once(server, owner):
+    maker, auth, digest = _maker(server, owner)
+    assert call(server, "POST", f"boards/{BOARD}/invites", {"id": INVITE, "digest": digest}, maker)[0] == 200
+    st, said = call(server, "POST", "pair", {"invite": INVITE, "auth": "cd" * 32, "name": "Geoff"})
+    assert st == 403 and "wrong" in said["error"]
+    assert call(server, "POST", "pair", {"invite": INVITE, "auth": auth, "name": " "})[0] == 400
+    st, friend = call(server, "POST", "pair", {"invite": INVITE, "auth": auth, "name": "  Geoff  ", "label": "Pixel"})
+    assert st == 200 and friend["name"] == "Geoff" and friend["token"].startswith("hihilk_")
+    st, said = call(server, "POST", "pair", {"invite": INVITE, "auth": auth, "name": "Eve"})
+    assert st == 403 and "used" in said["error"]
+    rows = call(server, "GET", f"boards/{BOARD}/invites", headers=maker)[1]["invites"]
+    assert rows[0]["user"] == friend["user"] and rows[0]["proof"] is None
+    fa = {"Authorization": "Bearer " + friend["token"]}
+    assert call(server, "GET", f"boards/{BOARD}/items", headers=fa)[0] == 404        # not let in by pairing alone
+    assert call(server, "GET", f"boards/{BOARD}/invites", headers=fa)[0] == 404
+    assert call(server, "POST", "invite/proof", {"id": INVITE, "proof": "QUJD"}, maker)[0] == 404   # theirs only
+    assert call(server, "POST", "invite/proof", {"id": INVITE, "proof": "QUJD"}, fa)[0] == 200
+    assert call(server, "GET", f"boards/{BOARD}/invites", headers=maker)[1]["invites"][0]["proof"] == "QUJD"
+    assert call(server, "DELETE", f"boards/{BOARD}/invites/{INVITE}", headers=maker)[0] == 200
+    assert call(server, "GET", f"boards/{BOARD}/invites", headers=maker)[1]["invites"] == []
+
+
+def test_invites_expire_and_are_limited(server, owner, monkeypatch):
+    import uuid
+    maker, auth, digest = _maker(server, owner)
+    call(server, "POST", f"boards/{BOARD}/invites", {"id": INVITE, "digest": digest}, maker)
+    boards._q("UPDATE board_invites SET expires=1 WHERE id=?", (INVITE,), write=True)
+    st, said = call(server, "POST", "pair", {"invite": INVITE, "auth": auth, "name": "Geoff"})
+    assert st == 403 and "expired" in said["error"]
+    for i in range(boards.MAX_INVITES):
+        assert call(server, "POST", f"boards/{BOARD}/invites", {"id": str(uuid.uuid4()), "digest": f"{i:064x}"},
+                    maker)[0] == 200
+    assert call(server, "POST", f"boards/{BOARD}/invites", {"id": str(uuid.uuid4()), "digest": "f" * 64}, maker)[0] == 413
+
+
+def test_the_join_page_learns_which_app_to_offer_without_signing_in(server):
+    w = Window(server.server_port)
+    w.cookie = ""
+    st, got = w.ask("GET", "/api/app")
+    assert st == 200 and set(got) == {"app"}
