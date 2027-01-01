@@ -157,7 +157,9 @@ final class Phone {
         JSONArray out = new JSONArray();
         try (Cursor row = c.getContentResolver().query(range.build(), new String[]{Instances.TITLE, Instances.BEGIN,
                         Instances.END, Instances.ALL_DAY, Instances.EVENT_LOCATION, Instances.CALENDAR_DISPLAY_NAME},
-                Instances.VISIBLE + "=1 AND " + Instances.CALENDAR_DISPLAY_NAME + "!=?", new String[]{MINE},
+                // not the app's own calendars: Loyd's events, and the other place's (Site.events)
+                Instances.VISIBLE + "=1 AND " + Instances.CALENDAR_DISPLAY_NAME + "!=? AND "
+                        + Instances.OWNER_ACCOUNT + "!=?", new String[]{MINE, Site.ACCOUNT},
                 Instances.BEGIN + " ASC")) {
             while (row != null && row.moveToNext() && out.length() < 300) {
                 boolean allDay = row.getInt(3) == 1;
@@ -175,30 +177,36 @@ final class Phone {
 
     // ── Loyd's own events, shown in the phone's calendar app ──
 
-    private static Uri ours(Uri uri) {
+    private static Uri ours(Uri uri) { return ours(uri, MINE); }
+
+    /** A calendar provider address as the app's own local account, which may write its read-only calendars. */
+    static Uri ours(Uri uri, String account) {
         return uri.buildUpon().appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
-                .appendQueryParameter(Calendars.ACCOUNT_NAME, MINE)
+                .appendQueryParameter(Calendars.ACCOUNT_NAME, account)
                 .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL).build();
     }
 
-    private static long calendar(Context c) {
+    private static long calendar(Context c) { return calendar(c, MINE, "myhihi", MINE, 0xFFFF5FA8); }
+
+    /** The app's own calendar for an account, made the first time. Read-only in the phone's calendar app. */
+    static long calendar(Context c, String account, String name, String shown, int color) {
         try (Cursor row = c.getContentResolver().query(Calendars.CONTENT_URI, new String[]{Calendars._ID},
                 Calendars.ACCOUNT_NAME + "=? AND " + Calendars.ACCOUNT_TYPE + "=?",
-                new String[]{MINE, CalendarContract.ACCOUNT_TYPE_LOCAL}, null)) {
+                new String[]{account, CalendarContract.ACCOUNT_TYPE_LOCAL}, null)) {
             if (row != null && row.moveToFirst()) return row.getLong(0);
         }
         ContentValues v = new ContentValues();
-        v.put(Calendars.ACCOUNT_NAME, MINE);
+        v.put(Calendars.ACCOUNT_NAME, account);
         v.put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL);
-        v.put(Calendars.OWNER_ACCOUNT, MINE);
-        v.put(Calendars.NAME, "myhihi");
-        v.put(Calendars.CALENDAR_DISPLAY_NAME, MINE);
-        v.put(Calendars.CALENDAR_COLOR, 0xFFFF5FA8);
+        v.put(Calendars.OWNER_ACCOUNT, account);
+        v.put(Calendars.NAME, name);
+        v.put(Calendars.CALENDAR_DISPLAY_NAME, shown);
+        v.put(Calendars.CALENDAR_COLOR, color);
         v.put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_READ);
         v.put(Calendars.VISIBLE, 1);
         v.put(Calendars.SYNC_EVENTS, 1);
         v.put(Calendars.CALENDAR_TIME_ZONE, ZoneId.systemDefault().getId());
-        Uri made = c.getContentResolver().insert(ours(Calendars.CONTENT_URI), v);
+        Uri made = c.getContentResolver().insert(ours(Calendars.CONTENT_URI, account), v);
         return made == null ? -1 : ContentUris.parseId(made);
     }
 
