@@ -132,6 +132,8 @@ Shipped: `pocket` = local-only, read-only, `ops` + `netdiag` + notes, 19 tools, 
 It names no model on purpose: that waits for scores from small models.
 
 ## No-model mode (built 2026-12-05)
+Loyd can be used with no model at all: when no model is running, or the device cannot
+run one, every tool is still there to drive by hand.
 `loyd --no-model` (or `LOYD_NO_MODEL=1`) shows the tool menu as a numbered list
 (`nomodel.py`). A number, a tool name or a fragment that matches one tool runs it: it asks
 for each parameter, or takes them as `name=value` words. Any other text searches the

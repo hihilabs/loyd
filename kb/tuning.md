@@ -125,7 +125,7 @@ Scored on qwen4 (Basalt), same code before and after except the wording.
 
 ## Missing-arguments guard (rung 3, 2026-12-31)
 `tools.execute_tool` now refuses, before running anything, a call that leaves out an
-argument the tool's schema requires. Every tool and every caller (CLI, MCP, no-model)
+argument the tool's schema requires. Every tool and every caller (terminal, MCP server, the hand-driven menu)
 gets the same reply: it names every missing argument with its description, says nothing
 was run, and tells the model to call again or answer. Before this, kit tools answered
 with a terse `ERROR: netdiag.port.host: required` for the first one only, and some core
