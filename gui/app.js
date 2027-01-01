@@ -59,7 +59,7 @@ $('signin-form').addEventListener('submit', async e => {
   try { await signIn($('code').value); $('code').value = ''; await start(); }
   catch (x) { $('signin-err').textContent = x.message; }
 });
-$('signout').addEventListener('click', async () => { await api('logout', {}).catch(() => {}); location.replace('/'); });
+$('signout').addEventListener('click', async () => { snapClear(); await api('logout', {}).catch(() => {}); location.replace('/'); });
 
 // ── places and projects (left) ───────────────────────────────────────────────
 async function loadPlace(p, quiet = false) {
@@ -89,6 +89,7 @@ function hum(back) {
   if (cur && cur.project && !cur.busy && cur.infoAt && Date.now() - cur.infoAt > EVERY[(places.get(cur.place) || {}).kind]) refreshProject(cur, true);
   if (work && work.here && Date.now() - work.at > EVERY.hive) loadWork();
   if (cur && cur.shared && Date.now() - cur.heardAt > (back === true ? 20e3 : EVERY.hive)) hear(cur);
+  if (cur && cur.project && !cur.checking) drawSeen();             // "checked 2 min ago" keeps counting
 }
 setInterval(hum, 10e3);
 document.addEventListener('visibilitychange', () => hum(true));
@@ -122,8 +123,8 @@ function drawPlaces() {
       (!want || (x.name + ' ' + x.client).toLowerCase().includes(want)));
     const here = cur && cur.place === p.id;
     return el('div', { class: 'place' },
-      el('button', { type: 'button', class: 'place-head' + (here && !cur.project ? ' on' : ''), title: `Open a terminal on ${p.name}`,
-        onclick: () => { open(p.id); show('term'); } },
+      el('button', { type: 'button', class: 'place-head' + (here && !cur.project ? ' on' : ''), title: `${p.name}: what it has and Loyd there`,
+        onclick: () => { open(p.id); show('detail'); } },
         el('span', { class: 'dot ' + p.state }), p.name,
         el('span', { class: 'n' }, p.state === 'busy' ? '…' : p.state === 'up' && all.length ? String(shown.length) : '')),
       p.state === 'down' && el('div', { class: 'place-msg' }, p.error + ' ',
@@ -142,7 +143,7 @@ function drawTree(p, all, shown, here, want) {
     const kids = t.kids.get(x.id) || [], key = `${p.id}/${x.id}`, isOpen = !!want || unfolded.has(key), n = isOpen ? x : t.sum(x);
     const b = el('button', { type: 'button', title: x.client ? `${x.name} (${x.client})` : x.name,
       class: 'proj' + (here && cur.project === x.id ? ' on' : '') + (x.status !== 'active' ? ' quiet' : '') + (x.moved ? ' moved' : ''),
-      onclick: () => { open(p.id, x); show('term'); } },
+      onclick: () => { open(p.id, x); show('detail'); } },
       el('span', { class: 'nm' }, x.name),
       n.blocked > 0 && el('span', { class: 'ct blocked', title: `${n.blocked} blocked` }, '!' + n.blocked),
       n.open > 0 && el('span', { class: 'ct', title: `${n.open} open` }, String(n.open)));
@@ -224,6 +225,7 @@ function open(placeId, project = null, later = false) {
       cwd: (project && project.cwd) || '', past: [], at: 0, draft: '', chat: null, turns: [], keys: new Set(), info: null,
       screen: el('div', { class: 'screen', tabIndex: 0, role: 'log' }) };
     sessions.set(key, s);
+    if (project) { const k = snapGet(s); if (k) { s.info = k.info; s.room = k.room; s.seenAt = k.at; } }
     $('screens').append(s.screen);
     welcome(s, p);
     recall(s);
@@ -874,7 +876,7 @@ $('send').addEventListener('pointerdown', e => e.preventDefault());
 async function refreshProject(s, quiet = false) {
   if (s === cur && !quiet) drawDetail(s.info ? '' : 'Loading…');      // never the last tab's panel while this one loads
   const was = JSON.stringify([s.info, s.infoErr]);
-  s.infoAt = Date.now();
+  s.infoAt = Date.now(); s.checking = true;
   const no = s.infoNo = (s.infoNo || 0) + 1;                 // a slow answer never covers a newer one
   let info, bad = '';
   const room = api('room' + q({ place: s.place, id: s.project })).catch(() => null);   // its room, if it has one
@@ -882,11 +884,45 @@ async function refreshProject(s, quiet = false) {
   catch (x) { bad = x.message; }
   const r = await room;
   if (no !== s.infoNo) return;
-  if (info) s.info = info;
+  s.checking = false;
+  if (info) { s.info = info; s.seenAt = Date.now(); }
   if (r) s.room = r;
   s.infoErr = bad;
+  if (info) snapPut(s);
   if (!quiet || JSON.stringify([s.info, s.infoErr]) !== was || JSON.stringify(r) !== s.roomWas) { drawFront(s); if (s === cur) drawDetail(); }
   s.roomWas = JSON.stringify(r);
+  if (s === cur) drawSeen();
+}
+
+// What a project looked like last time, kept on this device, so its page opens at once (even
+// with its machine away) and says how old it is. Per person; signing out clears them.
+const SNAP = 'hihi-snap:', SNAPS = 60;
+const snapKey = s => `${SNAP}${me.user}:${s.key}`;
+function snapGet(s) {
+  try { const k = JSON.parse(localStorage.getItem(snapKey(s)) || 'null'); return k && k.info ? k : null; } catch { return null; }
+}
+function snapPut(s) {
+  try {
+    localStorage.setItem(snapKey(s), JSON.stringify({ at: s.seenAt, info: s.info, room: s.room || null }));
+    const all = Object.keys(localStorage).filter(k => k.startsWith(SNAP));
+    if (all.length > SNAPS) all.map(k => [k, (JSON.parse(localStorage.getItem(k) || '{}').at || 0)]).sort((a, b) => a[1] - b[1])
+      .slice(0, all.length - SNAPS).forEach(([k]) => localStorage.removeItem(k));
+  } catch { /* full, or storage is off: the page just loads as before */ }
+}
+function snapClear() { try { Object.keys(localStorage).filter(k => k.startsWith(SNAP)).forEach(k => localStorage.removeItem(k)); } catch { } }
+const since = ms => ago(new Date(ms).toISOString());
+// The line at the top of a project's page: how fresh it is, and a Refresh.
+function seenLine(s) {
+  const t = s.checking ? (s.seenAt ? `Last known state from ${since(s.seenAt)}. Checking…` : 'Checking…')
+    : s.infoErr ? (s.seenAt ? `Couldn't check: ${s.infoErr} Showing it as it was ${since(s.seenAt)}.` : s.infoErr)
+      : s.seenAt ? `Up to date, checked ${since(s.seenAt)}.` : '';
+  return el('p', { class: 'seen' + (s.infoErr && !s.checking ? ' err' : '') },
+    el('span', { id: 'seen-text' }, t), ' ',
+    el('button', { type: 'button', class: 'linkish', disabled: !!s.checking, onclick: () => { refreshProject(s); const pl = places.get(s.place); if (pl) loadPlace(pl, true); } }, 'Refresh'));
+}
+function drawSeen() {
+  const box = $('detail').querySelector('.seen');
+  if (box && cur && cur.project && $('detail').dataset.key === cur.key) box.replaceWith(seenLine(cur));
 }
 
 // ── a project's front page, at the top of its terminal ───────────────────────
@@ -936,7 +972,7 @@ function drawFront(s) {
       chip('Sum it up', `Sum up where ${i.name} stands in a few lines: what is done, what is open, what is in the way.`),
       !i.tasks.length && chip('Ideas for tasks', `Suggest three first tasks for ${i.name}, from what is written down about it. Don't add them yet, I'll pick.`),
       can.has('create_task') && el('button', { type: 'button', onclick: () => form('New task', [['title', 'What needs doing']], 'Save', v => write('create_task', v, v.title)) }, 'Add a task'),
-      phone.matches && el('button', { type: 'button', onclick: () => { drawDetail(); show('detail'); } }, 'Everything')),
+      phone.matches && el('button', { type: 'button', onclick: () => { drawDetail(); show('detail'); } }, 'Details')),
     el('p', { class: 'meta' }, 'Or type to ask Loyd anything about it. Type / for commands.'),
   ].filter(Boolean));
   if (sc.lastElementChild === f) sc.scrollTop = 0;          // nothing said yet: read it from the top
@@ -959,7 +995,7 @@ function roomBlock(s) {
   const unlink = me.operator && el('button', { type: 'button', class: 'linkish', onclick: async e => {
     const b = e.currentTarget;
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: the board stays, it just stops being this project\'s room'; return; }
-    try { await api('room', { place: s.place, id: String(s.project) }); s.room = { ...got, room: null }; drawFront(s); }
+    try { await api('room', { place: s.place, id: String(s.project) }); s.room = { ...got, room: null }; drawFront(s); if (s === cur) drawDetail(); }
     catch (x) { b.textContent = x.message; }
   } }, 'Unlink');
   return el('div', { class: 'room' },
@@ -972,7 +1008,7 @@ window.roomMade = async (place, id, board, name) => {
   const s = [...sessions.values()].find(x => x.place === place && String(x.project) === String(id));
   try {
     const r = await api('room', { place, id: String(id), board, name });
-    if (s) { s.room = { rooms: true, room: r.room }; drawFront(s); }
+    if (s) { s.room = { rooms: true, room: r.room }; drawFront(s); if (s === cur) drawDetail(); }
   } catch (x) { if (s) row(s, 'bad', `The room was made, but tying it to ${name} failed: ${x.message}`); }
 };
 // My Hi Hi's Locked boards wants to add this Hi Hi beside boards it has elsewhere: a one-time code,
@@ -981,7 +1017,7 @@ window.boardsCode = async () => {
   try { const c = await api('boards/code', {}); location.href = 'myhihi://boards?' + new URLSearchParams({ code: c.code }); }
   catch (x) { if (cur) row(cur, 'bad', `Couldn't pair Locked boards with this Hi Hi: ${x.message}`); }
 };
-window.openProject = (place, id, name) => { if (places.get(place)) { open(place, { id: Number(id) || id, name }); show('term'); } };
+window.openProject = (place, id, name) => { if (places.get(place)) { open(place, { id: Number(id) || id, name }); show('detail'); } };
 
 // One task: its box opens the task, so it shows what it is for and what can be done with it.
 function taskRow(s, t, can, short = false) {
@@ -1197,19 +1233,47 @@ function skyNear(w) {
 }
 
 const MARK = { todo: '[ ]', doing: '[>]', blocked: '[!]', done: '[x]' };
+// The way on from a page: to Loyd, or the shell, in this project's terminal.
+function goBar(s, p) {
+  const to = mode => { if (s !== cur) open(s.place, s.project ? { id: s.project, name: s.title } : null); if (mode && cur.mode !== mode) { cur.mode = mode; drawMode(); drawStatus(); } show('term'); if (!phone.matches) $('input').focus(); };
+  return el('div', { class: 'quick go-on' },
+    el('button', { type: 'button', class: 'go', onclick: () => to('loyd') }, 'Talk to Loyd'),
+    p.shell && !me.hosted && el('button', { type: 'button', onclick: () => to('sh') }, 'Shell'));
+}
+// Who else sees it, and what it runs on: the room, where its commands go, Loyd's model, your access.
+function resources(s, p) {
+  const line = (k, v) => v && el('p', { class: 'kv' }, el('span', { class: 'meta' }, k + ' '), v);
+  const i = s.info || {}, room = s.project && roomBlock(s);
+  const acts = p.acts && !/^this computer$/i.test(p.acts) ? ` (${p.acts})` : '';
+  const machine = { local: me.hosted ? 'your own private copy in Hi Hi.' : `this computer${acts}.`,
+    hive: 'Hi Hi. Loyd here reads it; the phone sees the same.',
+    node: p.shared ? `${p.name}, shared with you in Hi Hi. What you add, the people on it can see.` : `${p.name}, another Loyd you connected${acts}.` }[p.kind];
+  return [
+    s.project && !isWeek(s) && el('p', { class: 'meta label' }, 'Room'),
+    room || (s.project && !isWeek(s) && el('p', { class: 'meta' }, !s.room ? 'Not known yet.' : `${p.name} doesn't keep rooms.`)),
+    line('Kept on', machine),
+    s.project && s.cwd && line('Folder', s.cwd),
+    line('Loyd thinks with', me.hosted ? me.model : `${me.model}${me.gpu ? ' on ' + me.gpu : ''}, on this computer${p.kind === 'node' ? `, using ${p.name}'s tools` : ''}`),
+    line('You can', me.operator ? (me.changes ? 'change things here. Loyd asks before anything changes.' : 'look only. Changing things is off on this machine.') : 'look only. You are signed in read-only.'),
+    i.url && /^https:\/\//.test(i.url) && el('p', {}, el('a', { href: i.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Hi Hi')),
+  ].filter(Boolean);
+}
 function drawDetail(wait) {
   const s = cur, box = $('detail'), p = places.get(s.place), i = s.info;
   if (s.work && work && work.here) return drawWork(box);
   if (!s.project) {
     return box.replaceChildren(...[el('h2', {}, p.name),
       el('p', { class: 'desc' }, { local: me.hosted ? 'Your own projects.' : `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: p.shared ? 'Shared with you in Hi Hi. What you add here, the people on it can see.' : 'Another Loyd you connected.' }[p.kind]),
+      goBar(s, p),
       el('div', { class: 'quick' },
         p.glance && p.glance.length > 0 && el('button', { type: 'button', onclick: () => { show('term'); check(); } }, 'Check this machine'),
         p.kind === 'local' && me.operator && el('button', { type: 'button', onclick: () => form('New project', [['name', 'Name']], 'Create', v => addProject(v.name)) }, 'New project'),
         p.kind === 'node' && me.operator && el('button', { type: 'button', onclick: () => forget(p) }, 'Disconnect')),
+      el('h3', {}, 'Sharing and resources'), ...resources(s, p),
     ].filter(Boolean));
   }
-  if (!i) return box.replaceChildren(el('h2', {}, s.title), el('p', { class: s.infoErr ? 'err' : 'desc' }, s.infoErr || wait || ''));
+  if (!i) return box.replaceChildren(el('h2', {}, s.title), goBar(s, p), el('p', { class: s.infoErr ? 'err' : 'desc' }, s.infoErr || wait || ''),
+    s.infoErr && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: () => refreshProject(s) }, 'Try again')));
   const can = new Set(i.can), left = i.tasks.filter(t => t.status !== 'done'), done = i.tasks.length - left.length;
   const card = (title, meta, text, more) => {
     const d = el('details', { class: 'card' }, el('summary', {}, title), el('p', { class: 'meta' }, meta), el('p', {}, text));
@@ -1222,13 +1286,17 @@ function drawDetail(wait) {
   const head = (t, tool, fields, make) => el('h3', {}, t, can.has(tool) && el('button', { type: 'button', onclick: () =>
     form(t.replace(/s$/, '').replace(/^/, 'Add to ').replace(/^Add to (\w+)$/, (_, w) => ({ Task: 'New task', Note: 'New note', Memory: 'Something to remember' }[w] || w)), fields, 'Save', make) }, 'Add'));
   const top = box.dataset.key === s.key ? box.scrollTop : 0;
+  const n = st => left.filter(t => t.status === st).length, h = i.handoffs[0];
+  const tally = [left.length && `${left.length} open`, n('doing') && `${n('doing')} doing`, n('blocked') && `${n('blocked')} blocked`,
+    done && `${done} done`].filter(Boolean).join(' · ') || 'no tasks yet';
   box.replaceChildren(...[
-    el('h2', {}, i.name), el('p', { class: 'meta' }, `${p.name} · ${i.status}`),
+    el('h2', {}, i.name), el('p', { class: 'meta' }, `${p.name} · ${i.status} · ${tally}`),
+    seenLine(s),
+    goBar(s, p),
     i.description && el('p', { class: 'desc' }, i.description),
+    h && el('p', { class: 'stands' }, el('span', { class: 'meta' }, `Where it stands, ${h.agent} ${h.date}: `), h.next || h.title),
     isWeek(s) && el('h3', {}, 'This week'), isWeek(s) && weekBlock(s, false),
     isWeek(s) && el('h3', {}, 'Outside'), isWeek(s) && skyBlock(),
-    i.url && /^https:\/\//.test(i.url) && el('p', {}, el('a', { href: i.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Hi Hi')),
-    s.infoErr && el('p', { class: 'err' }, s.infoErr),
     ...i.stops.map(x => el('div', { class: 'stop' }, el('b', {}, x.title), el('p', {}, x.text))),
     head('Tasks', 'create_task', [['title', 'What needs doing']], v => write('create_task', v, v.title)),
     ...left.map(t => taskRow(s, t, can)),
@@ -1241,6 +1309,7 @@ function drawDetail(wait) {
     !i.notes.length && el('p', { class: 'meta' }, 'No notes.'),
     i.handoffs.length > 0 && el('h3', {}, 'Where it stands'), ...i.handoffs.map(h => card(h.title, `${h.agent} ${h.date}`, h.next ? 'Next: ' + h.next : 'No next step written.')),
     i.gaps.length > 0 && el('h3', {}, 'Waiting on a person'), ...i.gaps.map(g => el('p', { class: 'card' }, g)),
+    el('h3', {}, 'Sharing and resources'), ...resources(s, p),
   ].filter(Boolean));
   box.dataset.key = s.key; box.scrollTop = top;
 }
@@ -1579,23 +1648,29 @@ function showTheme() {
 $('show-theme').addEventListener('click', () => showTheme());
 
 // ── phone screens ────────────────────────────────────────────────────────────
-// On a phone each screen is a step back: the arrow at the top and Android's Back go to the
-// screen before, and from Terminal or Details back to Projects, never out of the app by surprise.
+// On a phone the screens go one way: Projects, then a project's Details, then its Terminal.
+// The arrow at the top and Android's Back step back the same way (Terminal to Details to
+// Projects), and never out of the app by surprise. Each step deeper is one history entry.
+const DEPTH = { side: 0, detail: 1, term: 2 };
+const backTo = view => view === 'term' ? 'detail' : 'side';
 function show(view, back = false) {
   const was = document.body.dataset.view;
   document.body.dataset.view = view;
   $('back').hidden = view === 'side';
+  const to = backTo(view), label = to === 'detail' && cur ? `Back to ${cur.title}` : 'Back to projects';
+  $('back').setAttribute('aria-label', label); $('back').title = label;
   if (view === 'term') grow();
+  if (view === 'detail' && cur && cur.project) drawSeen();
   if (!back && phone.matches && was !== view) {
-    if (view === 'side') {               // back to the bottom of the steps, so the next Back leaves the app
-      if (history.state && history.state.view && history.state.view !== 'side') history.back();
-      else history.replaceState({ view }, '');
-    } else if (history.state && history.state.view && history.state.view !== 'side') history.replaceState({ view }, '');
-    else history.pushState({ view }, '');
+    const st = history.state && history.state.view ? history.state : { view: 'side', n: 0 }, n = st.n || 0;
+    if (DEPTH[view] > DEPTH[st.view]) history.pushState({ view, n: n + 1 }, '');
+    else if (view === 'side') { if (n > 0) history.go(-n); else history.replaceState({ view, n: 0 }, ''); }
+    else if (DEPTH[view] < DEPTH[st.view] && n >= 2) history.back();     // Details is the entry under Terminal
+    else history.replaceState({ view, n }, '');
   }
 }
 for (const b of $('views').children) b.addEventListener('click', () => show(b.dataset.view));
-$('back').addEventListener('click', () => { input.blur(); show('side'); });
+$('back').addEventListener('click', () => { input.blur(); show(backTo(document.body.dataset.view)); });
 addEventListener('popstate', e => {
   if ($('dialog').open) $('dialog').close();
   show((e.state && e.state.view) || 'side', true);
