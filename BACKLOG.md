@@ -12,9 +12,6 @@ If an item turns out bigger than one PR, split it here and do the first piece.
       runs a DSPy version of `brain.py`'s YES/NO router on exported rated traces and reports its
       accuracy next to the current prompt. Optional deps in `requirements-dspy.txt`; local models
       only; tests must not need DSPy installed. Needs enough rated traces first.
-- [ ] **Eval through the real loop**: `scripts/eval_tools.py --loop` plays multi-step cases
-      through `loyd_core.LoydAgent` (canned results as the executor) so the repeat guard and
-      step limit count; report both scores. The current "answer" score fails any extra call.
 - [ ] **Wording fixes, measured** (tuning rung 2, `kb/tuning.md`): say in `netdiag_dns_lookup`'s
       description when to pass `type` (mail = MX), in `netdiag_triage`'s when to pass `service`,
       and in `build_system` that a chat question needs no tool and that an answer should follow
@@ -42,6 +39,7 @@ If an item turns out bigger than one PR, split it here and do the first piece.
 
 ## Done
 
+- [x] Eval through the real loop: `scripts/eval_tools.py --loop` plays each case through `loyd_core.LoydAgent` with canned results as the executor, so the repeat guard and step limit count; extra calls are counted, not fatal — tests/test_eval_tools.py. Real-model numbers for both modes still to run (Tokyo7's local model server was down on 2026-12-31).
 - [x] Harder eval + docs: `evals/hard.jsonl` (22 cases: no-tool, ambiguous/negated, multi-step with canned output; new "answer" score), six models scored in `kb/tuning.md` (tuning ladder, findings), `MAP.md` quick-glance page with a test that keeps it current — tests/test_eval_tools.py, tests/test_docs.py
 - [x] Pocket Loyd 3/n: no-model mode — `loyd --no-model` (or `LOYD_NO_MODEL=1`): a numbered tool menu; a number, name or fragment runs a tool (asks for its parameters, or take `name=value`), any other text searches the notes; `/menu` and `/run` do the same inside a normal session. Same executor, y/N gate and audit log; no model is contacted — `nomodel.py`, tests/test_nomodel.py
 - [x] Pocket Loyd 2/n: profiles — `LOYD_PROFILE` loads `profiles/<name>.json` as env defaults (`profiles.py`; hand-set variables win), `LOYD_TOOLS` / `LOYD_MAX_TOOLS` trim and cap the tool menu (off-menu tools are refused), new `local-only` brain policy, shipped `pocket` profile — tests/test_profiles.py. First eval scores recorded in `kb/pocket-loyd.md`.

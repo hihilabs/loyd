@@ -21,7 +21,16 @@ python3 scripts/eval_tools.py --model <ollama model>                 # every set
 python3 scripts/eval_tools.py --model <m> --sets hard                # the hard set only
 python3 scripts/eval_tools.py --model <m> --max-tools 8              # a smaller menu
 LOYD_PROFILE=pocket python3 scripts/eval_tools.py --model <m>        # a profile's real menu
+python3 scripts/eval_tools.py --model <m> --sets hard --loop         # through Loyd's real loop
 ```
+Two ways to play a case. **Strict** (the default) gives the model one reply per step and
+fails the case on the first call that isn't the expected one: it shows how clean a model
+is. **`--loop`** plays the case through `loyd_core.LoydAgent` itself, so the repeat guard
+and the step limit apply as they do in use: extra calls are counted instead of fatal,
+and the answer is whatever the loop ends with. It shows whether Loyd gets there. Run
+both and compare: a model that is poor in strict but fine in loop is being rescued by
+the guards.
+
 It runs no tools (multi-step tasks get canned results), so it is safe anywhere an ollama
 answers. Three scores: **tool** (right call, or correctly none), **tool+args** (and the
 right details), **answer** (finished with text that contains the expected facts).
