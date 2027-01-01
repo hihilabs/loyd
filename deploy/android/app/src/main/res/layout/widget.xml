@@ -18,4 +18,6 @@
         android:textColor="#5FD4FF" android:textSize="14sp" android:maxLines="1" android:paddingTop="6dp" android:visibility="gone" />
     <TextView android:id="@+id/w_h3" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:textColor="#5FD4FF" android:textSize="14sp" android:maxLines="1" android:paddingTop="6dp" android:visibility="gone" />
+    <TextView android:id="@+id/w_site" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#2EC4B6" android:textSize="13sp" android:maxLines="3" android:paddingTop="8dp" android:visibility="gone" />
 </LinearLayout>
