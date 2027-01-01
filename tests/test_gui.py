@@ -346,6 +346,21 @@ def test_connecting_a_machine_shows_its_projects(owner, node, tmp_path):
     assert gui.Places().nodes == {}
 
 
+def test_what_breaks_shows_under_log_for_the_owner_only(owner, viewer, node, monkeypatch):
+    """2027-01-01: a page error said 'its log says what', and finding that log took a terminal."""
+    gui.LOG.clear()
+    pid = add(owner, node)[1]["id"]
+    monkeypatch.setattr(gui, "get_project", lambda *a: int("Mail > Drafts"))
+    for _ in range(2):
+        status, r = owner.get(f"/api/project?place={pid}&id=7")
+        assert status == 500 and "Log" in r["error"]
+    status, r = owner.get("/api/log")
+    hit = [x for x in r["lines"] if "/api/project: ValueError" in x["text"]]
+    assert status == 200 and len(hit) == 1 and hit[0]["times"] == 2            # the same line again only counts up
+    assert "(at test_gui.py:" in hit[0]["text"] and "docker logs" in r["full"]
+    assert viewer.get("/api/log")[0] == 403                                  # a line can quote a project's text
+
+
 def test_a_bad_address_or_token_is_never_saved(owner, viewer, node):
     assert add(viewer, node)[0] == 403
     assert "refused the token" in add(owner, node, token="wrong")[1]["error"]

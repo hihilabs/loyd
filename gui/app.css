@@ -294,3 +294,6 @@ a.button { display: block; padding: 10px 14px; border-radius: 4px; text-decorati
 #dialog .task-notes .card p { margin-top: 2px; } #dialog .note-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); font-size: 13px; }
 #dialog .add-note { display: grid; gap: 6px; margin-top: 8px; } #dialog .add-note button { justify-self: end; }
 @media (max-width: 760px) { #focus { padding: 6px 12px; } #focus .x { min-width: 40px; min-height: 36px; } }
+/* the window's log (Log button): long lines wrap, the newest at the bottom */
+pre.log { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12px; color: var(--soft); background: var(--pane);
+  border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; margin: 8px 0; max-height: 50vh; overflow: auto; }

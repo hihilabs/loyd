@@ -1508,17 +1508,19 @@ async function exportMemory() {
   try {
     const r = await post('brain/export', '{}', 'application/json');
     const name = (/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '') || [])[1] || 'loyd-memory.db';
-    const blob = await r.blob();
-    if (window.MyHiHiSave) {           // in My Hi Hi: a WebView can't download a blob: link, so the app saves it
-      const f = new FileReader();
-      f.onload = () => MyHiHiSave.save(name, blob.type || 'application/octet-stream', String(f.result).split(',')[1] || '');
-      f.onerror = () => MyHiHiSave.failed();
-      return f.readAsDataURL(blob);
-    }
-    const a = el('a', { href: URL.createObjectURL(blob), download: name });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    saveBlob(name, await r.blob());
   } catch (x) { redo("Loyd's memory", el('p', { class: 'err' }, x.message)); }
+}
+function saveBlob(name, blob) {
+  if (window.MyHiHiSave) {             // in My Hi Hi: a WebView can't download a blob: link, so the app saves it
+    const f = new FileReader();
+    f.onload = () => MyHiHiSave.save(name, blob.type || 'application/octet-stream', String(f.result).split(',')[1] || '');
+    f.onerror = () => MyHiHiSave.failed();
+    return f.readAsDataURL(blob);
+  }
+  const a = el('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 function askRestore(what, send) {
   const go = el('button', { type: 'button', class: 'go', onclick: async () => {
@@ -1557,6 +1559,28 @@ async function showMemory(note = '') {
     el('p', { class: 'hint' }, `File version ${b.version ?? '?'}; this Loyd knows up to ${b.latest}.`));
 }
 $('show-memory').addEventListener('click', () => showMemory());
+
+// ── the window's log ─────────────────────────────────────────────────────────
+// What went wrong lately, newest at the bottom, so nobody needs a terminal to find it.
+const stamp = t => new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const logLine = x => `${stamp(x.at)}  ${x.text}${x.times > 1 ? `  (×${x.times}, last ${stamp(x.last)})` : ''}`;
+async function showLog() {
+  let b;
+  try { b = await api('log'); } catch (x) { return redo('Log', el('p', { class: 'err' }, x.message)); }
+  const text = b.lines.map(logLine).join('\n');
+  redo('Log',
+    el('p', { class: 'hint' }, `What this window noted since ${stamp(b.since)}, newest at the bottom. Errors name the page that broke.`),
+    b.lines.length ? el('pre', { class: 'log' }, text) : el('p', { class: 'meta' }, 'Nothing noted since then.'),
+    el('div', { class: 'quick' },
+      el('button', { type: 'button', onclick: () => showLog() }, 'Refresh'),
+      b.lines.length && el('button', { type: 'button', onclick: () =>
+        saveBlob(`hihi-window-log-${new Date().toISOString().slice(0, 10)}.txt`, new Blob([text + '\n'], { type: 'text/plain' })) }, 'Save')),
+    el('p', { class: 'hint' }, 'It starts again when the window restarts, as an update does. Save keeps a copy. Everything, in a terminal: ',
+      el('code', {}, b.full)));
+  const pre = $('dialog').querySelector('pre.log');
+  if (pre) pre.scrollTop = pre.scrollHeight;
+}
+$('show-log').addEventListener('click', () => showLog());
 
 // ── theme ────────────────────────────────────────────────────────────────────
 // theme.js keeps the choice on this device and draws it before the page shows.
@@ -1614,6 +1638,7 @@ async function start() {
   }
   $('show-ideas').hidden = $('show-today').hidden = $('show-reminders').hidden = !me.ideas;
   $('show-memory').hidden = !(me.keeps && me.operator);
+  $('show-log').hidden = !me.operator;
   places.clear();
   for (const s of sessions.values()) s.screen.remove();
   sessions.clear(); cur = null;
