@@ -24,6 +24,9 @@ sys.dont_write_bytecode = _was
 
 FAKE = """#!%s
 import json, os, sys, time
+if "--help" in sys.argv:
+    print(os.environ.get("HIHI_HELP", "--standalone"))
+    sys.exit()
 json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": sys.stdin.read(), "env": dict(os.environ)},
           open(os.environ["HIHI_SAW"], "w"))
 if os.environ.get("HIHI_SLEEP"):
@@ -188,3 +191,119 @@ def test_window_without_a_helper_offers_nobody(monkeypatch, tmp_path):
     monkeypatch.setenv("LOYD_GUI_HELPERS", str(tmp_path / "nothing"))
     assert gui.helpers() == []
     assert ask_through_window({"user": "owner", "operator": True})[-1]["kind"] == "error"
+
+
+# ── three ways, and Loyd asking by himself ───────────────────────────────────
+
+THREE = """#!%s
+import json, os, sys
+if "--help" in sys.argv:
+    sys.exit()
+model = sys.argv[sys.argv.index("-m") + 1]
+saw = {"argv": sys.argv[1:], "stdin": sys.stdin.read(), "env": dict(os.environ)}
+json.dump(saw, open(os.path.join(os.environ["HIHI_THREE_SAW"], model.replace("/", "_")), "w"))
+if model == "opencode-go/expired":
+    print(json.dumps({"type": "error", "error": {"data": {"message": "This API key has expired."}}}))
+else:
+    print(json.dumps({"type": "text", "part": {"text": "from " + model}}))
+"""
+WAYS = "opencode-go/expired|ollama/a:1,opencode-go/b,opencode-go/c"
+
+
+@pytest.fixture
+def three(box, monkeypatch, tmp_path):
+    fake = tmp_path / "three"
+    fake.write_text(THREE % sys.executable)
+    fake.chmod(0o755)
+    (tmp_path / "saw3").mkdir()
+    for k, v in {"HIHI_OPENCODE": str(fake), "HIHI_THREE_SAW": str(tmp_path / "saw3"), "HIHI_OPENCODE_THREE": WAYS,
+                 "LOYD_GUI_HELPERS": box.path}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(gui.AutoHelp, "when", [])
+    box.each = lambda: {f.name: json.loads(f.read_text()) for f in (tmp_path / "saw3").iterdir()}
+    return box
+
+
+def test_three_ways_each_on_its_own_with_a_fallback(three):
+    got = {e["name"]: e["text"] for e in three.call(op="ask", who="three", prompt="q")}
+    assert got == {m: f"from {m}" for m in ("ollama/a:1", "opencode-go/b", "opencode-go/c")}
+    each = three.each()
+    assert {s["stdin"] for s in each.values()} == {"q"}                  # none sees another's answer
+    assert len({s["env"]["XDG_DATA_HOME"] for s in each.values()}) == 4  # one database each
+    assert not [s for s in each.values() if os.path.exists(s["env"]["XDG_DATA_HOME"])]
+    for s in each.values():                                              # OpenCode 1.x's own words for "no tools"
+        config = json.loads(s["env"]["OPENCODE_CONFIG_CONTENT"])
+        assert config["permission"] == {"*": "deny"} and "permissions" not in config
+        assert "--standalone" not in s["argv"] and "OPENAI_API_KEY" not in s["env"]
+    local = json.loads(each["ollama_a:1"]["env"]["OPENCODE_CONFIG_CONTENT"])
+    assert local["small_model"] == "ollama/a:1"                          # a local try stays local
+
+
+def test_three_ways_is_off_until_set_and_drops_metered_models(box, monkeypatch):
+    assert box.call(op="ask", who="three", prompt="q")[0]["kind"] == "error"
+    monkeypatch.setenv("HIHI_OPENCODE_THREE", "openai/gpt-5,anthropic/x,opencode-go/b,opencode-go/c")
+    assert helpers.three_ways() == [["opencode-go/b"], ["opencode-go/c"]]
+
+
+def test_only_the_named_helpers_are_offered_or_answer(three, monkeypatch):
+    monkeypatch.setenv("HIHI_HELPERS_ONLY", "three")
+    assert [h["id"] for h in three.call(op="list")[0]["helpers"]] == ["three"]
+    assert three.call(op="ask", who="claude", prompt="q")[0]["kind"] == "error"
+
+
+def stuck(monkeypatch, outcome, said, operator=True, pick="2"):
+    monkeypatch.setattr(gui.ideas, "ask_model", lambda system, text: (pick, "m"))
+    out = []
+    chat = gui.Chat({"user": "owner", "operator": operator}, out.append)
+    chat.said = said
+    try:
+        chat.help_if_stuck(outcome, "why is the sky blue?")
+    finally:
+        chat.close()
+    return out
+
+
+@pytest.mark.parametrize("outcome,said", [("step_limit", "Hmm."), ("empty", ""), ("error", ""),
+                                          ("final", "Sorry, I don't know."), ("final", "I can\u2019t figure that out.")])
+def test_stuck_loyd_asks_three_ways_and_picks(three, monkeypatch, outcome, said):
+    monkeypatch.setenv("LOYD_AUTO_HELP", "three")
+    out = stuck(monkeypatch, outcome, said)
+    tries = [e["text"] for e in out if e["kind"] == "result"]
+    assert len(tries) == 3
+    assert out[-1]["kind"] == "answer" and out[-1]["text"] == tries[1] and out[-1]["by"].startswith("OpenCode (")
+    for s in three.each().values():
+        assert "why is the sky blue?" in s["stdin"]
+
+
+@pytest.mark.parametrize("setting,outcome,said,operator", [
+    ("", "empty", "", True),                                             # off unless turned on
+    ("three", "final", "Because of scattering.", True),
+    ("three", "final", "I can't carry out the task, only record it.", True),
+    ("three", "empty", "", False)])                                      # a viewer can't spend the plan
+def test_he_does_not_ask_otherwise(three, monkeypatch, setting, outcome, said, operator):
+    monkeypatch.setenv("LOYD_AUTO_HELP", setting)
+    assert stuck(monkeypatch, outcome, said, operator) == [] and not three.each()
+
+
+def test_he_asks_only_so_often(three, monkeypatch):
+    monkeypatch.setenv("LOYD_AUTO_HELP", "three")
+    monkeypatch.setattr(gui, "AUTO_HELP_AN_HOUR", 1)
+    assert stuck(monkeypatch, "empty", "") and stuck(monkeypatch, "empty", "") == []
+
+
+def test_a_secret_in_the_question_is_not_sent(monkeypatch):
+    monkeypatch.setenv("LOYD_MCP_TOKENS", "me:o:abcdef0123456789abcdef")
+    assert "abcdef0123456789abcdef" not in gui.stuck_prompt("is abcdef0123456789abcdef a good token?", "")
+
+
+def test_a_useless_pick_falls_back_to_the_first(monkeypatch):
+    for said in ("none", "9", ""):
+        monkeypatch.setattr(gui.ideas, "ask_model", lambda system, text, said=said: (said, "m"))
+        assert gui.pick_best("q", [("a", "x"), ("b", "y")]) == 0
+
+
+def test_a_hosted_copy_has_helpers_only_when_its_owner_says_so(three, monkeypatch):
+    monkeypatch.setattr(gui.tools, "HOSTED", True)
+    assert gui.helpers() == []
+    monkeypatch.setenv("LOYD_HOSTED_HELPERS", "on")
+    assert "three" in {h["id"] for h in gui.helpers()}

@@ -544,7 +544,7 @@ async function runTool(s, name, args) {
 
 // Loyd by default; `who` is a stand-in from me.helpers, asked for by hand when he fumbles.
 async function askLoyd(s, text, who = null) {
-  const by = who ? who.name : 'Loyd';
+  let by = who ? who.name : 'Loyd';
   busy(s, true, `${by} is thinking`);
   let answer = null, stopped = false;
   const steps = [];
@@ -582,7 +582,7 @@ async function askLoyd(s, text, who = null) {
         else if (ev.kind === 'confirm') {
           askFirst(s, ev, `Loyd wants to do this in ${ev.where}. Allow it?`).then(ok => api('answer', { chat: ev.chat, id: ev.id, ok }))
             .catch(x => row(s, 'bad', x.message));
-        } else if (ev.kind === 'answer') { drop(); answer = ev.text; row(s, 'ans', who && el('p', { class: 'meta' }, who.name), ...prose(ev.text)); }
+        } else if (ev.kind === 'answer') { drop(); answer = ev.text; by = ev.by || by; row(s, 'ans', (who || ev.by) && el('p', { class: 'meta' }, by), ...prose(ev.text)); }
         else if (ev.kind === 'note') row(s, 'note', ev.text);
         else if (ev.kind === 'error') { drop(); row(s, 'bad', ev.text); }
       }
@@ -623,7 +623,7 @@ function offerHelp(s, text, asked, failed) {
 function standIn(id, question) {
   const s = cur, h = (me.helpers || []).find(x => x.id === id);
   if (!h) {
-    const name = id === 'claude' ? 'Claude' : 'OpenCode';
+    const name = { claude: 'Claude', three: 'Try 3 ways' }[id] || 'OpenCode';
     // They run on the computer Loyd lives on, so the phone gets them only from a Loyd on your own computer.
     return row(s, 'bad', me.hosted
       ? `${name} isn't part of this hosted copy: it runs only on a Loyd on your own computer. Point this app at that Loyd to use it from here.`
@@ -677,6 +677,7 @@ const COMMANDS = {
   refresh: ['', 'Load the projects again', () => { for (const p of places.values()) loadPlace(p); if (cur.project) refreshProject(cur); }],
   claude: ['<question>', 'Ask Claude Code instead (empty: your last question)', a => standIn('claude', a)],
   opencode: ['<question>', 'Ask OpenCode instead (empty: your last question)', a => standIn('opencode', a)],
+  three: ['<question>', 'Ask OpenCode 3 ways and keep the best (empty: your last question)', a => standIn('three', a)],
   loyd: ['', 'What Loyd is doing by himself in Hi Hi', () => work && work.here ? openWork() : row(cur, 'bad', 'This Loyd isn\'t joined to Hi Hi.')],
   theme: ['[name]', 'Change the colours (empty: show the choices)', a => {
     const T = window.hihiTheme, w = a.toLowerCase();
@@ -813,7 +814,7 @@ let picks = [], pick = 0;
 function suggest() {
   const v = input.value;
   picks = [];
-  const away = new Set(['claude', 'opencode'].filter(id => !(me.helpers || []).some(h => h.id === id)));
+  const away = new Set(['claude', 'opencode', 'three'].filter(id => !(me.helpers || []).some(h => h.id === id)));
   if (/^\/[a-z]*$/.test(v)) picks = Object.entries(COMMANDS).filter(([k]) => ('/' + k).startsWith(v) && !away.has(k)).map(([k, [a, d]]) => ({ v: `/${k}` + (a ? ' ' : ''), b: `/${k}`, d, go: !a }));
   else if (/^\/open \S/.test(v)) {
     const w = v.slice(6).toLowerCase();
