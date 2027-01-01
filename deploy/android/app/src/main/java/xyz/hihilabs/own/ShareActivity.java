@@ -80,6 +80,15 @@ public class ShareActivity extends Screen {
         if (!fromWindow && Own.address(this) != null) button("Keep in my ideas", () -> App.run(this,
                 () -> Own.add(this, first.optString("title"), first.optString("thought"), first.optString("link")),
                 this::done));
+        String place = Site.host(this);
+        if (!fromWindow && place != null) button("Send to " + place, () -> App.run(this, () -> {
+            String text = first.optString("thought") + (first.optString("link").isEmpty() ? "" : "\n" + first.optString("link"));
+            return Site.share(this, first.optString("title"), text.trim());
+        }, page -> {                                        // the place's own page finishes it, in its window
+            startActivity(new Intent(this, MainActivity.class).putExtra(MainActivity.PLACE_PAGE, page)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            finish();
+        }));
         App.run(this, () -> {
             Locked l = App.locked(this);
             if (!l.ready()) return null;

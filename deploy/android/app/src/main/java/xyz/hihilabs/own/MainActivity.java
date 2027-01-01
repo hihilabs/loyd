@@ -164,6 +164,7 @@ public class MainActivity extends Activity {
         App.run(this, () -> {
             Site.pair(this, base, token);
             Site.alerts(this);
+            Site.events(this);
             return null;
         }, ok -> Toast.makeText(this, "Connected. Alerts from " + host(base) + " come to this phone.", Toast.LENGTH_LONG).show());
     }
