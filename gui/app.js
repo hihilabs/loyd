@@ -1354,10 +1354,10 @@ function drawRoomTab(s, p, box, tab) {
   const mark = [s.key, tab, tab === 'talk' ? JSON.stringify(s.room || null) : ''].join('|');
   if (box.dataset.drawn === mark) return;
   box.dataset.drawn = mark; box.dataset.key = s.key;
-  const view = el('div', { class: 'room-' + tab });
-  box.replaceChildren(el('h2', {}, s.title), roomBar(s), roomNote(s, p, tab), view);
+  const view = el('div', { class: 'room-' + tab }), claude = tab === 'code' && el('div', {});
+  box.replaceChildren(...[el('h2', {}, s.title), roomBar(s), roomNote(s, p, tab), claude, view].filter(Boolean));
   box.scrollTop = 0;
-  if (tab === 'code') return openCode(s, view);
+  if (tab === 'code') { if (typeof drawClaude === 'function') drawClaude(s, claude); return openCode(s, view); }
   drawTalk(s, p, view);
 }
 async function drawTalk(s, p, view) {
