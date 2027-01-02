@@ -175,6 +175,8 @@ final class Locked {
     String personId() { return s.optString("pid"); }
     String myName() { return s.optString("name"); }
     String server() { return s.optString("server"); }
+    /** This phone's sign-in on that Loyd, for the one page that asks it as this person (a room's terminal). */
+    String token() { return s.optString("token", ""); }
     int waiting() throws JSONException { return s.getJSONArray("outbox").length(); }
 
     // ---- the wire
@@ -192,6 +194,55 @@ final class Locked {
             save();
         }
         if (r.status != 200) throw new Refused(out.optString("error", "refused (" + r.status + ")"), r.status);
+        return out;
+    }
+
+    /**
+     * The terminals shown in a room, as its Loyd lists them to this person: id, title, done, sandbox
+     * (one the owner opened for somebody) and yours (that somebody is you). An older Loyd has none.
+     */
+    JSONArray terminals(String board) throws Exception {
+        try {
+            JSONArray out = api("GET", "boards/" + board + "/terminals", null).optJSONArray("terminals");
+            return out == null ? new JSONArray() : out;
+        } catch (Refused e) {
+            if (e.status == 404 || e.status == 405) return new JSONArray();
+            throw e;
+        }
+    }
+
+    /** The owner's own record of a terminal shown in the room (from their Loyd's term/room), or null. */
+    static JSONObject termOf(JSONObject own, String id) {
+        JSONArray mine = own == null ? null : own.optJSONArray("terminals");
+        for (int i = 0; mine != null && i < mine.length(); i++) {
+            JSONObject t = mine.optJSONObject(i);
+            if (t != null && id.equals(t.optString("id"))) return t;
+        }
+        return null;
+    }
+
+    /** What to call a terminal in the room's list. Only its owner knows whose sandbox a sandbox is. */
+    static String termName(JSONObject t, JSONObject own) {
+        if (t.optBoolean("yours")) return "Your sandbox";
+        if (!t.optBoolean("sandbox")) return "A live terminal";
+        JSONObject mine = termOf(own, t.optString("id"));
+        JSONArray people = own == null ? null : own.optJSONArray("people");
+        for (int i = 0; mine != null && people != null && i < people.length(); i++) {
+            JSONObject p = people.optJSONObject(i);
+            if (p != null && !mine.isNull("sandbox") && p.optInt("id", -1) == mine.optInt("sandbox", -2))
+                return p.optString("name", "Someone") + "\u2019s sandbox";
+        }
+        return "A sandbox";
+    }
+
+    /** A small JSON body from name, value pairs. */
+    static JSONObject body(Object... pairs) {
+        JSONObject out = new JSONObject();
+        try {
+            for (int i = 0; i + 1 < pairs.length; i += 2) out.put((String) pairs[i], pairs[i + 1]);
+        } catch (JSONException e) {
+            throw new IllegalArgumentException(e);
+        }
         return out;
     }
 
