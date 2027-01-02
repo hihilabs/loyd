@@ -21,6 +21,15 @@ starts it and hands this server the pseudo-terminal (a file descriptor over its 
 everything below works the same; ending it goes back through the helper. That one isn't Loyd's
 shell, so LOYD_MODE doesn't switch it: your own operator sign-in and the helper's switch do.
 
+Watching and sandboxes (binsky 2027-01-01: "Watch, plus a sandbox for them"). The owner can
+show a terminal in a project's room: everyone in that room can then watch it from their own
+browser (their room sign-in, never a window sign-in), but nobody else types. The owner can also
+open a sandbox for one friend in the room: a shell in a bubblewrap jail on the owner's computer
+that holds only that project's folder, with no GPU, no other files, no network and none of the
+owner's variables. That friend types in it; the owner watches and takes it back with End. What
+a terminal shows travels from this Loyd to the room's browsers as plain text over their
+connection to it: it is not sealed like the room's talk, and the room says so.
+
 A terminal lives until its shell exits, someone ends it, or nobody has looked at it for IDLE_S.
 Closing the window doesn't end it; restarting Loyd does. Stdlib only.
 """
@@ -115,6 +124,7 @@ class Term:
         self.fresh = True                                   # False once a page picks it up again
         self.news = threading.Condition()
         self.desk, self.rid = desk, None
+        self.board, self.guest = None, None                 # shown in a room; the friend a sandbox is for
         if desk:                                            # on your computer, through its helper
             self.fd, self.rid, self.cwd = desk.open(cwd, self.cols, self.rows)
             self.pid = None
@@ -246,7 +256,12 @@ class Term:
     def about(self):
         return {"id": self.id, "tab": self.tab, "title": self.title, "cwd": self.cwd, "since": round(self.t0),
                 "cols": self.cols, "rows": self.rows, "done": self.code is not None, "new": self.fresh,
-                "on": "desk" if self.desk else "here"}
+                "on": "desk" if self.desk else "here", "room": self.board, "sandbox": self.guest}
+
+    def seen_by(self, person):
+        """What a person in the room sees of it: no folder of the owner's, no owner id."""
+        return {"id": self.id, "title": self.title, "since": round(self.t0), "cols": self.cols, "rows": self.rows,
+                "done": self.code is not None, "sandbox": self.guest is not None, "yours": self.guest == person}
 
 
 # ── the box's terminals ──────────────────────────────────────────────────────
@@ -279,6 +294,52 @@ def open_term(user, operator, tab, cwd="", cols=100, rows=30, title="", desk=Non
     t = Term(user, tab, cwd, cols, rows, title, desk)
     with Term.lock:
         Term.all[t.id] = t
+    return t
+
+
+def open_sandbox(user, operator, board, guest, cwd, cols=100, rows=30, title="", desk=None):
+    """A sandbox on the owner's computer for one person in the room (see the top)."""
+    why = may_desk(operator) if desk else "A sandbox opens on your computer, through the Loyd window's helper."
+    if why:
+        raise Refused(why)
+    _tidy()
+    with Term.lock:
+        if sum(t.code is None for t in Term.all.values()) >= MOST:
+            raise Refused(f"{MOST} terminals are open on this box already. End one first.")
+        for t in Term.all.values():
+            if t.board == board and t.guest == guest and t.code is None:
+                t.seen = time.time()
+                return t
+    t = Term(user, "sandbox:" + str(board), cwd, cols, rows, title, desk)
+    t.board, t.guest = board, guest
+    with Term.lock:
+        Term.all[t.id] = t
+    audit.record(f"gui:{user}", "sandbox_open", {"room": board, "for": guest, "cwd": t.cwd}, "ok", 0, 0, False)
+    return t
+
+
+def show_in(user, tid, board):
+    """Shows this person's terminal in a room (board), or stops showing it (None)."""
+    t = get(user, tid)
+    if t.guest is not None:
+        raise Refused("A sandbox stays in the room it was opened for.")
+    t.board = board
+    audit.record(f"gui:{user}", "terminal_shown" if board else "terminal_hidden", {"room": board, "tab": t.tab}, "ok", 0, 0, False)
+    return t
+
+
+def in_room(board, person):
+    """The terminals shown in a room, as someone in it sees them."""
+    _tidy()
+    with Term.lock:
+        return [t.seen_by(person) for t in Term.all.values() if t.board == board and (t.code is None or time.time() - t.seen < 60)]
+
+
+def for_room(board, tid):
+    """A terminal shown in this room, or Refused. A page watching it keeps it from going idle."""
+    t = Term.all.get(str(tid or ""))
+    if not t or t.board != board:
+        raise Refused("That terminal isn't shown in this room any more.")
     return t
 
 

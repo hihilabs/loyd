@@ -1590,12 +1590,13 @@ def desk_status():
 
 class Desk:
     """A terminal's way to the helper: it starts the shell and hands back its pseudo-terminal."""
+    OP = "term"
 
-    @staticmethod
-    def open(cwd, cols, rows):
+    @classmethod
+    def open(cls, cwd, cols, rows):
         try:
             with work_socket(15) as s:
-                s.sendall(json.dumps({"op": "term", "cwd": cwd, "cols": cols, "rows": rows}).encode() + b"\n")
+                s.sendall(json.dumps({"op": cls.OP, "cwd": cwd, "cols": cols, "rows": rows}).encode() + b"\n")
                 msg, fds, _flags, _addr = socket.recv_fds(s, 65536, 1)
         except OSError:
             raise liveterm.Refused("The helper on your computer isn't answering. Open the window again from Loyd.")
@@ -1627,6 +1628,36 @@ class Desk:
                 return got.get("code") if got.get("code") is not None else -1
             time.sleep(0.2)
         return -1
+
+
+class DeskSandbox(Desk):
+    """A friend's sandbox: the helper's bubblewrap jail with only the project's folder."""
+    OP = "sandbox"
+
+
+# ── terminals in a room: watching, and a sandbox for one friend ──────────────
+# binsky 2027-01-01: friends watch; a friend types only in a sandbox the owner opens. People in a
+# room reach these with their room sign-in (boards.py), never a window sign-in.
+
+ROOM_TERM = re.compile(r"boards/([0-9a-fA-F-]{36})/terminals(?:/([\w-]{8,40})(?:/(write|size))?)?")
+
+
+def room_of(user, board):
+    """The room, when the person signed in to the window as `user` is in it; else Oops."""
+    board = str(board or "").lower()
+    if not re.fullmatch(r"[0-9a-f-]{36}", board) or not localbrain.enabled():
+        raise Oops("That isn't a room.")
+    if not boards._one("SELECT 1 FROM board_members m JOIN board_people p ON p.id=m.person WHERE m.board=? AND p.login=?",
+                       (board, "window:" + user)):
+        raise Oops("You aren't in that room on this Loyd, so you can't show a terminal there.", 403)
+    return board
+
+
+def room_people(board, user):
+    """Everyone else in the room, for the sandbox picker."""
+    return [{"id": r["person"], "name": r["name"]} for r in boards._q(
+        "SELECT m.person, p.name FROM board_members m JOIN board_people p ON p.id=m.person WHERE m.board=? AND p.login<>? "
+        "ORDER BY m.created", (board, "window:" + user))]
 
 
 def project_repo(place, pid, new=None):
@@ -1954,6 +1985,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send({"error": "too big"}, 413)
         raw = self.rfile.read(n) if n else b""
         query = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        m = ROOM_TERM.fullmatch(parts.path[len("/ideas/api/"):])
+        if m:
+            return self._room_term(m, raw, query)
         try:
             status, answer = boards.handle(self.command, parts.path[len("/ideas/api/"):], self.headers, raw, query)
         except Exception as e:
@@ -1985,6 +2019,44 @@ class Handler(BaseHTTPRequestHandler):
         self._head(200, "application/octet-stream", size, {"Cache-Control": "no-store"})
         with open(file, "rb") as f:
             shutil.copyfileobj(f, self.wfile, circle.CHUNK)
+
+    def _room_term(self, m, raw, query):
+        """Someone in a room, with their room sign-in: the terminals shown there, one of them, or typing
+        in the sandbox that is theirs. Nobody else's typing is taken."""
+        board, tid, act = m.group(1).lower(), m.group(2), m.group(3)
+        try:
+            me = boards.who(self.headers) if localbrain.enabled() else None
+            if me is None:
+                return self._send({"error": "sign in to this room again"}, 401)
+            boards._board(me, board)                    # in the room, or 404
+            if self.command == "GET" and not act:
+                if not tid:
+                    return self._send({"terminals": liveterm.in_room(board, me)})
+                t = liveterm.for_room(board, tid)
+                try:
+                    at = max(0, int(query.get("at") or 0))
+                except ValueError:
+                    at = 0
+                return self._send({**t.since(at, 20), **t.seen_by(me)})
+            if self.command != "POST" or not act:
+                return self._send({"error": "method not allowed"}, 405)
+            t = liveterm.for_room(board, tid)
+            if t.guest != me:
+                return self._send({"error": "Only the person this sandbox is for types in it. Everyone else watches."}, 403)
+            body = json.loads(raw or b"{}")
+            if not isinstance(body, dict):
+                return self._send({"error": "not a JSON object"}, 400)
+            if act == "write":
+                t.write(body.get("data"))
+            else:
+                t.resize(body.get("cols"), body.get("rows"))
+            return self._send({"ok": True})
+        except boards.Refused as e:
+            return self._send({"error": str(e)}, e.status)
+        except liveterm.Refused as e:
+            return self._send({"error": str(e)}, 404 if "isn't shown" in str(e) else 400)
+        except ValueError:
+            return self._send({"error": "not JSON"}, 400)
 
     def do_PUT(self):
         if urlsplit(self.path).path.startswith("/ideas/api/"):
@@ -2346,6 +2418,42 @@ class Handler(BaseHTTPRequestHandler):
     def term_end(self, b, ident):
         self._term(b.get("id"), ident).end()
         self._send({"ok": True})
+
+    def term_show(self, b, ident):
+        """Show one of your terminals in a room for everyone in it to watch, or stop (board: null)."""
+        self._operator(ident)
+        board = room_of(ident["user"], b.get("board")) if b.get("board") else None
+        try:
+            self._send(liveterm.show_in(ident["user"], b.get("id"), board).about())
+        except liveterm.Refused as e:
+            raise Oops(str(e), 404)
+
+    def term_room(self, q, ident):
+        """Your terminals shown in a room, and who else is in it."""
+        self._operator(ident)
+        board = room_of(ident["user"], q.get("board"))
+        mine = [t for t in liveterm.mine(ident["user"]) if t["room"] == board]
+        self._send({"terminals": mine, "people": room_people(board, ident["user"]), "desk": desk_status()})
+
+    def term_sandbox(self, b, ident):
+        """A sandbox on your computer for one person in the room, with only the project's folder."""
+        self._operator(ident)
+        board = room_of(ident["user"], b.get("board"))
+        try:
+            guest = int(b.get("person"))
+        except (TypeError, ValueError):
+            raise Oops("Who is it for?")
+        if guest not in {p["id"] for p in room_people(board, ident["user"])}:
+            raise Oops("They aren't in this room.", 404)
+        cwd = str(b.get("cwd") or "")
+        if not cwd.startswith("/") or "\0" in cwd or len(cwd) > 4000:
+            raise Oops("Pick the project's folder on your computer first (Code, then Use this folder).")
+        try:
+            t = liveterm.open_sandbox(ident["user"], ident["operator"], board, guest, cwd, b.get("cols"), b.get("rows"),
+                                      str(b.get("title") or "")[:200], desk=DeskSandbox)
+        except liveterm.Refused as e:
+            raise Oops(str(e), 403)
+        self._send(t.about())
 
     def desk_set(self, b, ident):
         """The switch for the terminal on your computer (kept by the helper, in helpers.env)."""
@@ -2861,14 +2969,15 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/room": Handler.room, "/api/rooms": Handler.room_list, "/api/log": Handler.window_log,
         "/api/services/wait": Handler.service_wait, "/api/code": Handler.code, "/api/code/file": Handler.code_file,
         "/api/code/changes": Handler.code_changes, "/api/code/folder": Handler.code_folder,
-        "/api/term": Handler.term_read, "/api/notes": Handler.note_list, "/api/note": Handler.note_get,
+        "/api/term": Handler.term_read, "/api/notes": Handler.note_list, "/api/note": Handler.note_get, "/api/term/room": Handler.term_room,
         "/api/work/repos": Handler.work_repos, "/api/work/tie": Handler.work_tie,
         "/api/work/run": Handler.work_run, "/api/work/jobs": Handler.work_jobs, "/api/work/diff": Handler.work_diff}
 OAUTH = {"/oauth/google": Handler.oauth_google}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
-         "/api/code/folder": Handler.code_folder_set, "/api/term/open": Handler.term_open, "/api/desk": Handler.desk_set, "/api/term/write": Handler.term_write,
+         "/api/code/folder": Handler.code_folder_set, "/api/term/open": Handler.term_open, "/api/desk": Handler.desk_set,
+         "/api/term/show": Handler.term_show, "/api/term/sandbox": Handler.term_sandbox, "/api/term/write": Handler.term_write,
          "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/work/tie": Handler.work_tie_set,
          "/api/work/start": Handler.work_start, "/api/work/stop": Handler.work_stop, "/api/work/keep": Handler.work_keep,
          "/api/work/drop": Handler.work_drop, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
