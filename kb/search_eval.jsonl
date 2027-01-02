@@ -26,11 +26,11 @@
 {"id": "kb-26", "q": "what is next on the backlog for the agent", "note": "BACKLOG.md", "heading": "Agent-ready", "accept": [["BACKLOG.md", "Loyd backlog"]]}
 {"id": "kb-27", "q": "save a decision to hihilabs from the connector", "note": "MCP.md", "heading": "hihilabs brain tools", "accept": [["MCP.md", "What to paste"]]}
 {"id": "kb-28", "q": "three fallback brains when there is no internet", "note": "kb/pocket-loyd.md", "heading": "Three brains"}
-{"id": "kb-29", "q": "which repos still live on GitHub", "note": "kb/leave-github.md", "heading": "What still depends on GitHub"}
+{"id": "kb-29", "q": "which repos still live on GitHub", "note": "kb/leave-github.md", "heading": "Where it stands"}
 {"id": "kb-30", "q": "small model kept exploring and never gave an answer", "note": "FINDINGS.md", "heading": "Harness bugs", "accept": [["FINDINGS.md", "Known rough edges"]]}
 {"id": "kb-31", "q": "what should the first DSPy script be", "note": "kb/dspy.md", "heading": "Suggested first step"}
 {"id": "kb-32", "q": "does swapping look-alike characters like O and 0 help the vision results", "note": "kb/vision-accuracy.md", "heading": "What the numbers say"}
-{"id": "kb-33", "q": "keep a GitHub mirror for some repos", "note": "kb/leave-github.md", "heading": "Optional middle path"}
+{"id": "kb-33", "q": "keep a GitHub mirror for some repos", "note": "kb/leave-github.md", "heading": "Where it stands"}
 {"id": "kb-34", "q": "our hostnames resolve to Cloudflare inside the house", "note": "kb/tokyo7.md", "heading": "DNS", "accept": [["kb/runbooks/outage.md", "Step 5"]]}
 {"id": "kb-35", "q": "how do I add a new kit of commands", "note": "MCP.md", "heading": "Kits", "accept": [["kb/pocket-loyd.md", "Modules"], ["README.md", "Loyd"]]}
 {"id": "kb-36", "q": "what order do we build pocket loyd in", "note": "kb/pocket-loyd.md", "heading": "Order of work"}
