@@ -82,6 +82,31 @@ final class Own {
         return waiting.length();
     }
 
+    /**
+     * Asks your own Loyd to look at one link or file from a room (its /api/inspect). What is sent is only
+     * what the person tapped Ask Loyd on. Call inside App.run. Returns {says, by, note, plain}.
+     */
+    static JSONObject inspect(Context context, JSONObject body) throws Exception {
+        String home = address(context);
+        if (home == null) throw new Locked.Refused("Set your own Loyd's address on the main screen first.", 400);
+        Locked.Reply r;
+        try {
+            r = Wire.send("POST", home + "api/inspect", headers(home), body.toString(), 150000);
+        } catch (IOException e) {
+            throw new Locked.Refused("Your Loyd is out of reach right now.", 503);
+        }
+        JSONObject out;
+        try {
+            out = new JSONObject(r.body);
+        } catch (org.json.JSONException e) {
+            out = new JSONObject();
+        }
+        if (r.status == 401) throw new Locked.Refused("Open your Loyd on the main screen and sign in, then ask again.", 400);
+        if (r.status == 404) throw new Locked.Refused("Your Loyd needs an update before it can look at things.", 400);
+        if (r.status != 200) throw new Locked.Refused(out.optString("error", "Your Loyd said no."), 400);
+        return out;
+    }
+
     private static Map<String, String> headers(String home) {
         String cookie = CookieManager.getInstance().getCookie(home);
         Map<String, String> headers = new HashMap<>();

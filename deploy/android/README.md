@@ -8,6 +8,15 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.30: **Edit and Inspect in rooms.** **Edit** on a note you wrote puts it back in the box at the
+bottom; Save changes it for everyone, in the same place with its replies, marked "edited". It works
+with no signal, like writing does. Your own hot links can be renamed or pointed somewhere else from
+the Links tab. **Inspect** on a link or a file opens it inside the room first: a link shows its site,
+the whole address, whether it is secure and any tracking tag on it (with Open without the tag); a
+file is opened and checked on the phone, a picture is shown, words are shown, and anything else says
+what it is. **Ask Loyd to look** on that page sends that one link or file to your own Loyd, which
+says in a few sentences what it is; Post it in the room adds that as a reply. Nothing else leaves the
+room, and a room on a friend's Loyd still asks only your own Loyd.
 0.29: **Rooms on every Loyd, not only the first.** With rooms on more than one Loyd, a new room asks
 where it lives, with a button for each Loyd and your own one first, and People and codes lists the
 people on each Loyd, so someone who is only on your second Loyd can be checked from there. On the
