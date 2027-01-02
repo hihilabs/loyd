@@ -33,3 +33,14 @@ dialog.locked-inspect { width: min(720px, 96vw); max-height: 92dvh; overflow-y: 
 .locked-read { max-height: 50dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; font-size: 13px; }
 .locked-says { border-left: 3px solid var(--pink); padding: 6px 12px; margin: 8px 0; background: var(--raise); border-radius: 0 6px 6px 0; }
 .locked-says p { margin: 4px 0; }
+/* The invite wizard: how the friend reaches this Loyd, and the text they get. */
+dialog.locked-invite { width: min(560px, 94vw); }
+.locked-pick { display: flex !important; gap: 10px; align-items: flex-start; color: var(--text) !important; }
+.locked-pick input { width: auto; margin-top: 4px; flex: none; }
+.locked-pick span { color: var(--soft); } .locked-pick strong { color: var(--text); }
+.locked-ok { color: var(--mint); }
+.locked-text { width: 100%; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; font: inherit; font-size: 14px; }
+.locked-dialog button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--blue); text-decoration: underline; cursor: pointer; font: inherit; }
+.locked-dialog ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.locked-dialog a:not(.go) { color: var(--blue); }
+dialog.locked-dialog > * + * { margin-top: 10px; }
