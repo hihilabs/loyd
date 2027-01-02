@@ -177,6 +177,9 @@ everything in your Tailscale and runs out after at most 90 days. The key stays i
 the friend has accepted. Without a key, paste a share link you made in Tailscale (Machines, this
 machine, Share).
 
+If the friend is next to you, open **Show codes to scan** under the finished invite: they point their
+phone's camera at the first code, then the second. The codes are drawn in the window; the links go nowhere.
+
 Sharing a machine lets the friend reach it over Tailscale, and **with Tailscale's default access
 rules that is every port on it, not only Loyd.** Invite shows the rule that narrows it
 ("How to narrow it"). Loyd never changes Tailscale's rules himself.

@@ -8,6 +8,11 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.35: **A room that is open keeps itself up to date.** New notes, changes and people show up within a few
+seconds while you look at the room, without closing the keyboard or losing your place or half-typed
+words. Someone who uses your invite is let in by itself while Rooms is open on this phone (about 15
+minutes otherwise), and on a friend's phone the room opens by itself once they are in. Nothing is asked
+of any Loyd while the app is in the background, apart from the sync every 15 minutes.
 0.34: **See which kind of room you are in.** A strip at the top of every page of a room says
 "Private room, only you are in it" or "Shared room, you and Dexter", and stays put while the page
 scrolls. Private is your main colour with dots, shared is your second colour with stripes, so they
@@ -185,6 +190,7 @@ Without Tailscale: Ideas, then *Pair a phone*, in the window gives a one-time co
 Also: share text or a link into it from any app, and **locked boards** (`LOCKED_BOARDS.md` in hihi.labs
 `apps/ideas/` is the contract): notes sealed on the phone that the board server cannot read.
 `check/Check.java` runs that code off the phone against a throwaway board server.
+`Check live` is a room open on two phones while a friend is let in.
 
 ## On your server
 
