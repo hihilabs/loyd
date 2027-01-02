@@ -819,6 +819,23 @@ def test_the_page_calls_only_addresses_the_server_has():
     assert called == (set(gui.GETS) | set(gui.POSTS)) - native
 
 
+def test_the_apps_terminal_page_is_whole_and_carries_no_sign_in():
+    """roomterm.html is what the Loyd app opens for a terminal in a room. Every file it names is in
+    gui/, the window loads the shared watch.js too, and the sign-in comes only from the app's bridge:
+    never from the address or from anything kept in the browser."""
+    with open(os.path.join(gui.STATIC, "roomterm.html")) as f:
+        page = f.read()
+    named = re.findall(r'(?:src|href)="([^"]+)"', page)
+    assert named == ["app.css", "xterm.css", "xterm.js", "xterm-fit.js", "watch.js", "roomterm.js"]
+    assert all(os.path.isfile(os.path.join(gui.STATIC, n)) for n in named)
+    with open(os.path.join(gui.STATIC, "index.html")) as f:
+        index = f.read()
+    assert index.index('src="xterm-fit.js"') < index.index('src="watch.js"') < index.index('src="live.js"')
+    with open(os.path.join(gui.STATIC, "roomterm.js")) as f:
+        js = f.read()
+    assert "room.token()" in js and not re.search(r"location\.|localStorage|sessionStorage|document\.cookie|innerHTML", js)
+
+
 def test_the_stack_and_the_image_carry_the_window():
     with open(os.path.join(ROOT, "deploy", "standalone", "docker-compose.yml")) as f:
         assert '"127.0.0.1:${LOYD_GUI_PORT:-8849}:8849"' in f.read()        # never on the network by itself
