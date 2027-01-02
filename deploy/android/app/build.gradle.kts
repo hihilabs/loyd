@@ -16,8 +16,8 @@ android {
         applicationId = "xyz.hihilabs.own"      // its own app: sits beside the hihilabs.xyz one
         minSdk = 26
         targetSdk = 34                          // 35 would draw the page under the status bar
-        versionCode = 25
-        versionName = "0.25"
+        versionCode = 26
+        versionName = "0.26"
     }
     signingConfigs {
         create("release") {

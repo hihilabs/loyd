@@ -8,8 +8,9 @@ import android.widget.EditText;
 import android.widget.Toast;
 
 /**
- * Jot a thought from the quick-settings tile or the app's long-press menu. "Keep in my ideas" goes to
- * your own Loyd, and waits on the phone while it can't be reached; "Send" picks a person or a locked
+ * Jot a thought from the quick-settings tile or the app's long-press menu. "Keep in my ideas" and
+ * "Keep as a note" go to your own Loyd (a note in no project, only yours), and wait on the phone while
+ * it can't be reached; "Send" picks a person or a locked
  * board, the same as sharing from another app.
  */
 public class QuickIdeaActivity extends Screen {
@@ -37,6 +38,17 @@ public class QuickIdeaActivity extends Screen {
                 return;
             }
             App.run(this, () -> Own.add(this, "", thought, ""), said -> {
+                Toast.makeText(this, said, Toast.LENGTH_LONG).show();
+                finish();
+            });
+        });
+        button(getString(R.string.idea_note), () -> {
+            String text = words.getText().toString().trim();
+            if (text.isEmpty()) {
+                words.setError(getString(R.string.idea_empty));
+                return;
+            }
+            App.run(this, () -> Own.note(this, "", text), said -> {
                 Toast.makeText(this, said, Toast.LENGTH_LONG).show();
                 finish();
             });
