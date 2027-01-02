@@ -89,6 +89,7 @@ import ideas                                       # noqa: E402
 import liveterm                                    # noqa: E402
 import localbrain                                  # noqa: E402
 import myweek                                      # noqa: E402
+import notes                                       # noqa: E402
 import rooms                                       # noqa: E402
 import secretguard                                 # noqa: E402
 import services                                    # noqa: E402
@@ -2256,6 +2257,37 @@ class Handler(BaseHTTPRequestHandler):
         self._ideas(ident, lambda: ideas.remove(b.get("id")))
         self._send({"ok": True})
 
+    # Notes of your own (notes.py). Reading needs Loyd's own memory; changing needs an operator.
+    def _notes(self, ident, fn, write=True):
+        self._board(ident, write)
+        try:
+            return fn()
+        except notes.Changed as e:
+            raise Oops(str(e), 409)
+        except ValueError as e:
+            raise Oops(str(e))
+
+    def note_list(self, q, ident):
+        self._send(self._notes(ident, lambda: notes.listing(ident["user"], q.get("in") or "all", q.get("tag"),
+                                                            q.get("find"), q.get("trash") == "1"), False))
+
+    def note_get(self, q, ident):
+        self._send(self._notes(ident, lambda: notes.get(ident["user"], q.get("id")), False))
+
+    def note_save(self, b, ident):
+        self._send(self._notes(ident, lambda: notes.save(ident["user"], b.get("id"), b.get("title"), b.get("text"),
+                                                         b.get("tags"), b.get("project"), b.get("loaded"))))
+
+    def note_do(self, b, ident):
+        user, pk = ident["user"], b.get("id")
+        what = {"pin": lambda: notes.pin(user, pk, True), "unpin": lambda: notes.pin(user, pk, False),
+                "trash": lambda: notes.trash(user, pk), "restore": lambda: notes.restore(user, pk),
+                "forget": lambda: notes.forget(user, pk), "empty": lambda: notes.empty_trash(user),
+                "shared": lambda: notes.mark_shared(user, pk, b.get("room"))}.get(b.get("what"))
+        if not what:
+            raise Oops("pin, unpin, trash, restore, forget, empty or shared?")
+        self._send({"ok": True, "done": self._notes(ident, what)})
+
     # Loyd
     def chat(self, b, ident):
         place = self.server.places.get(b.get("place"))
@@ -2509,7 +2541,7 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/room": Handler.room, "/api/rooms": Handler.room_list, "/api/log": Handler.window_log,
         "/api/services/wait": Handler.service_wait, "/api/code": Handler.code, "/api/code/file": Handler.code_file,
         "/api/code/changes": Handler.code_changes, "/api/code/folder": Handler.code_folder,
-        "/api/term": Handler.term_read}
+        "/api/term": Handler.term_read, "/api/notes": Handler.note_list, "/api/note": Handler.note_get}
 OAUTH = {"/oauth/google": Handler.oauth_google}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
@@ -2522,6 +2554,7 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
          "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
          "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove,
+         "/api/notes/save": Handler.note_save, "/api/notes/do": Handler.note_do,
          "/api/brain/export": Handler.brain_export, "/api/brain/restore": Handler.brain_restore}
 OWN_BODY = {Handler.brain_restore}
 

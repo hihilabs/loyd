@@ -1978,9 +1978,18 @@ async function start() {
     $('mode').hidden = true;
     delete COMMANDS.check;
   }
-  $('show-ideas').hidden = $('show-today').hidden = $('show-reminders').hidden = !me.ideas;
+  $('show-ideas').hidden = $('show-today').hidden = $('show-reminders').hidden = $('show-notes').hidden = !me.ideas;
   $('show-memory').hidden = !(me.keeps && me.operator);
   $('show-log').hidden = !me.operator;
+  if (notesPage) {                       // the window's Notes tab (gui/notes.js): notes alone
+    $('app').hidden = true; document.body.classList.add('notes-page');
+    places.clear();
+    for (const p of me.places) places.set(p.id, p);
+    if (places.get('local')) loadPlace(places.get('local'), true);   // the notebook picker needs the projects
+    if (me.ideas) showNotes();
+    else { notesBox().show(); notesBox().replaceChildren(el('p', { class: 'meta' }, 'This Loyd keeps no notes. Notes need Loyd\'s own brain file on this box.')); }
+    return;
+  }
   if (ideasPage) {                       // the window's Ideas tab: the board alone
     $('app').hidden = true; document.body.classList.add('ideas-page');
     places.clear();

@@ -708,14 +708,16 @@ def test_the_phone_is_offered_the_newest_app_on_the_box(tmp_path):
 
 
 def test_the_page_never_turns_text_into_html():
-    with open(os.path.join(gui.STATIC, "app.js")) as f:
-        js = f.read()
+    js = ""
+    for name in ("app.js", "notes.js"):
+        with open(os.path.join(gui.STATIC, name)) as f:
+            js += f.read()
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function", js)
 
 
 def test_the_page_calls_only_addresses_the_server_has():
     js = ""
-    for name in ("app.js", "code.js", "live.js"):
+    for name in ("app.js", "code.js", "live.js", "notes.js"):
         with open(os.path.join(gui.STATIC, name)) as f:
             js += f.read()
     called = {"/api/" + p for p in re.findall(r"api\('([a-z/]+)'", js)} | set(re.findall(r"fetch\('(/api/[a-z]+(?:/[a-z]+)*)'", js)) \

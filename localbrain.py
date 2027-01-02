@@ -171,7 +171,7 @@ def create_project(name, description=""):
 
 def get_project(project_id):
     p = _project(project_id)
-    tasks = _q("SELECT id, title, status, priority, (SELECT COUNT(*) FROM notes n WHERE n.task_id=tasks.id) AS notes "
+    tasks = _q("SELECT id, title, status, priority, (SELECT COUNT(*) FROM notes n WHERE n.task_id=tasks.id AND n.trashed IS NULL) AS notes "
                "FROM tasks WHERE project_id=? ORDER BY status='done', id", (p["id"],))
     return {"project": {k: p[k] for k in ("id", "name", "description", "status")}, "tasks": tasks}
 
@@ -183,7 +183,7 @@ def project_brief(project_id, expand=""):
     if expand:
         e = str(expand)
         if e.startswith("note:"):
-            rows = _q("SELECT * FROM notes WHERE project_id=? AND id=?", (pid, int(e[5:])))
+            rows = _q("SELECT * FROM notes WHERE project_id=? AND id=? AND trashed IS NULL", (pid, int(e[5:])))
             if not rows:
                 raise ValueError(f"no note {e[5:]} on project {pid}")
             return {"project_id": pid, "expanded_note": rows[0]}
@@ -194,7 +194,8 @@ def project_brief(project_id, expand=""):
         return {"project_id": pid, "expanded": {k: m[k] for k in ("id", "title", "source", "content")}}
     stops = [{"id": m["id"], "title": m["title"], "text": m["content"]} for m in mems
              if m["title"].upper().startswith("STOP")]
-    notes = _q("SELECT id, text, author, created, task_id FROM notes WHERE project_id=? ORDER BY id DESC LIMIT 5", (pid,))
+    notes = _q("SELECT id, CASE WHEN title != '' THEN title || char(10) || text ELSE text END AS text, author, created, "
+               "task_id FROM notes WHERE project_id=? AND trashed IS NULL ORDER BY id DESC LIMIT 5", (pid,))
     hand = _q("SELECT id, title, agent, status, next, created FROM handoffs WHERE project_id=? ORDER BY id DESC LIMIT 3",
               (pid,))
     gaps = _q("SELECT id, title FROM gaps WHERE project_id=? AND status='open'", (pid,))
@@ -275,7 +276,7 @@ def task_brief(task_id):
         raise ValueError(f"no task {task_id}")
     t = rows[0]
     brief = project_brief(t["project_id"])
-    notes = _q("SELECT id, text, author, created FROM notes WHERE task_id=? ORDER BY id DESC LIMIT 30", (t["id"],))
+    notes = _q("SELECT id, text, author, created FROM notes WHERE task_id=? AND trashed IS NULL ORDER BY id DESC LIMIT 30", (t["id"],))
     return {"task": {k: t[k] for k in ("id", "project_id", "title", "description", "priority", "status")},
             "notes": [{"id": n["id"], "text": n["text"], "author": n["author"], "date": _day(n["created"])} for n in notes],
             "project": brief["project"], "hard_stops": brief["hard_stops"], "memory": brief["memory"][:6]}
@@ -317,7 +318,9 @@ def search_history(query, project_id=None, limit=10):
     if not words:
         raise ValueError("search_history needs a query")
     sources = [("memory", "SELECT id, project_id, title || ' ' || content AS t, updated AS at FROM memories"),
-               ("note", "SELECT id, project_id, text AS t, created AS at FROM notes"),
+               # a note in no project (project 0, notes.py) is its writer's own: never in a search
+               ("note", "SELECT id, project_id, title || ' ' || text AS t, created AS at FROM notes "
+                        "WHERE project_id != 0 AND trashed IS NULL"),
                ("task", "SELECT id, project_id, title || ' ' || description AS t, updated AS at FROM tasks"),
                ("handoff", "SELECT id, project_id, title || ' ' || did || ' ' || state || ' ' || next AS t, "
                            "created AS at FROM handoffs")]
