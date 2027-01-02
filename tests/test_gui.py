@@ -722,6 +722,8 @@ def test_the_page_calls_only_addresses_the_server_has():
             js += f.read()
     called = {"/api/" + p for p in re.findall(r"api\('([a-z/]+)'", js)} | set(re.findall(r"fetch\('(/api/[a-z]+(?:/[a-z]+)*)'", js)) \
         | {"/api/" + p for p in re.findall(r"post\('([a-z/]+)'", js)}
+    with open(os.path.join(gui.STATIC, "locked.js")) as f:               # rooms: this.base + 'api/...'
+        called |= {"/api/" + p for p in re.findall(r"this\.base \+ 'api/([a-z/]+)'", f.read())}
     native = {"/healthz", "/api/phone/sync"}                           # the last one is the Loyd app's
     assert called == (set(gui.GETS) | set(gui.POSTS)) - native
 

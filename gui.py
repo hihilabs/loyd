@@ -1850,6 +1850,19 @@ def save_url(url):
     _save("gui-url.json", {"url": f"https://{u.netloc}{u.path.rstrip('/')}"})
 
 
+_WRAP_LOCK = threading.Lock()
+
+
+def room_wrap_key(user):
+    """32 bytes for one person's window to seal its saved room keys with (Handler.board_wrap)."""
+    with _WRAP_LOCK:                                    # two windows at once must not make two secrets
+        secret = _load("gui-rooms-wrap.json", {}).get("secret", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", secret):
+            secret = secrets.token_hex(32)
+            _save("gui-rooms-wrap.json", {"secret": secret})
+    return hmac.new(bytes.fromhex(secret), f"room-keys|{user}".encode(), hashlib.sha256).digest()
+
+
 def qr_image(text):
     try:
         import segno
@@ -2867,6 +2880,16 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"code": boards.code_for(ident["user"]), "minutes": boards.CODE_MINUTES,
                     "tailscale": boards.tailscale_on()})
 
+    def board_wrap(self, _b, ident):
+        """The key a signed-in window seals its room keys with before they go to disk (gui/locked.js save).
+        A copy of the window's saved data opens nothing without a sign-in here, and this key opens nothing
+        without that copy: the room keys themselves never reach this Loyd. One per person, from a secret kept
+        beside the memory; delete gui-rooms-wrap.json and every window asks for its recovery code again."""
+        self._operator(ident)
+        if not localbrain.enabled():
+            raise Oops("Rooms need Loyd's own memory (LOYD_BRAIN_DB).", 404)
+        self._send({"key": base64.b64encode(room_wrap_key(ident["user"])).decode()})
+
     def phone(self, _b, ident):
         self._operator(ident)
         url = phone_url(self.headers.get("Host"), "https" if self._https() else "http")
@@ -2993,7 +3016,7 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
          "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/work/tie": Handler.work_tie_set,
          "/api/work/start": Handler.work_start, "/api/work/stop": Handler.work_stop, "/api/work/keep": Handler.work_keep,
          "/api/work/drop": Handler.work_drop, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
-         "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
+         "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/boards/wrap": Handler.board_wrap, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
          "/api/weather/set": Handler.weather_set, "/api/room": Handler.room_set,
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,

@@ -206,6 +206,7 @@
   // ── the device ─────────────────────────────────────────────────────────
   const L = {
     base: '',                 // '' = this Loyd; the checks point it at a test server
+    wrap: null,               // the key a signed-in window seals its kept record with (wrapKey)
     reach: '',                // the address friends open (the window's Phone address); '' = wherever this page is
     store: typeof indexedDB === 'undefined' ? null : idb,
     dev: null,                // {token, user, person, enc: CryptoKey, encPublic, signPublic, verified}
@@ -228,7 +229,46 @@
     },
 
     async load() {
-      if (!this.dev && this.store) this.dev = await this.store.get();
+      if (this.dev || !this.store) return this.dev;
+      const rec = await this.store.get();
+      if (rec && rec.v === 2) return this.unseal(rec);
+      this.dev = rec;
+      return this.dev;
+    },
+
+    /**
+     * Keeping the keys in a signed-in window (the Loyd window's app keeps its pages' data on disk). What
+     * goes to disk is sealed with a key this Loyd hands only to a signed-in window (api/boards/wrap), and
+     * holds no private key: just the key to this Loyd's recovery copy, the room token, invites and who is
+     * checked. Opening means a sign-in here plus that record, then the recovery copy as with the code.
+     * A plain browser with no sign-in (a friend in by a link) keeps its keys as before.
+     */
+    async wrapKey() {
+      if (this.wrap) return this.wrap;
+      try {
+        const r = await fetch(this.base + 'api/boards/wrap', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: '{}' });
+        if (!r.ok) return null;
+        this.wrap = await subtle.importKey('raw', unb64((await r.json()).key), 'AES-GCM', false, ['encrypt', 'decrypt']);
+      } catch { return null; }
+      return this.wrap;
+    },
+
+    async unseal(rec) {
+      const k = await this.wrapKey();
+      if (!k) return null;                     // signed out: the record waits for the next sign-in
+      let s;
+      try { s = JSON.parse(dec.decode(await openWith(k, unb64(rec.sealed), V + '|device|' + rec.user))); } catch {
+        await this.store.set(null);            // this Loyd's sealing key changed: the recovery code opens them again
+        return null;
+      }
+      this.dev = { token: s.token, user: s.user, name: s.name, guest: s.guest };
+      try {
+        await this.restoreWith(unb64(s.rk), { verified: s.verified, invites: s.invites }, false);
+      } catch (e) {
+        this.dev = null;
+        if (e.status) await this.store.set(null);     // refused (token gone, keys changed), not just offline
+        return null;
+      }
       return this.dev;
     },
 
@@ -260,10 +300,14 @@
     async restore(typed) {
       const code = unbase32(typed);
       if (!code) throw new Refused('A recovery code is 32 letters and numbers.', 400);
+      await this.restoreWith(await hkdf(code, V, 'recovery', 32));
+    },
+
+    /** The keys from this Loyd's recovery copy, opened with rk (raw bytes: from the code, or a kept record). */
+    async restoreWith(rk, keep = {}, save = true) {
       const me = await this.api('GET', 'me');
       if (!me.key || !me.recovery_blob)
         throw new Refused('This Loyd has no room keys for you yet. Choose Start my rooms here, or set up rooms in the Loyd app first.', 409);
-      const rk = await hkdf(code, V, 'recovery', 32);
       let secret;
       try {
         secret = JSON.parse(dec.decode(await open(rk, unb64(me.recovery_blob), V + '|recovery|' + me.person)));
@@ -275,14 +319,24 @@
       const signed = new Uint8Array(await subtle.sign({ name: 'Ed25519' }, signPriv, probe));
       if (!await encMatches(encPriv, encPublic) || !await verify(signPublic, signed, probe))
         throw new Refused("This Loyd's copy of your keys doesn't match your recovery copy. Don't use it for rooms.", 409);
-      this.dev = { ...this.dev, person: me.person, enc: encPriv, encPublic, signPublic, verified: secret.verified || {},
+      this.dev = { ...this.dev, person: me.person, enc: encPriv, encPublic, signPublic,
+        verified: { ...(secret.verified || {}), ...(keep.verified || {}) },
         sign: await privateKey('Ed25519', unb64(secret.sign), ['sign']),
-        rk: await subtle.importKey('raw', rk, 'AES-GCM', false, ['encrypt', 'decrypt']), invites: {} };
-      await this.save();
+        rk: await subtle.importKey('raw', rk, 'AES-GCM', false, ['encrypt', 'decrypt']), rkRaw: rk.slice(), invites: keep.invites || {} };
+      if (save) await this.save();
       this.cache.clear();
     },
 
-    async save() { if (this.store) await this.store.set(this.dev); },
+    async save() {
+      if (!this.store) return;
+      if (!this.dev) return this.store.set(null);
+      const { rkRaw, ...rest } = this.dev;           // the raw recovery key never goes to disk unsealed
+      const k = rkRaw && await this.wrapKey();
+      if (!k) return this.store.set(rest);
+      const { token, user, name, guest, person, verified, invites } = this.dev;
+      const plain = utf8(JSON.stringify({ token, user, name, guest, person, verified, invites, rk: b64(rkRaw) }));
+      await this.store.set({ v: 2, user, sealed: b64(await sealWith(k, plain, V + '|device|' + user)) });
+    },
 
     /**
      * A new person, made in this browser (someone joining with no Loyd app): keys, a recovery copy on
@@ -295,10 +349,11 @@
       const encPublic = new Uint8Array(await subtle.exportKey('raw', e.publicKey));
       const signPublic = new Uint8Array(await subtle.exportKey('raw', g.publicKey));
       const code = random(20), person = uuid();
-      const rk = await subtle.importKey('raw', await hkdf(code, V, 'recovery', 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+      const rkRaw = await hkdf(code, V, 'recovery', 32);
+      const rk = await subtle.importKey('raw', rkRaw, 'AES-GCM', false, ['encrypt', 'decrypt']);
       const blob = await sealWith(rk, utf8(JSON.stringify({ enc: b64(encRaw), sign: b64(signRaw), verified: {} })), V + '|recovery|' + person);
       await this.api('PUT', 'key', { person, enc_public: b64(encPublic), sign_public: b64(signPublic), recovery_blob: b64(blob) });
-      this.dev = { ...this.dev, person, encPublic, signPublic, verified: {}, invites: {}, rk,
+      this.dev = { ...this.dev, person, encPublic, signPublic, verified: {}, invites: {}, rk, rkRaw,
         enc: await privateKey('X25519', encRaw, ['deriveBits']), sign: await privateKey('Ed25519', signRaw, ['sign']) };
       encRaw.fill(0); signRaw.fill(0);
       await this.save();
@@ -487,6 +542,7 @@
     },
 
     async forget() {
+      if (this.dev && this.dev.rkRaw) this.dev.rkRaw.fill(0);
       this.dev = null;
       this.cache.clear();
       if (this.store) await this.store.set(null);
