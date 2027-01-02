@@ -551,10 +551,13 @@ public class BoardsActivity extends Screen {
     }
 
     // ---- one board, read as a room: hot links at the top, then the talk, replies under what they answer
-    private String replyTo;
+    private String replyTo, editing;
 
     private void open(String id) {
-        if (!id.equals(board)) replyTo = null;
+        if (!id.equals(board)) {
+            replyTo = null;
+            editing = null;
+        }
         board = id;
         at = BOARD;
         App.run(this, () -> {
@@ -571,13 +574,14 @@ public class BoardsActivity extends Screen {
             for (Locked.Board b : l.boards()) if (b.id.equals(id)) found = b;
             if (found == null) throw new Locked.Refused("That room isn't there any more.", 404);
             int on = l.waitingOn(id);
-            return new Object[]{found, room, names, on == 0 ? null : l.person(on), l.roomOf(id)};
+            return new Object[]{found, room, names, on == 0 ? null : l.person(on), l.roomOf(id), l.me()};
         }, got -> {
             Locked.Board b = (Locked.Board) got[0];
             Locked.Room room = (Locked.Room) got[1];
             @SuppressWarnings("unchecked") java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[2];
             Locked.Person check = (Locked.Person) got[3];
             org.json.JSONObject of = (org.json.JSONObject) got[4];
+            int myId = (int) got[5];
             nLinks = room.pins.size();
             nFiles = 0;
             for (Locked.Item it : room.byId.values()) if (it.isFile()) nFiles++;
@@ -619,6 +623,8 @@ public class BoardsActivity extends Screen {
                 SpannableStringBuilder top = new SpannableStringBuilder(under ? "\u21b3 " : "");
                 tint(top, who, me ? look.accent2 : look.accent, true);
                 tint(top, " \u00b7 " + (it.waiting ? "waiting to be sent" : when(it.at)), it.waiting ? look.warn : look.faint, false);
+                if (it.changing) tint(top, " \u00b7 change waiting to be sent", look.warn, false);
+                else if (!it.edited.isEmpty()) tint(top, " \u00b7 edited", look.faint, false);
                 text(c, top, 13, look.faint);
                 String words = line(it);
                 SpannableStringBuilder said = new SpannableStringBuilder(words);
@@ -631,17 +637,40 @@ public class BoardsActivity extends Screen {
                 body.setPadding(0, dp(3), 0, dp(2));
                 body.setTextIsSelectable(true);
                 boolean mine = it.author == 0 || me || b.mine;
-                links(c, it.isFile() && !it.waiting ? "Save file" : null, (Runnable) () -> saveFile(it),
+                // Inspect looks at a link or file here, in the room. Edit is for the person who wrote the note.
+                boolean looks = !it.unreadable && !it.waiting && (it.isFile() || !it.url.isEmpty());
+                boolean wrote = it.author == myId && !it.unreadable && !it.isFile();
+                links(c, looks ? "Inspect" : null, (Runnable) () -> inspect(b, it, who, () -> open(id)),
+                        it.isFile() && !it.waiting ? "Save file" : null, (Runnable) () -> saveFile(it),
                         it.url.isEmpty() ? null : "Open link", (Runnable) () -> link(it.url),
                         it.waiting || it.unreadable ? null : "Reply", (Runnable) () -> {
                             replyTo = it.id;
                             open(id);
                         },
                         it.url.isEmpty() || room.pinned(it.url) ? null : "Pin link", (Runnable) () -> pin(id, it),
+                        wrote ? "Edit" : null, (Runnable) () -> {
+                            editing = it.id;
+                            replyTo = null;
+                            open(id);
+                        },
                         mine ? "Delete" : null, (Runnable) () -> forget(id, it, "Delete this note for everyone?"));
             }
-            Locked.Item answering = replyTo == null ? null : room.byId.get(replyTo);
+            Locked.Item changing = editing == null ? null : room.byId.get(editing);
+            if (changing != null && (changing.author != myId || changing.unreadable || changing.isFile())) changing = null;
+            Locked.Item answering = replyTo == null || changing != null ? null : room.byId.get(replyTo);
             LinearLayout above = null;
+            if (changing != null) {
+                above = new LinearLayout(this);
+                above.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                TextView what = text(above, "Editing your note: " + clip(line(changing), 50), 13, look.warn);
+                what.setMaxLines(1);
+                what.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                what.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                link(above, "Don't edit", look.accent2, () -> {
+                    editing = null;
+                    open(id);
+                }).setPadding(dp(12), dp(6), 0, dp(6));
+            }
             if (answering != null) {
                 above = new LinearLayout(this);
                 above.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -656,10 +685,22 @@ public class BoardsActivity extends Screen {
             }
             if (b.needsKey) return;                 // nothing can be written until the room opens
             // Writing stays at the bottom of the screen, whatever the talk's length.
+            final Locked.Item change = changing;
             EditText note = bar(above, "+ File", () -> pickFile(id),
-                    answering != null ? "Write your reply" : "Write a message or paste a link", "Send", typed -> {
+                    change != null ? "Change your note" : answering != null ? "Write your reply" : "Write a message or paste a link",
+                    change != null ? "Save" : "Send", typed -> {
                         String words = typed.trim();
                         if (words.isEmpty()) return;
+                        if (change != null) {
+                            App.run(this, () -> {
+                                if (!words.equals(change.text.trim())) locked().edit(id, change.id, words, Instant.now().toString());
+                                return true;
+                            }, ok -> {
+                                editing = null;
+                                sync(() -> open(id));
+                            });
+                            return;
+                        }
                         String answers = answering == null ? null : answering.id;
                         App.run(this, () -> {
                             locked().write(id, words, Locked.firstLink(words), answers, Instant.now().toString());
@@ -669,8 +710,12 @@ public class BoardsActivity extends Screen {
                             sync(() -> open(id));
                         });
                     });
-            if (answering != null) note.requestFocus();
-            if (!room.talk.isEmpty()) toEnd();
+            if (change != null) {
+                note.setText(change.text);
+                note.setSelection(note.getText().length());
+            }
+            if (answering != null || change != null) note.requestFocus();
+            if (!room.talk.isEmpty() && change == null) toEnd();
         });
     }
 
@@ -727,7 +772,9 @@ public class BoardsActivity extends Screen {
                 TextView where = text(c, p.button() ? p.value : p.url, 13, look.soft);
                 where.setPadding(0, dp(2), 0, 0);
                 where.setTextIsSelectable(true);
-                links(c, p.button() ? "Try it" : "Open", (Runnable) () -> tap(p),
+                links(c, p.button() || p.waiting ? null : "Inspect", (Runnable) () -> inspect(b, p, null, () -> hotLinks(b)),
+                        p.button() ? "Try it" : "Open", (Runnable) () -> tap(p),
+                        p.button() || p.waiting || p.author != me ? null : "Edit", (Runnable) () -> editLink(b, p),
                         p.waiting || !(b.mine || p.author == me) ? null : "Take down", (Runnable) () -> confirm("Take this hot link down for everyone?",
                                 "Take down", () -> App.run(this, () -> {
                                     locked().delete(b.id, p.id);
@@ -882,7 +929,8 @@ public class BoardsActivity extends Screen {
                 text(c, it.title, 15, look.text).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                 text(c, Locked.sizeOf(it.file.optLong("size")) + " · " + names.get(it.author)
                         + (it.waiting ? " · waiting to be sent" : it.at.length() < 10 ? "" : " · " + when(it.at)), 13, look.soft).setPadding(0, dp(2), 0, 0);
-                links(c, it.waiting ? null : "Save", (Runnable) () -> saveFile(it),
+                links(c, it.waiting ? null : "Inspect", (Runnable) () -> inspect(b, it, names.get(it.author), () -> files(b)),
+                        it.waiting ? null : "Save", (Runnable) () -> saveFile(it),
                         b.mine || it.author == me ? "Delete" : null, (Runnable) () -> confirm("Delete " + it.title + " for everyone?",
                                 "Delete", () -> App.run(this, () -> {
                                     locked().delete(b.id, it.id);
@@ -890,6 +938,188 @@ public class BoardsActivity extends Screen {
                                 }, ok -> files(b))));
             }
             main(button("Add a file", () -> pickFile(b.id)));
+        });
+    }
+
+    /** One of my hot links, changed: its name, where it goes, or both. */
+    private void editLink(Locked.Board b, Locked.Item p) {
+        at = TAB;
+        page("Edit hot link");
+        up(b.name, () -> hotLinks(b));
+        say("Everyone in the room sees the change.", 14);
+        EditText name = field("Name, like Community Playlist", InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        name.setText(p.title);
+        EditText url = field("Link", InputType.TYPE_TEXT_VARIATION_URI);
+        url.setText(p.url);
+        main(button("Save", () -> {
+            String link = Locked.firstLink(url.getText().toString().trim());
+            if (link.isEmpty()) {
+                url.setError("That needs to be a web link, starting https://");
+                return;
+            }
+            String named = name.getText().toString();
+            App.run(this, () -> {
+                locked().editPin(b.id, p.id, named, link, Instant.now().toString());
+                return true;
+            }, ok -> sync(() -> hotLinks(b)));
+        }));
+        button("Don't change it", () -> hotLinks(b));
+    }
+
+    // ---- inspect: a link or a file looked at here, in the room, before it is opened or saved
+    /** What a link says about itself, or a file opened on this phone. Nothing goes anywhere until a button is tapped. */
+    private void inspect(Locked.Board b, Locked.Item it, String who, Runnable back) {
+        at = TAB;
+        String from = (who == null ? "" : ("You".equals(who) ? "You" : who) + " \u00b7 ") + when(it.at)
+                + (it.edited.isEmpty() ? "" : " \u00b7 edited");
+        if (!it.isFile()) {
+            String[] clean = Locked.clean(it.url);
+            Uri u = Uri.parse(it.url);
+            boolean secure = "https".equals(u.getScheme());
+            String site = u.getHost() == null ? it.url : u.getHost().replaceFirst("^(www|m)\\.", "");
+            page("Inspect");
+            up(b.name, back);
+            LinearLayout c = card(look.accent2, true, null);
+            if (it.pin() && !it.title.isEmpty()) text(c, it.title, 13, look.accent2).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            text(c, site, 19, look.text).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            TextView full = text(c, it.url, 14, look.soft);
+            full.setPadding(0, dp(3), 0, 0);
+            full.setTextIsSelectable(true);
+            tags(c, secure ? "Secure link" : "Not secure", secure ? look.good : look.warn,
+                    clean[1].isEmpty() ? null : "Tracking tag", look.warn, it.pin() ? "Hot link" : null, look.accent2);
+            text(c, from, 12, look.faint).setPadding(0, dp(4), 0, 0);
+            if (!secure) notice("This link isn't secure: what you send or read there can be seen on the way.");
+            if (!clean[1].isEmpty()) notice("It carries " + (clean[1].contains(",") ? "tags" : "a tag") + " (" + clean[1]
+                    + ") that only " + (clean[1].contains(",") ? "tell" : "tells") + " the site who shared it. You can open it without.");
+            main(button(clean[1].isEmpty() ? "Open" : "Open without the tag", () -> link(clean[0])));
+            if (!clean[1].isEmpty()) button("Open as it was shared", () -> link(it.url));
+            button("Copy link", () -> copy(clean[0]));
+            askLoyd(b, it, "link", () -> new org.json.JSONObject().put("link", it.url));
+            return;
+        }
+        page("Inspect");
+        up(b.name, back);
+        say("Opening it here\u2026", 14);
+        App.run(this, () -> locked().getFile(it), bytes -> {
+            page("Inspect");
+            up(b.name, back);
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, o);
+            boolean picture = o.outWidth > 0 && o.outHeight > 0;
+            boolean words = !picture && Locked.readsAsText(bytes);
+            String kind = !picture ? (words ? "Text" : "File") : "image/png".equals(o.outMimeType) ? "PNG picture"
+                    : "image/jpeg".equals(o.outMimeType) ? "JPEG photo" : "image/gif".equals(o.outMimeType) ? "GIF picture"
+                    : "image/webp".equals(o.outMimeType) ? "WebP picture" : "Picture";
+            LinearLayout c = card(look.accent2, true, null);
+            text(c, it.title, 17, look.text).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            text(c, kind + (picture ? " \u00b7 " + o.outWidth + " by " + o.outHeight : "") + " \u00b7 "
+                    + Locked.sizeOf(bytes.length), 14, look.soft).setPadding(0, dp(3), 0, 0);
+            tags(c, "Checked: exactly what was sent", look.good);
+            text(c, from, 12, look.faint).setPadding(0, dp(4), 0, 0);
+            android.graphics.Bitmap small = null;
+            if (picture) {
+                small = shrink(bytes, o, 2048);
+                if (small != null) {
+                    android.widget.ImageView see = new android.widget.ImageView(this);
+                    see.setImageBitmap(small);
+                    see.setAdjustViewBounds(true);
+                    see.setContentDescription("The picture " + it.title);
+                    LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(-1, -2);
+                    wide.setMargins(0, dp(6), 0, dp(6));
+                    column.addView(see, wide);
+                } else say("This picture is too big to show here. Save it to open it.", 14);
+            } else if (words) {
+                String all = new String(bytes, 0, Math.min(bytes.length, 60000), java.nio.charset.StandardCharsets.UTF_8);
+                boolean cut = all.length() > 20000 || bytes.length > 60000;
+                LinearLayout t = card(0, false, null);
+                TextView read = text(t, cut ? all.substring(0, Math.min(all.length(), 20000)) : all, 13, look.text);
+                read.setTypeface(android.graphics.Typeface.MONOSPACE);
+                read.setTextIsSelectable(true);
+                if (cut) say("That is the start of it. Save the file to read the rest.", 13);
+            } else say("This kind of file can't be shown here. Save it to open it with another app.", 14);
+            main(button("Save file", () -> saveFile(it)));
+            final android.graphics.Bitmap seen = small;
+            final int wide = o.outWidth, high = o.outHeight;
+            askLoyd(b, it, "file", () -> {
+                org.json.JSONObject body = new org.json.JSONObject().put("name", it.title).put("size", bytes.length);
+                byte[] send;
+                if (picture && seen != null) {
+                    send = forLoyd(seen);
+                    body.put("small", true).put("of", new org.json.JSONObject().put("width", wide).put("height", high).put("what", kind));
+                } else send = java.util.Arrays.copyOf(bytes, Math.min(bytes.length, words ? 150000 : 4096));
+                return body.put("data", android.util.Base64.encodeToString(send, android.util.Base64.NO_WRAP));
+            });
+        }, back);
+    }
+
+    /** A picture small enough to show: at most this many pixels on its longer side, or null when it won't fit in memory. */
+    private static android.graphics.Bitmap shrink(byte[] bytes, android.graphics.BitmapFactory.Options bounds, int most) {
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inSampleSize = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / o.inSampleSize > most) o.inSampleSize *= 2;
+        try {
+            return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, o);
+        } catch (OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    /** The picture as Loyd gets it: made small, so it is quick to send and to look at. */
+    private static byte[] forLoyd(android.graphics.Bitmap seen) {
+        int side = 1024;
+        while (true) {
+            float by = Math.min(1f, side / (float) Math.max(seen.getWidth(), seen.getHeight()));
+            android.graphics.Bitmap less = by == 1f ? seen : android.graphics.Bitmap.createScaledBitmap(seen,
+                    Math.max(1, Math.round(seen.getWidth() * by)), Math.max(1, Math.round(seen.getHeight() * by)), true);
+            for (int quality = 80; quality >= 40; quality -= 20) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                less.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out);
+                if (out.size() <= 150000 || (side <= 256 && quality <= 40)) return out.toByteArray();
+            }
+            side /= 2;
+        }
+    }
+
+    private void copy(String words) {
+        getSystemService(android.content.ClipboardManager.class)
+                .setPrimaryClip(android.content.ClipData.newPlainText("link", words));
+        if (Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(this, "Copied", android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** Loyd looks too, when asked: this one link or file goes to your own Loyd, which says what it is. */
+    private void askLoyd(Locked.Board b, Locked.Item it, String what, App.Work<org.json.JSONObject> body) {
+        group("Loyd", look.accent, 0);
+        String home = Own.address(this);
+        if (home == null) {
+            say("Loyd can look at this too, once your own Loyd's address is set on the main screen.", 13);
+            return;
+        }
+        say("Ask Loyd sends this one " + what + " to your own Loyd (" + host(home) + ") so it can look. "
+                + "Nothing else leaves the room, and Loyd keeps no copy.", 13);
+        Button[] ask = new Button[1];
+        ask[0] = button("Ask Loyd to look", () -> {
+            ask[0].setEnabled(false);
+            ask[0].setText("Loyd is looking\u2026");
+            App.run(this, () -> Own.inspect(this, body.run()), got -> {
+                ask[0].setText("Ask Loyd again");
+                ask[0].setEnabled(true);
+                String says = got.optString("says").trim(), by = got.optString("by"), note = got.optString("note");
+                LinearLayout c = card(look.accent, true, null);
+                text(c, by.isEmpty() ? "What it says about itself" : "Loyd says", 13, look.accent).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                TextView said = text(c, says, 15, look.text);
+                said.setPadding(0, dp(3), 0, dp(2));
+                said.setTextIsSelectable(true);
+                if (!note.isEmpty() || !by.isEmpty()) text(c, note.isEmpty() ? by : note, 12, look.faint);
+                links(c, b.needsKey || says.isEmpty() ? null : "Post it in the room", (Runnable) () -> App.run(this, () -> {
+                    locked().write(b.id, (by.isEmpty() ? "Inspected: " : "Loyd looked at this: ") + says, "", it.id, Instant.now().toString());
+                    return true;
+                }, ok -> sync(() -> open(b.id))), "Copy", (Runnable) () -> copy(says));
+                toEnd();
+            }, () -> {
+                ask[0].setText("Ask Loyd to look");
+                ask[0].setEnabled(true);
+            });
         });
     }
 

@@ -36,6 +36,13 @@ const refused = async (fn) => { try { await fn(); } catch (e) { return e.message
   ok(it.kind === 'talk', 'so is a broken file note');
   T.fill(it, { v: 1, text: 'x', url: 'javascript:alert(1)' });
   ok(it.url === '', 'only web links become links');
+  const cl = T.cleanLink('https://youtube.com/shorts/9cl9?si=abc&t=10&utm_source=x#top');
+  ok(cl.clean === 'https://youtube.com/shorts/9cl9?t=10#top' && cl.tags.join() === 'si,utm_source', "inspect finds a link's tracking tags, as the phone does");
+  ok(T.cleanLink('https://example.com/a?id=2').tags.length === 0 && T.cleanLink('https://example.com/a?si=1').clean === 'https://example.com/a', 'and leaves a plain link alone');
+  ok(T.sniff(new TextEncoder().encode('# Plan\n\nBuy wood, café.\n')).kind === 'text' && T.sniff(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10])).what === 'PNG picture'
+     && T.sniff(Uint8Array.from([0, 1, 2, 3])).kind === 'other' && T.sniff(new Uint8Array(0)).kind === 'other', 'inspect tells a picture, words and other files apart by their first bytes');
+  T.fill(it, { v: 1, text: 'x', edited: '2027-01-02T00:00:00Z' });
+  ok(it.edited === '2027-01-02T00:00:00Z', 'an edited note says so');
   if (!server) { console.log(passed + ' passed'); return; }
 
   const phone = spawn(java[0], java.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -89,6 +96,17 @@ const refused = async (fn) => { try { await fn(); } catch (e) { return e.message
   ok(theirs.length === 1 && theirs[0].name === 'Window room' && theirs[0].readable, 'the friend opens the room');
   await sam.write(room, 'hello from Sam');
   ok((await L.items(room)).some(i => i.text === 'hello from Sam' && L.name(i.author) === 'Sam'), 'and writes in it');
+  // Editing: my own note changes for everyone and keeps its place; nobody else can change it.
+  await L.write(room, 'see https://exmaple.com/v');
+  const typo = (await L.items(room)).find(i => i.text.startsWith('see '));
+  await L.edit(room, typo, 'see https://example.com/v');
+  const fixed = (await sam.items(room)).find(i => i.id === typo.id);
+  ok(fixed.text === 'see https://example.com/v' && fixed.url === 'https://example.com/v' && fixed.edited && fixed.at === typo.at,
+     'an edit in the window reaches the friend, marked edited, in the same place');
+  ok(/who wrote/.test(await refused(() => sam.edit(room, fixed, 'mine now'))), 'only its writer can change a note');
+  const forged = { ...fixed, author: sam.dev.user };
+  ok(/not yours/.test(await refused(() => sam.edit(room, forged, 'mine now'))), 'and the Loyd refuses anyone else too');
+  ok(/delete it/.test(await refused(async () => L.edit(room, (await L.items(room)).find(i => i.id === typo.id), '  '))), "a note can't be edited down to nothing");
   ok(T.b64(T.unbase32(samCode)).length === 28, "their recovery code reads back");
   const again = fresh();
   again.dev = { token: sam.dev.token, user: sam.dev.user };

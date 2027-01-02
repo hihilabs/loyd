@@ -19,12 +19,17 @@ final class Wire implements Locked.Http {
     }
 
     static Locked.Reply send(String method, String url, Map<String, String> headers, String body) throws IOException {
+        return send(method, url, headers, body, 30000);
+    }
+
+    /** The same, for an answer that takes a while (Loyd's model looking at something). */
+    static Locked.Reply send(String method, String url, Map<String, String> headers, String body, int wait) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
             c.setRequestMethod(method);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(10000);
-            c.setReadTimeout(30000);
+            c.setReadTimeout(wait);
             for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
             if (body != null) {
                 c.setRequestProperty("Content-Type", "application/json");
