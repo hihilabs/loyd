@@ -141,3 +141,26 @@ def test_hihilabs_code_gets_no_sandbox(room, box):
     _git(box["repo"], "remote", "add", "origin", "git@github-hihi-labs:hihilabs/hihi.labs.git")
     said = room["w"].post("/api/term/sandbox", board=BOARD, person=room["dexter"], cwd=box["repo"])
     assert said[0] == 403 and "hihilabs" in said[1]["error"]
+
+
+def test_a_project_rooms_sandbox_opens_only_on_that_projects_folder(room, box):
+    """The window says which project a room belongs to and where its folder is, and the sandbox goes
+    there whatever page asked: never another project's folder (binsky 2027-01-02, finding the terminal)."""
+    w = room["w"]
+    seen = w.get(f"/api/term/room?board={BOARD}")[1]
+    assert seen["project"] is None and seen["folder"] is None and seen["desk"]["terminal"] is True
+    assert w.post("/api/room", place="local", id=7, board=BOARD, name="Garden")[0] == 200
+    assert w.get(f"/api/term/room?board={BOARD}")[1]["project"] == {"place": "local", "project": "7", "name": "Garden"}
+    none = w.post("/api/term/sandbox", board=BOARD, person=room["dexter"])
+    assert none[0] == 400 and "Use this folder" in none[1]["error"]              # no folder kept for it yet
+    assert w.ask("POST", "/api/code/folder", {"place": "local", "id": 7, "on": "desk", "path": box["repo"]})[0] == 200
+    assert w.get(f"/api/term/room?board={BOARD}")[1]["folder"] == box["repo"]
+    other = os.path.join(str(box["code"]), "other")
+    os.makedirs(other)
+    wrong = w.post("/api/term/sandbox", board=BOARD, person=room["dexter"], cwd=other)
+    assert wrong[0] == 400 and "Garden" in wrong[1]["error"] and box["repo"] in wrong[1]["error"]
+    if not shutil.which("bwrap"):
+        pytest.skip("bwrap isn't installed here")
+    code, t = w.post("/api/term/sandbox", board=BOARD, person=room["dexter"], cols=80, rows=24)       # no folder sent
+    assert code == 200 and t["sandbox"] == room["dexter"] and t["cwd"] == box["repo"], t
+    assert w.post("/api/term/end", id=t["id"])[0] == 200
