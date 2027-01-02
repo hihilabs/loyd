@@ -25,7 +25,7 @@ _NAME = re.compile(r"TOKEN|KEY|SECRET|PASSW|CREDENTIAL|COOKIE|LOYD_BRAIN_CMD", r
 PLACES = re.compile(r"""(?xi)
     /proc/[^\s/]+/(environ|mem|maps|fd|cwd|root)\b | \benviron\b
   | (^|[\s/'"=])\.env(?!\.example)(\.[\w-]+)?($|[\s'";|&)]) | \.ssh(/|\b) | \bauthorized_keys\b | \bid_(rsa|ed25519|ecdsa)\w*
-  | gui-places\.json | audit\.jsonl | /etc/loyd(/|\b)
+  | gui-places\.json | gui-tailscale\.json | audit\.jsonl | /etc/loyd(/|\b)
 """)
 
 

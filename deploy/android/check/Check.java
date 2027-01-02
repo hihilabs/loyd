@@ -208,6 +208,13 @@ final class Check {
                 "the invite is one link, with my fingerprint in it");
         java.util.Map<String, String> q = new java.util.HashMap<>();
         for (String kv : link.substring(link.indexOf('#') + 1).split("&")) q.put(kv.split("=")[0], kv.split("=")[1]);
+        String two = Locked.inviteText("Band", link, "https://login.tailscale.com/admin/invite/abc");
+        ok(two.indexOf("admin/invite/abc") < two.indexOf("#j=") && two.contains("You stay signed in to your own account")
+                && !Locked.inviteText("Band", link, "").contains("Tailscale"),
+                "a friend with their own Tailscale reads the Tailscale step first; one who can open this Loyd gets the link alone");
+        ok(!a.share().optBoolean("on") && a.shares(board).length() == 0
+                && refused(() -> a.shareLink(board, link.substring(link.indexOf("#j=") + 3, link.indexOf("&k=")))).contains("isn't connected"),
+                "a Loyd with no Tailscale key says so, and makes no share link");
         ok(a.invites(board).size() == 1 && !a.invites(board).get(0).used, "the invite waits, unused");
         Locked g = new Locked(new Wire(), new Memory());
         ok(refused(() -> g.pairInvite(url, q.get("j"), Crypto.b64url(Crypto.random(32)), q.get("f"), "Geoff", "Pixel"))

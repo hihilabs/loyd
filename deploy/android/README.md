@@ -14,6 +14,12 @@ bar). On Android 12 and later the app starts with a one-second boot intro: the l
 themselves and the o sends out a ring (`res/drawable/boot.xml`, lighter colours when the phone is
 in light mode; `Boot.java` keeps it up until the drawing ends). The window plays the same intro
 once per visit (`#boot` in `gui/app.css`), so the page skips it inside the app.
+0.31: **Invite a friend who has their own Tailscale.** Invite by text first asks how they reach your
+Loyd. Someone with a Tailscale of their own, or none yet, gets two steps, the Tailscale one first: a
+link that adds your Loyd's machine to their Tailscale while they stay on their own account. When your
+Loyd holds a Tailscale key (set up once in the Loyd window) it makes that link itself, one per invite,
+and Open invites says when they have accepted it. With no link at all the app says why the room link
+wouldn't open for them, and makes no invite.
 0.29: **Rooms on every Loyd, not only the first.** With rooms on more than one Loyd, a new room asks
 where it lives, with a button for each Loyd and your own one first, and People and codes lists the
 people on each Loyd, so someone who is only on your second Loyd can be checked from there. On the
