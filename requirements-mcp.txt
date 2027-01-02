@@ -6,3 +6,6 @@ uvicorn>=0.30
 # The QR code the Loyd window (gui.py) shows to add a phone. Pure Python, no dependencies.
 segno>=1.6,<2
 # starlette + anyio come in as mcp deps; pinned transitively.
+# Seals backup circle copies (circle.py, ChaCha20-Poly1305). Already came in through mcp's pyjwt[crypto];
+# named here so it can't drop out unnoticed.
+cryptography>=42

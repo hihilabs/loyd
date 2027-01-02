@@ -31,6 +31,7 @@ ships, add a row here in the same change.
 | have Hi Hi send work to a Loyd on another box | `hivenode.py` (the `hive` service, or **Join the Hi Hi hive** in the app) | `deploy/standalone/README.md` |
 | keep project memory on this box instead | `LOYD_BRAIN_DB=<file>`: the same tools in SQLite | `localbrain.py` |
 | back up, export or restore that memory | **Memory** in the Loyd window, or `python localbrain.py backup` / `restore` | `brainfile.py`, `deploy/standalone/README.md` (Your memory is safe across updates) |
+| keep a sealed copy of that memory on a friend's Loyd, or hold one for them | `docker compose exec gui python circle.py help` (start, add, push, restore / lend, stop-lending) | `circle.py` |
 | a weekly report on my phone and my health | **My week** (every Loyd has it); ask "how was my week"; allow health data in the Loyd app's Phone screen | `myweek.py`, `deploy/android/README.md` |
 | weather at home and snow on my mountains | My week page, **Outside**: Set up weather (home, then ski areas within a distance or picked); or ask "how is the skiing"; the Monday report gets the week ahead; `LOYD_WEATHER=off` stops every call | `weather.py` |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |

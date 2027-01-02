@@ -81,6 +81,7 @@ profiles.apply()                                   # before tools reads the envi
 import assistant                                   # noqa: E402
 import brainfile                                   # noqa: E402
 import boards                                      # noqa: E402
+import circle                                      # noqa: E402
 import reminders                                   # noqa: E402
 import audit                                       # noqa: E402
 import hihibrain                                   # noqa: E402
@@ -1767,9 +1768,36 @@ class Handler(BaseHTTPRequestHandler):
             status, answer = 500, {"error": "something went wrong on this board server"}
         self._send(answer, status)
 
+    # Backup circle (circle.py): a friend's Loyd sends or fetches sealed copies with its own lend
+    # code or recovery proof, never the window's cookie. The body is read by circle, in pieces.
+    def _circle(self):
+        parts = urlsplit(self.path)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 <= n <= circle.MOST:
+            self.close_connection = True
+            return self._send({"error": "too big"}, 413)
+        try:
+            status, answer, file = circle.handle(self.command, parts.path[len("/circle/api/"):], self.headers,
+                                                 self.rfile, n)
+        except Exception as e:
+            log(f"circle: {type(e).__name__}: {e}")
+            status, answer, file = 500, {"error": "something went wrong in this Loyd's backup circle"}, None
+        if status != 200 or file is None:
+            self.close_connection = self.close_connection or status != 200
+            return self._send(answer, status)
+        size = os.path.getsize(file)
+        self._head(200, "application/octet-stream", size, {"Cache-Control": "no-store"})
+        with open(file, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, circle.CHUNK)
+
     def do_PUT(self):
         if urlsplit(self.path).path.startswith("/ideas/api/"):
             return self._boards()
+        if urlsplit(self.path).path.startswith("/circle/api/"):
+            return self._circle()
         self._send({"error": "Nothing here."}, 405)
 
     do_DELETE = do_PUT
@@ -1778,6 +1806,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path.startswith("/ideas/api/") and self.command == "GET":
             return self._boards()
+        if path.startswith("/circle/api/") and self.command == "GET":
+            return self._circle()
         if path == "/oauth/google":                     # public: Google sends the browser back here
             return self._route(OAUTH)
         if path.startswith("/api/") or path == "/healthz":
@@ -1800,6 +1830,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if urlsplit(self.path).path.startswith("/ideas/api/"):
             return self._boards()
+        if urlsplit(self.path).path.startswith("/circle/api/"):
+            return self._circle()
         self._route(POSTS)
 
     # signing in
@@ -2519,6 +2551,8 @@ def main(argv=None):
     log(f"Loyd window · {tools.readonly_isolation()}")
     if localbrain.enabled() and not tools.HIVE:
         threading.Thread(target=week_clock, daemon=True).start()
+    if localbrain.enabled():
+        threading.Thread(target=circle.clock, args=(log,), daemon=True).start()   # pushes only with friends added
     Server((host, port)).serve_forever()
 
 
