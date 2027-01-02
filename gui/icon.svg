@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect x="6" y="6" width="116" height="116" rx="28" fill="#1d1630"/>
-  <circle cx="44" cy="54" r="22" fill="#ff5fa8"/>
-  <circle cx="84" cy="54" r="22" fill="#5fd4ff" fill-opacity="0.9"/>
-  <text x="64" y="104" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="24" fill="#ffffff">Loyd</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="6" y="6" width="116" height="116" rx="28" fill="#120c1f"/><rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" fill="none" stroke="#3a2b5c" stroke-width="1.5"/><g transform="translate(64 64) scale(1.18) translate(-54 -55)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"><g stroke="#ff5fa8"><path d="M19,38 L19,62"/><path d="M53,48 L60.1,61"/><path d="M65,48 L56,72"/><path d="M89,55 A7,7 0 1,1 75,55 A7,7 0 1,1 89,55"/><path d="M89,38 L89,62"/></g><path d="M29,55 A7,7 0 1,0 43,55 A7,7 0 1,0 29,55" stroke="#5fd4ff"/><circle cx="36" cy="55" r="2.6" fill="#ffffff" stroke="none"/></g></svg>

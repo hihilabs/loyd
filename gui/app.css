@@ -57,14 +57,25 @@ input, textarea { background: var(--bg); border: 1px solid var(--line); border-r
 .hint { color: var(--faint); font-size: 12.5px; }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
-.logo { color: var(--pink); font: 700 12px/1.15 var(--mono); white-space: pre; user-select: none; }
+.logo { color: var(--pink); user-select: none; line-height: 0; }
+.logo svg { width: 150px; height: auto; overflow: visible; }
+.logo .stroke { fill: none; stroke: currentColor; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.logo .o { stroke: var(--blue); }
+.logo .eye { fill: var(--text); transform-box: fill-box; transform-origin: center; }
+/* the intro: l, o, y and d write themselves one after another, then the eye pops open */
+.logo.intro .stroke { stroke-dasharray: 1; animation: write .34s ease-out both; }
+.logo.intro .k2 { animation-delay: .12s; } .logo.intro .k3 { animation-delay: .24s; } .logo.intro .k4 { animation-delay: .36s; }
+.logo.intro .eye { animation: pop .42s .62s cubic-bezier(.3, 1.8, .5, 1) both; }
+@keyframes write { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .logo.intro .stroke, .logo.intro .eye { animation: none; } }
 .busy .logo, .busy #phonebar strong { animation: glow 1.4s steps(7) infinite alternate; }
 @keyframes glow { from { color: var(--glow-from); } to { color: var(--glow-to); } }
 @media (prefers-reduced-motion: reduce) { .busy .logo, .busy #phonebar strong { animation: none; color: var(--glow-to); } }
 
 /* sign in */
 #signin { height: 100%; display: grid; place-content: center; gap: 24px; padding: 20px; }
-#signin .logo { font-size: 16px; }
+#signin .logo svg { width: 230px; }
 #signin-form { display: grid; gap: 10px; width: min(340px, 86vw); }
 #code { font-size: 20px; padding: 10px 12px; }
 #signin-form .go { padding: 10px; }
@@ -204,7 +215,7 @@ body.ideas-page #board { position: fixed; inset: 0; margin: 0; width: 100vw; hei
 
 @media (max-width: 1100px) and (min-width: 761px) {
   #app { grid-template-columns: 230px minmax(0, 1fr) 270px; }
-  #side > .logo { font-size: 10.5px; }
+  #side > .logo svg { width: 120px; }
 }
 @media (max-width: 760px) {
   #app { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }

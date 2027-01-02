@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Loyd window's background (the bg colour in gui/app.css): behind the icon and the splash. -->
+    <color name="loyd_bg">#120C1F</color>
+</resources>

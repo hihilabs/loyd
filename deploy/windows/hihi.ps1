@@ -25,11 +25,25 @@ function Pause-HiHi { [void](Read-Host 'Press Enter to go on') }
 function Show-Logo {
   Clear-Host
   Write-Host ''
-  Write-Host '   _   _ _   _   _ _' -ForegroundColor Magenta
-  Write-Host '  | | | (_) | | | (_)' -ForegroundColor Magenta
-  Write-Host '  | |_| |_  | |_| |_' -ForegroundColor Magenta
-  Write-Host '  |  _  | | |  _  | |' -ForegroundColor Magenta
-  Write-Host '  |_| |_|_| |_| |_|_|   Loyd, on your own box' -ForegroundColor Magenta
+  # The logo, as on the app and the window: l, y and d pink, the o blue with a white eye.
+  # Made from character codes, so Windows PowerShell 5.1 reads this file right without a BOM.
+  $f = [string][char]0x2588; $t = [string][char]0x2580; $b = [string][char]0x2584
+  $L  = '##', '##', '##', '##', '##', '  '
+  $OL = '   ', ' _#', '## ', '## ', ' ^#', '   '
+  $OM = '  ', '##', '__', '^^', '##', '  '          # rows 2 and 3 are the eye
+  $OR = '   ', '#_ ', ' ##', ' ##', '#^ ', '   '
+  $Y  = '        ', '##    ##', '##    ##', '^#_  _#^', '  ^##^  ', '__#^    '
+  $D  = '      ##', ' _######', '##    ##', '##    ##', ' ^######', '        '
+  $px = { param($s) $s.Replace('#', $f).Replace('^', $t).Replace('_', $b) }
+  for ($i = 0; $i -lt 6; $i++) {
+    $eye = if ($i -eq 2 -or $i -eq 3) { 'White' } else { 'Cyan' }
+    Write-Host ('  ' + (& $px $L[$i]) + '  ') -NoNewline -ForegroundColor Magenta
+    Write-Host (& $px $OL[$i]) -NoNewline -ForegroundColor Cyan
+    Write-Host (& $px $OM[$i]) -NoNewline -ForegroundColor $eye
+    Write-Host (& $px $OR[$i]) -NoNewline -ForegroundColor Cyan
+    Write-Host ('  ' + (& $px $Y[$i]) + '  ' + (& $px $D[$i])) -NoNewline -ForegroundColor Magenta
+    if ($i -eq 5) { Write-Host '   on your own box' -ForegroundColor DarkGray } else { Write-Host '' }
+  }
   Write-Host ''
 }
 

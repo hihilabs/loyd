@@ -2,12 +2,26 @@
 // Loyd goes on the page as text, never as HTML: a note on a far project must not run here.
 'use strict';
 
-const LOGO = ` _                    _
-| |    ___  _   _  __| |
-| |   / _ \\| | | |/ _\` |
-| |__| (_) | |_| | (_| |
-|_____\\___/ \\__, |\\__,_|
-            |___/`;
+// The logo, as on the app and the terminal menu: "loyd" drawn in strokes, l, y and d in the
+// theme's pink (they glow while Loyd works), the o in its blue with an eye. The same shapes as
+// the app icon (deploy/android/.../icon_fg.xml, gui/icon.svg).
+const LOGO = {
+  view: '14 33 80 44',
+  letters: [['k1', 'M19,38 L19,62'], ['k3', 'M53,48 L60.1,61'], ['k3', 'M65,48 L56,72'],
+    ['k4', 'M89,55 A7,7 0 1,1 75,55 A7,7 0 1,1 89,55'], ['k4', 'M89,38 L89,62']],
+  ring: 'M29,55 A7,7 0 1,0 43,55 A7,7 0 1,0 29,55',
+};
+// Once, when the page first draws it: the letters write themselves in turn, then the eye opens.
+function drawLogo(box) {
+  const svg = (tag, a) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const k in a) n.setAttribute(k, a[k]); return n; };
+  const mark = svg('svg', { viewBox: LOGO.view, role: 'img', 'aria-label': 'Loyd' });
+  for (const [k, d] of LOGO.letters) mark.append(svg('path', { d, class: 'stroke ' + k, pathLength: 1 }));
+  mark.append(svg('path', { d: LOGO.ring, class: 'stroke o k2', pathLength: 1 }),
+    svg('circle', { cx: 36, cy: 55, r: 2.6, class: 'eye' }));
+  box.replaceChildren(mark);
+  box.classList.add('intro');
+}
 const $ = id => document.getElementById(id);
 const phone = matchMedia('(max-width: 760px)');
 
@@ -2072,7 +2086,7 @@ function joinPage(hash) {
 }
 
 (async () => {
-  document.querySelectorAll('.logo').forEach(l => { l.textContent = LOGO; });
+  document.querySelectorAll('.logo').forEach(drawLogo);
   if ('serviceWorker' in navigator && !/HiHiWindow/.test(navigator.userAgent)) navigator.serviceWorker.register('sw.js').catch(() => {});
   const hash = new URLSearchParams(decodeURIComponent(location.hash).replace(/^#/, ''));
   if (/^[0-9a-f-]{36}$/.test(hash.get('j') || '') && /^[A-Za-z0-9_-]{43}$/.test(hash.get('k') || '')
