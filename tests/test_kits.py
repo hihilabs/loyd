@@ -343,3 +343,13 @@ def test_containers_and_services_answer_plainly_when_the_program_says_no(tmp_pat
     fake_systemctl = """case "$*" in *--failed*) echo 'backup.service loaded failed failed Nightly backup';; *auto-restart*) ;; *running*) printf 'a.service\\nb.service\\n';; esac"""
     out = _with_fakes(tmp_path, {"systemctl": fake_systemctl}, "server", "services")
     assert "Failed: 1" in out and "backup.service  failed" in out and "Running: 2 services" in out
+
+
+def test_on_another_machine_the_looks_need_no_yes_and_the_changes_do():
+    """gui.LOOK_TOOLS is what the window lets Loyd use on a connected machine without asking.
+    A new kit command is sorted by its mode here, so the pattern can't drift from the kits."""
+    import gui
+    for kit in ("forge", "server", "resources"):
+        for c in _kit_named(kit)["commands"]:
+            name = f"{kit}_{c['name']}"
+            assert bool(gui.LOOK_TOOLS.match(name)) == (c["mode"] == "read"), name

@@ -118,6 +118,7 @@ PROJECT_TOOLS = PROJECT_READS | PROJECT_WRITES
 SHELL_TOOLS = {"run_shell", "run_in_tmux"}
 # On a node, only these run without asking. A name this list doesn't know asks first.
 LOOK_TOOLS = re.compile(r"^(ops_(?!restart|prune)\w+|netdiag_\w+|get_container_status|read_file|read_kb|search_kb|"
+                        r"forge_(?!(merge|tag|sync)$)\w+|server_(?!restart)\w+|resources_\w+|"
                         r"job_output|tmux_read|audit_tail|calendar_agenda|list_reminders)$")
 GLANCE = ("ops_disk_usage", "ops_memory", "ops_gpu_status", "ops_containers")
 # Where a Hi Hi project key (hll_...) goes when no address is typed.
