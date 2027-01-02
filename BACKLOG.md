@@ -16,6 +16,26 @@ If an item turns out bigger than one PR, split it here and do the first piece.
       tool without an argument its schema requires (seen: `netdiag_port({})` after a port check),
       answer with a one-line "needs host and port" instead of running it, and count it in traces.
       Measure with `--loop` on the hard set, three passes before and after.
+## Notes, later (binsky picks the order; not for the backlog task)
+
+First version (2027-01-02, `notes.py`, `gui/notes.js`): notes in a project or in none (only you),
+tags, pins, search, trash, tickable checklists, [[links]] with "Linked from", Share to a room,
+Notes button on phone and desktop, Notes tab (Ctrl+4) in the Loyd window. Notesnook is GPL-3.0,
+so none of its code is used here; only the ideas. Later, roughly in this order:
+
+- [ ] Quick capture on the phone: a "New note" long-press shortcut and "Save as a note" in the
+      share sheet (native app change, next free app version).
+- [ ] A locked note: sealed on the device with its own passphrase (like Notesnook's vault), so even
+      Loyd and this box can't read it. Reuse the rooms crypto (gui/locked.js).
+- [ ] Colours on notes, nested notebooks (sub-projects), and sort by title or date.
+- [ ] Note history: keep the last few versions and put one back.
+- [ ] Reminders on a note, through reminders.py (the phone already rings them).
+- [ ] Pictures and files in a note, sealed pieces like room files.
+- [ ] "Ask Loyd about this note", and let Loyd write a note (MCP tool) into a project notebook.
+- [ ] A note that stays in step with its room copy, instead of one copy at a time.
+- [ ] The trash empties itself after 30 days; import from Notesnook, Keep or Markdown files;
+      Export as Markdown.
+
 ## Needs a human
 
 - [ ] camagent: decide on agreement-gated auto-accept (both models agree → accept, else review) and Qwen + valid-list snap for refrigerant (36% → 86%). See `kb/vision-accuracy.md`.

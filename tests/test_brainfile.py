@@ -23,7 +23,8 @@ SHIPPED = {1: "852ced4f21baf0e1", 2: "721a37f0af4094aa",   # first 16 hex of eac
            4: "b053d6c464ed5729",                     # project rooms (rooms.py)
            5: "54d92f42c499f3f7",                     # notes on a task
            6: "6f3a456a0c560bfd",                     # invites to a locked board (boards.py)
-           7: "141efb80a5593861"}                     # files in a room (boards.py)
+           7: "141efb80a5593861",                     # files in a room (boards.py)
+           8: "b7b3147a35510d4e"}                     # notes of your own (notes.py)
 
 
 def fingerprint(n):
