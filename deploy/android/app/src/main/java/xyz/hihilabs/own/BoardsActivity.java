@@ -436,18 +436,24 @@ public class BoardsActivity extends Screen {
             if ((boolean) got[3]) notice("You're waiting to be let in to a room you were invited to. It shows up here once "
                     + "the person who invited you has synced.");
             if (rows.isEmpty()) say("No rooms yet. Make one here, or open an invite link a friend sent you.", 15);
-            for (int mine = 1; mine >= 0; mine--) {
+            // Grouped by who can read them, which is what you need to know before you write: private
+            // (only you), shared (others are in it), and yours where an older sync never said who is in it.
+            int[] kinds = {Locked.Board.PRIVATE, Locked.Board.SHARED, Locked.Board.UNKNOWN};
+            for (int kind : kinds) {
                 int n = 0;
-                for (Row r : rows) if (r.b.mine == (mine == 1)) n++;
+                for (Row r : rows) if (r.b.level() == kind) n++;
                 if (n == 0) continue;
-                TextView head = group(mine == 1 ? "Yours" : "Shared with you", mine == 1 ? look.accent : look.accent2, n);
+                int lv = kind == Locked.Board.SHARED ? look.accent2 : look.accent;
+                TextView head = group(kind == Locked.Board.PRIVATE ? "Private" : kind == Locked.Board.SHARED ? "Shared" : "Yours", lv, n);
                 for (Row r : rows) {
                     Locked.Board b = r.b;
-                    if (b.mine != (mine == 1)) continue;
-                    // The edge says whose it is: yours in the main accent, a friend's in the second, amber when it can't open yet.
-                    LinearLayout c = card(b.needsKey ? look.warn : b.mine ? look.accent : look.accent2, true, () -> open(b.id));
+                    if (b.level() != kind) continue;
+                    // The edge says which: dots in the main colour for private, stripes in the second for shared, plain amber when it can't open yet.
+                    LinearLayout c = card(b.needsKey ? look.warn : lv, true, () -> open(b.id));
+                    edge(c, b.needsKey ? look.warn : lv, b.needsKey || kind == Locked.Board.UNKNOWN ? SOLO : kind == Locked.Board.PRIVATE ? PRIVATE : SHARED);
                     title(c, b.name, b.unseen > 0 ? b.unseen + " new" : null);
                     tags(c, !b.needsKey ? null : r.check ? "Needs a check" : "Waiting for its key", look.warn,
+                            kind == Locked.Board.PRIVATE ? "Private" : kind == Locked.Board.SHARED ? (b.people > 1 ? "Shared \u00b7 " + b.people + " people" : "Shared") : null, lv,
                             b.mine ? null : "from " + b.from, look.accent2,
                             several ? host(b.server) : null, look.soft,
                             b.project ? "Project" : null, look.good);
@@ -768,14 +774,17 @@ public class BoardsActivity extends Screen {
     }
 
     // What every page of a room starts with: the way back, which Loyd and whose, and the room's tabs.
-    private static final String[] TABS = {"Talk", "Links", "Files", "People"};
+    private static final String[] TABS = {"Talk", "Links", "Files", "People", "Terminal"};
     private int nLinks, nFiles;
 
     private void top(Locked.Board b, int tab) {
         at = tab == 0 ? BOARD : TAB;
         up("Rooms", this::list);
-        Runnable[] go = {() -> open(b.id), () -> hotLinks(b), () -> files(b), () -> members(b)};
+        Runnable[] go = {() -> open(b.id), () -> hotLinks(b), () -> files(b), () -> members(b), () -> terminal(b)};
         corner("Refresh", () -> sync(go[tab]));
+        // Where you are, on every page of the room: private (only you) or shared (and with whom).
+        if (b.level() == Locked.Board.PRIVATE) level(PRIVATE, "Private room", b.who());
+        else if (b.level() == Locked.Board.SHARED) level(SHARED, "Shared room", b.who());
         tags(column, host(b.server), look.soft, b.mine ? "Yours" : "from " + b.from, b.mine ? look.accent : look.accent2,
                 b.project ? "Project" : null, look.good);
         String[] labels = TABS.clone();
@@ -1169,6 +1178,124 @@ public class BoardsActivity extends Screen {
                 ask[0].setEnabled(true);
             });
         });
+    }
+
+    // ---- terminal
+    /**
+     * The room's terminals. Everyone sees the ones shown here and watches; the sandbox the owner opened
+     * for you is yours to type in. The owner also gets where the terminal stands on their computer and
+     * the next step, asked of their own Loyd as the window would (binsky 2027-01-02: "Not an option to
+     * enable terminal in rooms that I can see").
+     */
+    private void terminal(Locked.Board b) {
+        at = BOARD;
+        App.run(this, () -> {
+            org.json.JSONArray shown = locked().terminals(b.id);
+            org.json.JSONObject own = null;
+            String why = null;
+            if (b.mine) {
+                try {
+                    own = Own.ask(this, "GET", "api/term/room?board=" + b.id, null);
+                } catch (Locked.Refused e) {
+                    why = e.status == 404 ? "Your Loyd is older than this. Update it, then come back."
+                            : e.status == 400 || e.status == 403 ? "This room is kept on " + host(b.server) + ", and the Loyd "
+                            + "this app is signed in to isn't in it. Its terminal is switched on from the Loyd window there."
+                            : e.getMessage();
+                } catch (java.io.IOException e) {
+                    why = "Your own Loyd isn't reachable right now.";
+                }
+            }
+            return new Object[]{shown, own, why};
+        }, got -> {
+            org.json.JSONArray shown = (org.json.JSONArray) got[0];
+            org.json.JSONObject own = (org.json.JSONObject) got[1];
+            String why = (String) got[2];
+            page(b.name);
+            top(b, 4);
+            say("A terminal shown here comes from its owner's Loyd as plain text over your connection to it. It isn't "
+                    + "sealed like the talk.", 14);
+            if (shown.length() == 0)
+                say(b.mine ? "None shown here yet." : "None shown right now. When the owner shows a terminal, or opens a "
+                        + "sandbox for you, it is here.", 15);
+            for (int i = 0; i < shown.length(); i++) {
+                org.json.JSONObject t = shown.optJSONObject(i);
+                if (t == null) continue;
+                String id = t.optString("id");
+                boolean yours = t.optBoolean("yours"), done = t.optBoolean("done");
+                org.json.JSONObject mine = Locked.termOf(own, id);
+                LinearLayout c = card(yours ? look.accent : look.accent2, false, done ? null : () -> startActivity(
+                        new Intent(this, TermActivity.class).putExtra(TermActivity.BOARD, b.id).putExtra(TermActivity.ID, id)));
+                text(c, Locked.termName(t, own), 15, look.text).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                text(c, done ? "Ended" : yours ? "Tap to type in it. It holds only this project's folder, with no network."
+                        : "Tap to watch. Nobody but its owner types in it.", 13, look.soft).setPadding(0, dp(2), 0, 0);
+                if (mine != null && !done) {
+                    boolean sandbox = !mine.isNull("sandbox");
+                    links(c, sandbox ? "Take it back" : "Stop showing", (Runnable) () -> ownDo(b, sandbox ? "api/term/end" : "api/term/show",
+                            sandbox ? Locked.body("id", id) : Locked.body("id", id, "board", org.json.JSONObject.NULL)));
+                }
+            }
+            if (b.mine) mineTerminal(b, own, why);
+        });
+    }
+
+    /** The owner's part: is the terminal on their computer there, is it on, and the button that comes next. */
+    private void mineTerminal(Locked.Board b, org.json.JSONObject own, String why) {
+        group("On your computer", look.accent, 0);
+        if (own == null) {
+            say(why == null ? "Your own Loyd didn't answer." : why, 15);
+            button("Check again", () -> terminal(b));
+            return;
+        }
+        org.json.JSONObject desk = own.optJSONObject("desk"), of = own.optJSONObject("project");
+        String folder = own.isNull("folder") ? null : own.optString("folder");
+        if (desk == null) {
+            notice("Not connected. The terminal runs on your computer, through Loyd's helper there, and the helper "
+                    + "isn't running. On that computer, open Loyd Window once. It stays connected after that.");
+            button("Check again", () -> terminal(b));
+            return;
+        }
+        if (of == null) {
+            say("This room isn't a project's room, so it has no terminal. A terminal opens in a project's folder: open the "
+                    + "project on the app's first screen and make this its room (Sharing and resources).", 15);
+            return;
+        }
+        String name = of.optString("name", "the project");
+        if (!desk.optBoolean("terminal")) {
+            say("The terminal on your computer is off.", 15);
+            main(button("Turn it on", () -> confirm("Switch on a terminal on your computer? It runs as you, in your code "
+                    + "folders, and only your own sign-in can use it. Friends watch what you show, and type only in a "
+                    + "sandbox you open for them.", "Turn it on", () -> ownDo(b, "api/desk", Locked.body("terminal", true)))));
+            return;
+        }
+        say("The terminal on your computer is on. Open it" + (folder == null ? "" : " in " + folder)
+                + ", then press Show in the room there and everyone here watches.", 15);
+        main(button("Open the terminal", () -> startActivity(new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(MainActivity.TERMINAL, true)
+                .putExtra(MainActivity.PLACE, of.optString("place")).putExtra(MainActivity.ID, of.optString("project"))
+                .putExtra(MainActivity.NAME, name))));
+        org.json.JSONArray people = own.optJSONArray("people");
+        for (int i = 0; people != null && i < people.length(); i++) {
+            org.json.JSONObject p = people.optJSONObject(i);
+            if (p == null) continue;
+            String who = p.optString("name", "them");
+            button("Open a sandbox for " + who, () -> {
+                if (folder == null) {
+                    confirm("Pick " + name + "'s folder on your computer first. In the Loyd window: the project, its Code "
+                            + "tab, Your computer, then Use this folder.", "OK", () -> { });
+                    return;
+                }
+                confirm("Open a sandbox for " + who + "? They can type in it. It holds only " + folder + ", with no "
+                        + "network, no GPU and no other files. End it with Take it back.", "Open it", () -> ownDo(b,
+                        "api/term/sandbox", Locked.body("board", b.id, "person", p.optInt("id"), "cols", 80, "rows", 24,
+                                "title", name)));
+            });
+        }
+        button("Turn it off", () -> ownDo(b, "api/desk", Locked.body("terminal", false)));
+    }
+
+    /** One step on your own Loyd, then the tab again with what it says now. */
+    private void ownDo(Locked.Board b, String path, org.json.JSONObject body) {
+        App.run(this, () -> Own.ask(this, "POST", path, body), ok -> terminal(b), () -> terminal(b));
     }
 
     private void link(String url) {

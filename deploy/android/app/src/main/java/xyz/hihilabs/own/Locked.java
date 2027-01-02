@@ -64,6 +64,26 @@ final class Locked {
         int unseen;
         boolean project;
         String from = "";
+        // Who else is in it, as of the last sync: what makes a room private (only you) or shared.
+        // people is 0 when nothing has said yet (a room not synced since an older app).
+        int people;
+        List<String> with = new ArrayList<>();
+
+        static final int UNKNOWN = 0, PRIVATE = 1, SHARED = 2;
+
+        int level() { return people == 1 ? PRIVATE : people > 1 || !mine ? SHARED : UNKNOWN; }
+
+        /** "You and Dexter", "You, Dexter and Sam", "You and 4 others"; or who made it when names aren't known. */
+        String who() {
+            if (level() != SHARED) return level() == PRIVATE ? "Only you are in it" : "";
+            if (with.isEmpty() || with.size() > 3) {
+                int others = Math.max(people, with.size() + 1) - 1;
+                return others < 1 ? "from " + from : others == 1 ? "You and 1 other person" : "You and " + others + " other people";
+            }
+            StringBuilder out = new StringBuilder("You");
+            for (int i = 0; i < with.size(); i++) out.append(i == with.size() - 1 ? " and " : ", ").append(with.get(i));
+            return out.toString();
+        }
     }
 
     /** What a note is for. Old notes, and notes from older apps, carry no kind and are talk. */
@@ -175,6 +195,8 @@ final class Locked {
     String personId() { return s.optString("pid"); }
     String myName() { return s.optString("name"); }
     String server() { return s.optString("server"); }
+    /** This phone's sign-in on that Loyd, for the one page that asks it as this person (a room's terminal). */
+    String token() { return s.optString("token", ""); }
     int waiting() throws JSONException { return s.getJSONArray("outbox").length(); }
 
     // ---- the wire
@@ -192,6 +214,55 @@ final class Locked {
             save();
         }
         if (r.status != 200) throw new Refused(out.optString("error", "refused (" + r.status + ")"), r.status);
+        return out;
+    }
+
+    /**
+     * The terminals shown in a room, as its Loyd lists them to this person: id, title, done, sandbox
+     * (one the owner opened for somebody) and yours (that somebody is you). An older Loyd has none.
+     */
+    JSONArray terminals(String board) throws Exception {
+        try {
+            JSONArray out = api("GET", "boards/" + board + "/terminals", null).optJSONArray("terminals");
+            return out == null ? new JSONArray() : out;
+        } catch (Refused e) {
+            if (e.status == 404 || e.status == 405) return new JSONArray();
+            throw e;
+        }
+    }
+
+    /** The owner's own record of a terminal shown in the room (from their Loyd's term/room), or null. */
+    static JSONObject termOf(JSONObject own, String id) {
+        JSONArray mine = own == null ? null : own.optJSONArray("terminals");
+        for (int i = 0; mine != null && i < mine.length(); i++) {
+            JSONObject t = mine.optJSONObject(i);
+            if (t != null && id.equals(t.optString("id"))) return t;
+        }
+        return null;
+    }
+
+    /** What to call a terminal in the room's list. Only its owner knows whose sandbox a sandbox is. */
+    static String termName(JSONObject t, JSONObject own) {
+        if (t.optBoolean("yours")) return "Your sandbox";
+        if (!t.optBoolean("sandbox")) return "A live terminal";
+        JSONObject mine = termOf(own, t.optString("id"));
+        JSONArray people = own == null ? null : own.optJSONArray("people");
+        for (int i = 0; mine != null && people != null && i < people.length(); i++) {
+            JSONObject p = people.optJSONObject(i);
+            if (p != null && !mine.isNull("sandbox") && p.optInt("id", -1) == mine.optInt("sandbox", -2))
+                return p.optString("name", "Someone") + "\u2019s sandbox";
+        }
+        return "A sandbox";
+    }
+
+    /** A small JSON body from name, value pairs. */
+    static JSONObject body(Object... pairs) {
+        JSONObject out = new JSONObject();
+        try {
+            for (int i = 0; i + 1 < pairs.length; i += 2) out.put((String) pairs[i], pairs[i + 1]);
+        } catch (JSONException e) {
+            throw new IllegalArgumentException(e);
+        }
         return out;
     }
 
@@ -418,6 +489,7 @@ final class Locked {
             }
             for (String k : new String[]{"owner", "epoch", "needs_rotation", "name_data", "name_epoch"})
                 b.put(k, card.get(k));
+            if (card.has("people")) b.put("people", card.getInt("people"));    // newer Loyds say how many are in it
             takeKeys(id, b);
             takeItems(id, b);
         }
@@ -730,6 +802,9 @@ final class Locked {
             b.unseen = j.optInt("unseen");
             b.project = s.optJSONObject("rooms") != null && s.optJSONObject("rooms").has(id);
             b.from = person(b.owner).name;
+            JSONArray in = j.optJSONArray("members");       // kept by every sync (handOn)
+            b.people = in != null ? in.length() : j.optInt("people");
+            if (in != null) for (int i = 0; i < in.length(); i++) if (in.getInt(i) != me()) b.with.add(person(in.getInt(i)).name);
             out.add(b);
         }
         Collections.sort(out, (a, b) -> a.name.compareToIgnoreCase(b.name));

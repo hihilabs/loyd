@@ -107,6 +107,25 @@ final class Own {
         return out;
     }
 
+    /**
+     * Asks your own Loyd as the signed-in window would (the cookie the app's window holds), and gives
+     * its answer or its own words for no. Call inside App.run.
+     */
+    static JSONObject ask(Context context, String method, String path, JSONObject body) throws Exception {
+        String home = address(context);
+        if (home == null) throw new Locked.Refused("This phone isn't signed in to a Loyd of your own yet.", 401);
+        Locked.Reply r = Wire.send(method, home + path, headers(home), body == null ? null : body.toString());
+        JSONObject out;
+        try {
+            out = new JSONObject(r.body);
+        } catch (org.json.JSONException e) {
+            throw new Locked.Refused("Your Loyd didn't answer that (" + r.status + ").", r.status);
+        }
+        if (r.status == 401) throw new Locked.Refused("Sign in to your Loyd on the app's first screen, then come back.", 401);
+        if (r.status != 200) throw new Locked.Refused(out.optString("error", "Your Loyd said no (" + r.status + ")."), r.status);
+        return out;
+    }
+
     private static Map<String, String> headers(String home) {
         String cookie = CookieManager.getInstance().getCookie(home);
         Map<String, String> headers = new HashMap<>();
