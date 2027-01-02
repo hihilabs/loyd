@@ -19,7 +19,7 @@ a new file with its rows kept.
 
 Backups: backups/brain-<UTC time>-v<version>-<why>.db, 0600, the newest LOYD_BRAIN_BACKUPS
 (10) kept for each why. They sit on the same disk as the memory: a copy on another machine is
-still the person's own job (bedrock "mutual encrypted backups" is later).
+the backup circle (circle.py): sealed copies on friends' Loyds who lend space.
 
 Stdlib only.
 """
