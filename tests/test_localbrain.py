@@ -203,3 +203,50 @@ def test_a_read_only_caller_cannot_put_away_or_remove(brain):
                        ("update_task", {"task_id": tid, "title": "x"}), ("update_task", {"task_id": tid, "project_id": 1})):
         assert lb.call(name, args, True).startswith("DENIED"), name
     assert brain("update_task", {"task_id": tid, "status": "doing"}, ro=True)["status"] == "doing"
+
+
+def test_the_id_must_be_the_one_they_named(brain):
+    """localbrain.aimed: code, not the model, checks an id against the person's own words."""
+    P = {n: brain("create_project", {"name": n})["created"] for n in ("Shed", "Shed Door", "Taxes 2026", "Try Me")}
+    T = {(p, t): brain("create_task", {"project_id": P[p], "title": t})["created"] for p, t in (
+        ("Shed Door", "buy screws"), ("Shed Door", "paint the door"), ("Shed", "buy screws"), ("Try Me", "Call Mom!"))}
+
+    def proj(said, which, /, open=None, tool="delete_project", **more):
+        return lb.aimed(tool, {"project_id": P[which], **more}, said, P.get(open))[0]
+
+    def task(said, key, open=None, tool="delete_task", **more):
+        return lb.aimed(tool, {"task_id": T[key], **more}, said, P.get(open))[0]
+
+    assert proj("Delete the project Shed Door", "Shed Door") == "go"
+    assert proj("delete shed door", "Shed") == "wrong" and proj("delete Shed", "Shed Door") == "wrong"     # not half a name
+    assert proj("delete the Shed Door project", "Taxes 2026", open="Taxes 2026") == "wrong"
+    assert proj("archive taxes", "Taxes 2026", tool="update_project", status="archived") == "go"            # part of a name
+    assert proj("Archive this project", "Try Me", open="Try Me", tool="update_project", status="archived") == "go"
+    assert proj("Archive this project", "Shed", open="Try Me", tool="update_project", status="archived") == "ask"
+    assert proj("delete the Boat project", "Try Me", open="Try Me") == "ask"                                 # no such thing
+    assert proj("Rename this project to Shed Door", "Try Me", open="Try Me", tool="update_project", name="Shed Door") == "go"
+    assert proj("rename Try Me to Shed Door 2", "Shed Door", tool="update_project", name="Shed Door 2") == "wrong"
+    assert proj("delete Shed and Try Me", "Shed") == proj("delete Shed and Try Me", "Try Me") == "go"
+
+    assert task("delete the task paint the door", ("Shed Door", "paint the door")) == "go"
+    assert task("delete the task paint the door", ("Try Me", "Call Mom!")) == "wrong"
+    assert task("delete call mom", ("Try Me", "Call Mom!")) == "go"
+    assert task("delete the screws task", ("Shed Door", "buy screws"), open="Shed Door") == "go"             # the one in this project
+    assert task("delete buy screws", ("Shed Door", "buy screws"), open="Try Me") == "ask"                    # two of them, neither here
+    assert task("delete it", ("Try Me", "Call Mom!"), open="Try Me") == "ask"
+    assert task("delete all my tasks", ("Try Me", "Call Mom!"), open="Try Me") == "ask"
+    assert task("move call mom to Shed", ("Try Me", "Call Mom!"), tool="update_task", project_id=P["Shed"]) == "go"
+    assert task("anything", ("Try Me", "Call Mom!"), tool="update_task", status="done") == "go"              # only a tick
+    mid = brain("create_project_memory", {"project_id": P["Shed"], "title": "Router", "content": "x"})["created"]
+    assert lb.aimed("delete_item", {"kind": "memory", "id": mid}, "forget the router memory", None)[0] == "go"
+    assert lb.aimed("delete_item", {"kind": "memory", "id": mid}, "forget that", None) == ("ask", f"memory {mid} “Router” in Shed")
+    assert lb.aimed("delete_item", {"kind": "planet", "id": 1}, "x", None)[0] == "go"                         # the tool refuses it
+    assert lb.aimed("delete_task", {"task_id": 999}, "x", None)[0] == "go"
+
+
+def test_a_filtered_list_says_what_it_leaves_out(brain):
+    a = brain("create_project", {"name": "Old boat"})["created"]
+    brain("update_project", {"project_id": a, "status": "archived"})
+    r = brain("list_projects", {"status": "active"})
+    assert "Old boat" not in [p["name"] for p in r["projects"]] and r["not_listed"] == [{"id": a, "name": "Old boat", "status": "archived"}]
+    assert "not_listed" not in brain("list_projects", {})

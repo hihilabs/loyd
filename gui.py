@@ -1260,7 +1260,9 @@ TASK_RULES = ("You can't carry out the work a task describes; you can only recor
 # With the limits off (loyd_asks): he may try the work itself, and may put away or remove.
 FREE_RULES = ("When they ask you to do what a task describes, do it with your tools if you can, and say plainly "
               "when you can't. You can rename, archive and delete projects and tasks: archive is update_project "
-              "with status archived, delete is for good. Change, archive or delete only what they asked for, "
+              "with status archived, delete is for good. Never guess an id: for a project that isn't open, "
+              "find it with list_projects, and its tasks with get_project. If what they named isn't there, say so "
+              "and change nothing. Change, archive or delete only what they asked for, "
               "and report only what a tool result shows.")
 ASSISTANT_RULES = ("When they unload several things at once, file each one with a tool call, without asking: "
                    "something with a time is add_event, something to do is create_task, a loose thought is "
@@ -1358,11 +1360,13 @@ class Chat:
         elif kind == "error":
             self.emit({"kind": "error", "text": data["text"]})
 
-    def ask_person(self, where, name, args):
+    def ask_person(self, where, name, args, which=""):
         cid, slot = secrets.token_urlsafe(6), [threading.Event(), False]
         self.waiting[cid] = slot
         what = args.get("command") if name in SHELL_TOOLS else \
             f"{name} " + " ".join(f"{k}={json.dumps(v)}" for k, v in args.items())
+        if which:                                       # an id says nothing: show what it is
+            what += f"\nThis is {which}"
         self.emit({"kind": "confirm", "chat": self.id, "id": cid, "where": where, "what": str(what)[:2000]})
         t0 = time.time()
         while not slot[0].wait(0.5):
@@ -1511,10 +1515,19 @@ class Chat:
                 return memory
             return place if place.kind == "node" else here
 
+        def aim(name, args):
+            """Is this the one they named (localbrain.aimed)? Only his own memory can be looked up here."""
+            if readonly or name not in PROJECT_TOOLS or memory.kind != "local" or not isinstance(args, dict):
+                return "go", ""
+            return localbrain.aimed(name, args, text, project)
+
         def execute(name, args):
             if name not in offered:                     # a small model invents names now and then
                 return f"ERROR: unknown tool '{name}'."
             args = args if isinstance(args, dict) else {}
+            verdict, words = aim(name, args)
+            if verdict == "wrong":                      # a guessed id: he gets the right one to use instead
+                return f"ERROR: {words}"
             try:
                 return for_model(target(name).call(name, args, actor, readonly))
             except Oops as e:
@@ -1530,8 +1543,10 @@ class Chat:
             if asks == "never":
                 return False
             if asks == "elsewhere":
+                if name in localbrain.OWNER_ONLY and memory.kind != "local":
+                    return True                         # putting away or removing on another machine
                 if name in PROJECT_TOOLS:               # records, here or anywhere: that is what they are for
-                    return False
+                    return aim(name, args)[0] == "ask"  # but not by a guess at which one they meant
                 if target(name).kind == "node":         # another machine: every command and change
                     return not LOOK_TOOLS.match(name)
                 return name in localbrain.CONFIRM       # here: only the wipe nothing can bring back
@@ -1546,7 +1561,7 @@ class Chat:
                           ollama_url=os.getenv("OLLAMA_URL", "http://localhost:11434"),
                           system=system, tool_schemas=schemas, execute=execute, max_iters=8, timeout=600, stream=True,
                           on_event=self.on_event, should_confirm=should_confirm,
-                          confirm=lambda n, a: self.ask_person(target(n).acts(), n, a))
+                          confirm=lambda n, a: self.ask_person(target(n).acts(), n, a, aim(n, a)[1]))
         if not Chat.model_lock.acquire(blocking=False):
             self.emit({"kind": "note", "text": "Loyd is answering another question. Yours is next."})
             while not Chat.model_lock.acquire(timeout=0.5):

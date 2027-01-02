@@ -518,7 +518,7 @@ def test_loyd_archives_renames_and_deletes_in_his_own_memory(owner, model):
     tid = localbrain.create_task(pid, "leftover")["created"]
     model.script[:] = [("update_project", {"project_id": pid, "status": "archived", "name": "Older thing"}),
                        ("delete_task", {"task_id": tid}), ("delete_project", {"project_id": pid}), "Gone."]
-    ev = chat(owner, place="local", project=1, text="archive Old thing, then delete it and its task")
+    ev = chat(owner, place="local", project=1, text="archive Old thing as Older thing, then delete leftover and the Old thing project")
     assert {"update_project", "delete_project", "delete_task", "delete_item"} <= offered(model)
     assert "confirm" not in kinds(ev)
     notes = [e["text"] for e in ev if e["kind"] == "note"]
@@ -526,6 +526,43 @@ def test_loyd_archives_renames_and_deletes_in_his_own_memory(owner, model):
     assert notes[1] == f"Deleted: task {tid} “leftover”."
     assert notes[2].startswith(f"Deleted: project {pid} “Older thing”") and "Restore" in notes[2]
     assert pid not in [p["id"] for p in localbrain.list_projects()["projects"]]
+
+
+def test_a_guessed_id_never_removes_something_else(owner, model):
+    """Seen with the real model on 2027-01-02: asked from another tab, he deleted the wrong project."""
+    shed, other = (localbrain.create_project(n)["created"] for n in ("Shed Door", "Taxes"))
+    screws = localbrain.create_task(shed, "buy screws")["created"]
+    model.script[:] = [("delete_project", {"project_id": other}), ("delete_project", {"project_id": shed}), "Deleted Shed Door."]
+    ev = chat(owner, place="local", project=1, text="Delete the project Shed Door")
+    results = [e["text"] for e in ev if e["kind"] == "result"]
+    assert "confirm" not in kinds(ev) and results[0].startswith("ERROR: Nothing was changed")
+    assert f"project {shed} “Shed Door”" in results[0]                 # he is handed the right one
+    assert {p["name"] for p in localbrain.list_projects()["projects"]} & {"Shed Door", "Taxes"} == {"Taxes"}
+
+    # what they named isn't there: he may not pick another, the person is shown what it is
+    asked = []
+
+    def on(e):
+        if e["kind"] == "confirm":
+            asked.append(e["what"])
+            owner.post("/api/answer", chat=e["chat"], id=e["id"], ok=False)
+    model.script[:] = [("delete_project", {"project_id": other}), ("delete_task", {"task_id": 1}), "Left alone."]
+    chat(owner, on, place="local", project=other, text="delete the Boat project")
+    assert len(asked) == 2 and "“Taxes”" in asked[0] and "“Tell Loyd about this box” in Getting started" in asked[1]
+    assert localbrain.get_project(other) and localbrain.task_brief(1) and not screws == 1
+
+
+def test_removing_on_another_machine_asks(owner, node, model, monkeypatch):
+    pid = add(owner, node)[1]["id"]
+    monkeypatch.setattr(gui.NodePlace if hasattr(gui, "NodePlace") else gui.Node, "schemas",
+                        lambda self: [localbrain._fn("delete_project", "Remove a project.", {"project_id": {"type": "integer"}})])
+    model.script[:] = [("delete_project", {"project_id": 7}), "Left alone."]
+
+    def on(e):
+        if e["kind"] == "confirm":
+            owner.post("/api/answer", chat=e["chat"], id=e["id"], ok=False)
+    assert "confirm" in kinds(chat(owner, on, place=pid, project=7, text="delete this project"))
+    assert "delete_project" not in [n for n, _ in node.ran]
 
 
 def test_a_viewer_cannot_put_away_or_remove(viewer, owner):

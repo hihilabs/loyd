@@ -19,6 +19,7 @@ ships, add a row here in the same change.
 | change something (write a file, restart a container) | operator mode; every write asks y/N in the CLI | `tools.py`, `MCP.md` "Security model" |
 | archive, rename or delete a project or a task in Loyd's own memory | ask Loyd (`update_project`, `delete_project`, `delete_task`, `delete_item`); a copy of the memory is kept before anything is removed | `localbrain.py` |
 | let Loyd in the window work without asking first, or put the limits back | `LOYD_ASK`: `elsewhere` (default), `never`, `changes` | `gui.py` (`loyd_asks`) |
+| know that "delete Shed" removes Shed and nothing else | on his own memory code checks the id Loyd picked against your own words before a rename, archive or delete: named something else, nothing happens; not clear which, you get a yes/no with its real name | `localbrain.py` (`aimed`) |
 | work with no internet | nothing to do: it falls back to the local model | `brain.py`, `kb/pocket-loyd.md` |
 | never use the cloud at all | `LOYD_BRAIN_POLICY=local-only` | `brain.py` |
 | run on a small device | `LOYD_PROFILE=pocket loyd` | `profiles/pocket.json` |
