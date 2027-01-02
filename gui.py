@@ -80,12 +80,14 @@ import profiles                                    # noqa: E402
 profiles.apply()                                   # before tools reads the environment
 import assistant                                   # noqa: E402
 import brainfile                                   # noqa: E402
+import codeview                                    # noqa: E402
 import boards                                      # noqa: E402
 import circle                                      # noqa: E402
 import reminders                                   # noqa: E402
 import audit                                       # noqa: E402
 import hihibrain                                   # noqa: E402
 import ideas                                       # noqa: E402
+import liveterm                                    # noqa: E402
 import localbrain                                  # noqa: E402
 import myweek                                      # noqa: E402
 import rooms                                       # noqa: E402
@@ -1512,6 +1514,17 @@ def prefs(user, new=None):
         return mine
 
 
+def project_folder(place, pid, new=None):
+    """Where a project's code is: {"on": a machine open to Loyd, "path"}, or None. `new` sets it."""
+    key = f"{place}/{pid}"
+    with _prefs_lock:
+        every = _load("gui-folders.json", {})
+        if new is not None:
+            every[key] = new
+            _save("gui-folders.json", every)
+        return every.get(key)
+
+
 def newest_app(folder=None):
     """The newest Loyd app this box serves (gui/my-hihi-<version>.apk): the app offers it when it is
     newer than itself. None when there is none."""
@@ -1870,6 +1883,7 @@ class Handler(BaseHTTPRequestHandler):
             "user": ident["user"], "operator": ident["operator"], "model": os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
             "gpu": os.getenv("LOYD_GPU_NAME", "") or ("" if os.getenv("LOYD_GPU", "cpu") == "cpu" else os.getenv("LOYD_GPU")),
             "changes": tools.mode() == "operator", "hosted": tools.HOSTED, "ideas": localbrain.enabled(),
+            "live": liveterm.may(ident["operator"]) is None,
             "helpers": helpers() if ident["operator"] else [], "prefs": prefs(ident["user"]),
             "keeps": localbrain.enabled(),
             "week": myweek.project_id() if localbrain.enabled() and ident["operator"] else None,
@@ -2030,6 +2044,46 @@ class Handler(BaseHTTPRequestHandler):
         self._send(shell(self.server.places.get(b.get("place")), b.get("command"), str(b.get("cwd") or ""), ident,
                          b.get("confirmed") is True, str(b.get("tab") or "")[:80]))
 
+    # the code view (codeview.py): looks only, and only for an operator, as the shell already shows all of it
+    def _machine(self, pid):
+        p = self.server.places.get(pid)
+        if "run_shell" not in p.names():
+            raise Oops(f"{p.name} isn't a machine open to Loyd.")
+        return p
+
+    def _look(self, q, ident, fn):
+        self._operator(ident)
+        try:
+            self._send(fn(self._machine(q.get("on")), q.get("path"), f"gui:{ident['user']}"))
+        except codeview.Cant as e:
+            raise Oops(str(e))
+
+    def code(self, q, ident):
+        self._look(q, ident, codeview.folder)
+
+    def code_file(self, q, ident):
+        self._look(q, ident, codeview.file)
+
+    def code_changes(self, q, ident):
+        self._look(q, ident, codeview.changes)
+
+    def code_folder(self, q, ident):
+        """Which machine and folder a project's code is in, if someone said."""
+        self._operator(ident)
+        got = project_folder(self.server.places.get(q.get("place")).id, self._pid(q.get("id")))
+        if got and got["on"] not in {p.id for p in self.server.places.all()}:
+            return self._send({"folder": None, "gone": got.get("name") or got["on"]})
+        self._send({"folder": got})
+
+    def code_folder_set(self, b, ident):
+        self._operator(ident)
+        place, pid, on = self.server.places.get(b.get("place")), self._pid(b.get("id")), self._machine(b.get("on"))
+        try:
+            at = codeview.folder(on, b.get("path"), f"gui:{ident['user']}")["path"]      # it has to be there
+        except codeview.Cant as e:
+            raise Oops(str(e))
+        self._send({"folder": project_folder(place.id, pid, {"on": on.id, "path": at, "name": on.name})})
+
     @staticmethod
     def _job(v, ident):
         j = Job.all.get(str(v or ""))
@@ -2042,6 +2096,47 @@ class Handler(BaseHTTPRequestHandler):
 
     def job_stop(self, b, ident):
         self._job(b.get("id"), ident).stop()
+        self._send({"ok": True})
+
+    # the live terminal in a room (liveterm.py): a real shell on this box, for an operator
+    def _term(self, v, ident):
+        try:
+            return liveterm.get(ident["user"], v)
+        except liveterm.Refused as e:
+            raise Oops(str(e), 404)
+
+    def term_open(self, b, ident):
+        place = self.server.places.get(b.get("place") or "local")
+        if place.kind != "local":
+            raise Oops(f"A live terminal opens on this computer only. {place.name} has the one-command shell.")
+        cwd = str(b.get("cwd") or "")
+        if cwd and ("\0" in cwd or not cwd.startswith(("/", "~")) or len(cwd) > 4000):
+            raise Oops("That isn't a folder.")
+        try:
+            t = liveterm.open_term(ident["user"], ident["operator"], str(b.get("tab") or "")[:200], os.path.expanduser(cwd),
+                                   b.get("cols"), b.get("rows"), str(b.get("title") or ""))
+        except liveterm.Refused as e:
+            raise Oops(str(e), 403)
+        except OSError as e:
+            raise Oops(f"The terminal didn't start: {e.strerror}.")
+        self._send(t.about())
+
+    def term_read(self, q, ident):
+        self._send(self._term(q.get("id"), ident).since(max(0, self._pid(q.get("at") or 0)), 20))
+
+    def term_write(self, b, ident):
+        try:
+            self._term(b.get("id"), ident).write(b.get("data"))
+        except liveterm.Refused as e:
+            raise Oops(str(e))
+        self._send({"ok": True})
+
+    def term_size(self, b, ident):
+        self._term(b.get("id"), ident).resize(b.get("cols"), b.get("rows"))
+        self._send({"ok": True})
+
+    def term_end(self, b, ident):
+        self._term(b.get("id"), ident).end()
         self._send({"ok": True})
 
     def jobs(self, _q, ident):
@@ -2444,12 +2539,15 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/chats/find": Handler.chats_find, "/api/loyd": Handler.loyd, "/api/brain": Handler.brain,
         "/api/task": Handler.task, "/api/week": Handler.week, "/api/weather": Handler.weather_brief,
         "/api/room": Handler.room, "/api/rooms": Handler.room_list, "/api/log": Handler.window_log,
-        "/api/services/wait": Handler.service_wait}
+        "/api/services/wait": Handler.service_wait, "/api/code": Handler.code, "/api/code/file": Handler.code_file,
+        "/api/code/changes": Handler.code_changes, "/api/code/folder": Handler.code_folder,
+        "/api/term": Handler.term_read}
 OAUTH = {"/oauth/google": Handler.oauth_google}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
-         "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
+         "/api/code/folder": Handler.code_folder_set, "/api/term/open": Handler.term_open, "/api/term/write": Handler.term_write,
+         "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
          "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
          "/api/weather/set": Handler.weather_set, "/api/room": Handler.room_set,
