@@ -74,6 +74,34 @@ def test_it_opens_a_signed_in_window(box):
     assert wait_for(log, f"chrome --app=http://127.0.0.1:{box.port}/#c=ABCDE-FGHJK")
 
 
+SYSTEMCTL = r"""#!/bin/sh
+echo "systemctl $*" >> "$LOG"
+"""
+
+
+def test_the_helpers_stay_as_user_services(box, tmp_path):
+    """Opening the window once leaves the helpers as user services, so the room's terminal and your
+    code folders are still there after the computer restarts, with the window shut."""
+    desk = box.stack.parent / "desktop"
+    desk.mkdir()
+    for name in ("hihi-helpers", "loyd-work"):
+        (desk / name).write_text("import sys\nsys.exit(0)\n")
+    (tmp_path / "bin" / "systemctl").write_text(SYSTEMCTL)
+    (tmp_path / "bin" / "systemctl").chmod(0o755)
+    p, log = box(SHELL="/bin/zsh", PATH=f"{tmp_path}/bin:/usr/bin:/bin:/odd%path")
+    assert p.returncode == 0, p.stderr
+    units = tmp_path / ".config/systemd/user"
+    for name in ("hihi-helpers", "loyd-work"):
+        unit = (units / f"{name}.service").read_text()
+        assert f'ExecStart=/usr/bin/python3 "{desk / name}"' in unit and "Restart=on-failure" in unit
+        assert f'"HIHI_HOME={tmp_path}/hihi"' in unit and '"SHELL=/bin/zsh"' in unit and "/odd%%path" in unit
+        assert "WantedBy=default.target" in unit
+        assert f"systemctl --user enable --now {name}.service" in log.read_text()
+    assert log.read_text().count("daemon-reload") == 2
+    p, log = box(SHELL="/bin/zsh", PATH=f"{tmp_path}/bin:/usr/bin:/bin:/odd%path")       # nothing changed: no reload
+    assert p.returncode == 0 and log.read_text().count("daemon-reload") == 2
+
+
 def with_app(box, tmp_path, check):
     """hihi-window beside a stand-in for the desktop app."""
     d = tmp_path / "installed"
