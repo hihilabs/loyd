@@ -388,18 +388,24 @@ public class BoardsActivity extends Screen {
             if ((boolean) got[3]) notice("You're waiting to be let in to a room you were invited to. It shows up here once "
                     + "the person who invited you has synced.");
             if (rows.isEmpty()) say("No rooms yet. Make one here, or open an invite link a friend sent you.", 15);
-            for (int mine = 1; mine >= 0; mine--) {
+            // Grouped by who can read them, which is what you need to know before you write: private
+            // (only you), shared (others are in it), and yours where an older sync never said who is in it.
+            int[] kinds = {Locked.Board.PRIVATE, Locked.Board.SHARED, Locked.Board.UNKNOWN};
+            for (int kind : kinds) {
                 int n = 0;
-                for (Row r : rows) if (r.b.mine == (mine == 1)) n++;
+                for (Row r : rows) if (r.b.level() == kind) n++;
                 if (n == 0) continue;
-                TextView head = group(mine == 1 ? "Yours" : "Shared with you", mine == 1 ? look.accent : look.accent2, n);
+                int lv = kind == Locked.Board.SHARED ? look.accent2 : look.accent;
+                TextView head = group(kind == Locked.Board.PRIVATE ? "Private" : kind == Locked.Board.SHARED ? "Shared" : "Yours", lv, n);
                 for (Row r : rows) {
                     Locked.Board b = r.b;
-                    if (b.mine != (mine == 1)) continue;
-                    // The edge says whose it is: yours in the main accent, a friend's in the second, amber when it can't open yet.
-                    LinearLayout c = card(b.needsKey ? look.warn : b.mine ? look.accent : look.accent2, true, () -> open(b.id));
+                    if (b.level() != kind) continue;
+                    // The edge says which: dots in the main colour for private, stripes in the second for shared, plain amber when it can't open yet.
+                    LinearLayout c = card(b.needsKey ? look.warn : lv, true, () -> open(b.id));
+                    edge(c, b.needsKey ? look.warn : lv, b.needsKey || kind == Locked.Board.UNKNOWN ? SOLO : kind == Locked.Board.PRIVATE ? PRIVATE : SHARED);
                     title(c, b.name, b.unseen > 0 ? b.unseen + " new" : null);
                     tags(c, !b.needsKey ? null : r.check ? "Needs a check" : "Waiting for its key", look.warn,
+                            kind == Locked.Board.PRIVATE ? "Private" : kind == Locked.Board.SHARED ? (b.people > 1 ? "Shared \u00b7 " + b.people + " people" : "Shared") : null, lv,
                             b.mine ? null : "from " + b.from, look.accent2,
                             several ? host(b.server) : null, look.soft,
                             b.project ? "Project" : null, look.good);
@@ -683,6 +689,9 @@ public class BoardsActivity extends Screen {
         up("Rooms", this::list);
         Runnable[] go = {() -> open(b.id), () -> hotLinks(b), () -> files(b), () -> members(b)};
         corner("Refresh", () -> sync(go[tab]));
+        // Where you are, on every page of the room: private (only you) or shared (and with whom).
+        if (b.level() == Locked.Board.PRIVATE) level(PRIVATE, "Private room", b.who());
+        else if (b.level() == Locked.Board.SHARED) level(SHARED, "Shared room", b.who());
         tags(column, host(b.server), look.soft, b.mine ? "Yours" : "from " + b.from, b.mine ? look.accent : look.accent2,
                 b.project ? "Project" : null, look.good);
         String[] labels = TABS.clone();
