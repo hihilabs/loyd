@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 import audit
+import loyd_core as _loyd_core
 import secretguard
 
 # Cap tool output so a small model isn't flooded. Head AND tail are kept (errors
@@ -713,6 +714,19 @@ def needs_confirm(name: str, args: dict) -> bool:
     return name in WRITE_TOOLS or _gpumode.needs_confirm(name, args)
 
 
+def _schema(name: str):
+    """The "function" schema of a tool by name, whether or not a profile trimmed it off the menu."""
+    for s in list(TOOL_SCHEMAS) + list(ALL_SCHEMAS):
+        if s["function"]["name"] == name:
+            return s["function"]
+    return None
+
+
+def _missing(name: str, args: dict):
+    fn = _schema(name)
+    return _loyd_core.missing_required(fn, args) if fn else []
+
+
 def execute_tool(name: str, args: dict, actor: str = "local", readonly: bool = False) -> str:
     """Dispatch a tool call and audit it. `actor` is who asked (e.g. "mcp:alice",
     "cli:root"); readonly=True denies write tools and forces read-only shell rules
@@ -731,6 +745,10 @@ def execute_tool(name: str, args: dict, actor: str = "local", readonly: bool = F
         result = f"DENIED: '{name}' is an operator-only write tool; {actor} is read-only."
     elif readonly and name in OPERATOR_TOOLS:
         result = f"DENIED: '{name}' is operator-only; {actor} is read-only."
+    elif _missing(name, args):
+        # A call that leaves required arguments out never runs: one clear reply for every
+        # tool, instead of each tool's own guess at what an empty value means.
+        result = _loyd_core.missing_args_message(_schema(name), _missing(name, args))
     else:
         try:
             result = fn(args, bool(readonly))

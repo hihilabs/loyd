@@ -12,10 +12,11 @@ If an item turns out bigger than one PR, split it here and do the first piece.
       runs a DSPy version of `brain.py`'s YES/NO router on exported rated traces and reports its
       accuracy next to the current prompt. Optional deps in `requirements-dspy.txt`; local models
       only; tests must not need DSPy installed. Needs enough rated traces first.
-- [ ] **Guard: a call with missing required arguments** (tuning rung 3): when the model calls a
-      tool without an argument its schema requires (seen: `netdiag_port({})` after a port check),
-      answer with a one-line "needs host and port" instead of running it, and count it in traces.
-      Measure with `--loop` on the hard set, three passes before and after.
+- [ ] **Two-part asks: don't stop after the first part** (seen on `hard-step-04`, about one run
+      in three on qwen4): asked "check X; if it isn't Y, find out Z", the model sometimes answers
+      after X alone. Try one line in `build_system` ("if the request has a second part that depends
+      on the first result, do it before answering"), then score the hard set through `--loop`,
+      at least four passes before and after. Add two more two-part cases to `evals/hard.jsonl` first.
 ## Needs a human
 
 - [ ] camagent: decide on agreement-gated auto-accept (both models agree → accept, else review) and Qwen + valid-list snap for refrigerant (36% → 86%). See `kb/vision-accuracy.md`.
@@ -39,6 +40,7 @@ If an item turns out bigger than one PR, split it here and do the first piece.
 
 ## Done
 
+- [x] Guard: a tool call missing required arguments never runs (`tools.execute_tool`; one reply for every tool and caller, naming all of them) — tests/test_missing_args.py. Measured on qwen4: it never makes such a call, so no score change; the failure first blamed on this was the model stopping after step 1 (`kb/tuning.md` "Missing-arguments guard").
 - [x] Wording fixes, measured: DNS `type`, triage `service`, container-logs hint, and "answer once the output shows the cause" in the system prompt. On qwen4 the strict answer score went 8/11 to 11/11 (twice), nothing dropped; the container-logs hint is unproven — `kb/tuning.md` "Wording fixes, measured"
 - [x] Eval through the real loop: `scripts/eval_tools.py --loop` plays each case through `loyd_core.LoydAgent` with canned results as the executor, so the repeat guard and step limit count; extra calls are counted, not fatal — tests/test_eval_tools.py. First real numbers (qwen4 on Basalt: strict 8/11 answers, loop 11/11) are in `kb/tuning.md`.
 - [x] Harder eval + docs: `evals/hard.jsonl` (22 cases: no-tool, ambiguous/negated, multi-step with canned output; new "answer" score), six models scored in `kb/tuning.md` (tuning ladder, findings), `MAP.md` quick-glance page with a test that keeps it current — tests/test_eval_tools.py, tests/test_docs.py

@@ -48,7 +48,8 @@ import profiles  # noqa: E402
 profiles.apply()   # LOYD_PROFILE=pocket scores the menu that profile really shows
 
 import kits  # noqa: E402
-from loyd_core import LoydAgent, _extract_call, build_system  # noqa: E402
+from loyd_core import (LoydAgent, _extract_call, build_system,  # noqa: E402
+                       missing_args_message, missing_required)
 
 EVAL_DIR = os.path.join(ROOT, "evals")
 
@@ -282,17 +283,25 @@ def run_case_loop(case, url, model, system, menu, timeout=120, max_iters=8):
       answer_ok  the loop ended with a final answer that holds the expected facts
       extra_calls  in a multi-step case, calls that were not the next expected one (each got
                  a "not available" reply). A one-call case stops at its first call.
+      bad_calls  calls that left a required argument out: they get Loyd's own "called
+                 without ..." reply (tools.execute_tool's guard) and are not run
       outcome    how the loop ended: final | empty | step_limit | error"""
     steps = case["steps"] if "steps" in case else ([case] if case.get("tool") else [])
     row = {"id": case["id"], "task": case["task"], "kind": "steps" if "steps" in case else
            ("no-tool" if case.get("tool") is None else "call"),
            "expected": " -> ".join(_expected_tools(case)) or "(no tool)",
            "got": None, "got_args": None, "tool_ok": True, "args_ok": True, "alt": False,
-           "steps_done": 0, "extra_calls": 0, "calls": []}
+           "steps_done": 0, "extra_calls": 0, "bad_calls": 0, "calls": []}
+
+    by_name = {s["function"]["name"]: s["function"] for s in menu}
 
     def execute(name, args):
         row["calls"].append(name)
         i = row["steps_done"]
+        gaps = missing_required(by_name.get(name), args)
+        if gaps and row["kind"] == "steps":              # what Loyd itself replies: nothing ran, say what is needed
+            row["bad_calls"] += 1
+            return missing_args_message(by_name[name], gaps)
         if row["kind"] == "call":                        # scored on the first call alone, as in strict mode
             t_ok, a_ok = score(case, name, args)
             row["steps_done"] = 1 if t_ok else 0
@@ -328,8 +337,8 @@ def run_case_loop(case, url, model, system, menu, timeout=120, max_iters=8):
     row["tool_ok"] = ("error" not in row and row["steps_done"] == len(steps)
                       and (bool(steps) or not row["calls"]))
     row["args_ok"] &= row["tool_ok"]
-    if row["got"] is None and row["calls"]:
-        row["got"] = row["calls"][-1]
+    if row["kind"] == "steps" and not row["tool_ok"] and row["got"] is None and "error" not in row:
+        row["stopped_early"] = steps[row["steps_done"]]["tool"]       # it answered instead of making this call
     if case.get("answer_has"):
         row["answer_ok"] = bool(row["tool_ok"] and agent.last_outcome == "final" and answer_ok(case, answer))
     return row
@@ -377,6 +386,7 @@ def _tally(rows):
             "args_acc": round(sum(r["args_ok"] and not r["alt"] for r in rows) / n, 3) if n else 0.0,
             "answer_n": len(answered), "answer_ok": sum(r["answer_ok"] for r in answered),
             "extra_calls": sum(r.get("extra_calls", 0) for r in rows),
+            "bad_calls": sum(r.get("bad_calls", 0) for r in rows),
             "errors": sum(1 for r in rows if r.get("error"))}
 
 
@@ -387,6 +397,8 @@ def _line(label, k):
         out += f"   answer {k['answer_ok']}/{k['answer_n']}"
     if k.get("extra_calls"):
         out += f"   {k['extra_calls']} extra call(s)"
+    if k.get("bad_calls"):
+        out += f"   {k['bad_calls']} call(s) missing arguments"
     return out
 
 
@@ -400,7 +412,10 @@ def render(report):
         for r in k["cases"]:
             got = r.get("error") or (f"{r['got']}({json.dumps(r['got_args'] or {})})" if r["got"] else "no tool call")
             at = f" at step {r['steps_done'] + 1}" if r["kind"] == "steps" else ""
-            if not r["tool_ok"]:
+            if r.get("stopped_early"):
+                out.append(f"  ✗ {r['id']} stopped after step {r['steps_done']}: answered without calling "
+                           f"{r['stopped_early']} (wanted {r['expected']})")
+            elif not r["tool_ok"]:
                 out.append(f"  ✗ {r['id']} wrong tool{at}: wanted {r['expected']}, got {got}")
             elif r["alt"]:                               # a fair alternative: counts for tool, not tool+args
                 out.append(f"  ~ {r['id']} accepted alternative: {r['got']} (wanted {r['expected']})")
