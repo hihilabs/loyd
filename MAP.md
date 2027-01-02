@@ -34,6 +34,7 @@ ships, add a row here in the same change.
 | keep a sealed copy of that memory on a friend's Loyd, or hold one for them | `docker compose exec gui python circle.py help` (start, add, push, restore / lend, stop-lending) | `circle.py` |
 | a weekly report on my phone and my health | **My week** (every Loyd has it); ask "how was my week"; allow health data in the Loyd app's Phone screen | `myweek.py`, `deploy/android/README.md` |
 | weather at home and snow on my mountains | My week page, **Outside**: Set up weather (home, then ski areas within a distance or picked); or ask "how is the skiing"; the Monday report gets the week ahead; `LOYD_WEATHER=off` stops every call | `weather.py` |
+| fix a note I wrote in a room, or look at a link or file before opening it | in a room: **Edit** on your own note or hot link; **Inspect** on a link or file shows it there (where it goes, tracking tags, the picture or the words), and **Ask Loyd to look** sends that one item to your own Loyd; or ask "what is this link"; `LOYD_INSPECT=off` stops the fetch and the model | `lookat.py`, `gui/locked.js`, `deploy/android/README.md` |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
 | audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
 | add vetted commands for a project | write a kit | `kits.py`, any `kits/*.json` |
