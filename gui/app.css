@@ -481,7 +481,7 @@ body.roomterm { overflow: hidden; }
    room vs solo project". Each kind has a colour AND a texture, so it reads without telling hues
    apart: solo is plain, private is dotted, shared is striped; "far" (kept somewhere else) is grey.
    The colours are the theme's own: three names for them, no new value in any theme block. */
-:root, [data-theme] { --lv-solo: var(--mint); --lv-own: var(--pink); --lv-shared: var(--blue); }
+[data-theme], :root { --lv-solo: var(--mint); --lv-own: var(--pink); --lv-shared: var(--blue); }
 .level, .mark, .lv, .proj { --lv: var(--faint); }
 .solo { --lv: var(--lv-solo); } .own { --lv: var(--lv-own); } .shared { --lv: var(--lv-shared); }
 .level { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 8px 0 4px; padding: 7px 10px 7px 9px;
