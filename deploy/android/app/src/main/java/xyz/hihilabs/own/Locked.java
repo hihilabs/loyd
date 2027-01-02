@@ -484,13 +484,13 @@ final class Locked {
      * the window's (gui/locked.js inviteText).
      */
     static String inviteText(String name, String link, String share) {
-        String head = "Join my room \"" + name + "\" on Loyd. It is sealed, so only the people in it can read it.\n\n";
-        if (share == null || share.isEmpty()) return head + "Open this link: " + link + "\n\nThe link works once, for a week.";
+        String head = "Join my room \"" + name + "\" on Loyd. Only the people in it can read it.\n\n";
+        if (share == null || share.isEmpty()) return head + "Open this link in your usual browser: " + link + "\n\nThe link works once, for a week.";
         return head
-                + "1. Tap this first. It adds my Loyd to your Tailscale. You stay signed in to your own account and nothing "
-                + "else of yours changes. No Tailscale yet? It walks you through a free one.\n" + share + "\n\n"
-                + "2. Then open the room:\n" + link + "\n\n"
-                + "If step 2 shows an error page, step 1 has not finished: check Tailscale is on, then tap step 2 again. "
+                + "1. No Tailscale yet? Install it first and sign in, it is free: https://tailscale.com/download\n\n"
+                + "2. Tap this to add my Loyd to your Tailscale. You stay signed in to your own account and nothing else of yours changes.\n" + share + "\n\n"
+                + "3. With Tailscale on, open the room in your usual browser:\n" + link + "\n\n"
+                + "If step 3 shows an error page, Tailscale is off or step 2 has not finished. Turn it on, then tap step 3 again. "
                 + "The room link works once, for a week.";
     }
 
