@@ -603,7 +603,7 @@
         const k = c.keys[b.name_epoch];
         if (k) try { name = dec.decode(await open(k, unb64(b.name_data), V + '|name|' + b.id + '|' + b.name_epoch)); } catch { /* unreadable */ }
         try { await this.handOn(b.id); } catch { /* next time */ }
-        out.push({ id: b.id, name: name || 'A room you can’t open here yet', readable: !!name, mine: b.owner === this.dev.user,
+        out.push({ id: b.id, name: name || 'A room you can’t open here yet', readable: !!name, mine: b.owner === this.dev.user, people: b.people,
           waiting: !name && c.unchecked ? this.name(c.unchecked) : null });
       }
       return out;
@@ -770,7 +770,9 @@
     const make = el('button', { type: 'button', onclick: () => makeRoom(where) }, 'Make a room');
     where.replaceChildren(
       list.length ? el('ul', { class: 'locked-list' }, list.map(b => el('li', {},
-        el('button', { type: 'button', disabled: !b.readable, onclick: () => openRoom(b.id, b.name) }, b.name),
+        el('button', { type: 'button', disabled: !b.readable, onclick: () => openRoom(b.id, b.name) },
+          level(b) ? el('span', { class: 'mark ' + level(b).kind }) : null, b.name,
+          level(b) ? el('small', { class: 'lv ' + level(b).kind }, level(b).short) : null),
         b.waiting ? el('span', { class: 'locked-hint' }, ' · check ' + b.waiting + ' on your phone first') : null)))
         : el('p', { class: 'locked-hint' }, L.dev.guest ? 'You’re in once the person who invited you next opens their rooms. ' +
           'Check back here then.' : 'No rooms on this Loyd yet.'),
@@ -910,6 +912,17 @@
     code.focus();
   }
 
+  /** Private (only you are in it) or shared (others read it): the same words, colour and texture as
+   *  the strip on a project in the window (app.js levelFor). An older Loyd doesn't say how many people. */
+  function level(b, names = null) {
+    const n = b.people;
+    if (!(n > 0) && b.mine !== false) return null;
+    if (n === 1) return { kind: 'own', label: 'Private room', short: 'Private', words: 'Only you are in it' };
+    const who = names && names.length && names.length <= 3 ? 'You' + (names.length === 1 ? ' and ' + names[0] : ', ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1])
+      : n > 1 ? (n === 2 ? 'You and 1 other person' : 'You and ' + (n - 1) + ' other people') : 'Other people read what you write here';
+    return { kind: 'shared', label: 'Shared room', short: n > 1 ? 'Shared · ' + n + ' people' : 'Shared', words: who };
+  }
+
   let shown = null;
   /** One room: in a wide dialog, or drawn into `into` (a project's Talk tab), which then has no Close. */
   async function openRoom(board, name, into = null) {
@@ -936,6 +949,13 @@
     const reload = () => openRoom(board, name, into);
     const mine = it => it.author === L.dev.user || L.room(board).card.owner === L.dev.user;
     const owner = L.room(board).card.owner === L.dev.user;
+    const card = L.room(board).card;
+    let lv = level({ people: card.people, mine: owner });
+    if (lv && lv.kind === 'shared') try {                    // name them when there are only a few
+      const rows = (await L.api('GET', 'boards/' + board + '/members')).members.filter(m => m.id !== L.dev.user);
+      lv = level({ people: rows.length + 1, mine: owner }, rows.map(m => L.name(m.id)));
+    } catch { /* the count is enough */ }
+    const strip = lv && !into ? el('p', { class: 'level ' + lv.kind }, el('b', {}, lv.label), el('span', {}, lv.words)) : null;
     const head = el('header', { class: 'locked-head' }, el('h2', {}, name),
       owner ? el('button', { type: 'button', onclick: act(() => invitesDialog(board, name)) }, 'Invite') : null,
       el('button', { type: 'button', onclick: act(reload) }, 'Refresh'), closer());
@@ -967,7 +987,7 @@
     });
     const terms = el('section', {});            // terminals shown in this room (gui/live.js)
     if (globalThis.roomTerminals) globalThis.roomTerminals(terms, board, owner);
-    d.replaceChildren(...[head, links, terms, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, el('button', { class: 'go' }, 'Send'), ' ',
+    d.replaceChildren(...[head, strip, links, terms, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, el('button', { class: 'go' }, 'Send'), ' ',
       el('button', { type: 'button', onclick: () => file.click() }, 'Add a file'), file)) : null, err].filter(Boolean));
     talk.scrollTop = talk.scrollHeight;
   }

@@ -207,6 +207,18 @@ def test_a_guest_sees_only_the_people_they_share_a_room_with(server, owner):
     assert sorted(names(fa)) == sorted([me["name"], "Geoff"])          # now they share a room
 
 
+def test_a_room_says_how_many_people_are_in_it(server, owner):
+    """The count is what lets a device show a private room (only you) apart from a shared one."""
+    import time
+    maker, _auth, _digest = _maker(server, owner)
+    card = lambda: call(server, "GET", "boards", headers=maker)[1]["boards"][0]  # noqa: E731
+    assert card()["people"] == 1
+    boards._q("INSERT INTO board_people (login, name, created) VALUES ('invite:x', 'Dexter', ?)", (time.time(),), write=True)
+    dexter = boards._one("SELECT id FROM board_people WHERE name='Dexter'")["id"]
+    boards._q("INSERT INTO board_members (board, person, created) VALUES (?,?,?)", (BOARD, dexter, time.time()), write=True)
+    assert card()["people"] == 2
+
+
 def test_a_guest_cannot_make_rooms_on_the_owners_loyd(server, owner):
     maker, auth, digest = _maker(server, owner)
     call(server, "POST", f"boards/{BOARD}/invites", {"id": INVITE, "digest": digest}, maker)

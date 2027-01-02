@@ -115,6 +115,59 @@ function tree(all, shown) {
   return { roots, kids, sum };
 }
 
+// ── where you are: a solo project, a private room or a shared room ────────────
+// binsky 2027-01-02: "I have a hard time seeing what level I'm on. Suggested texture difference or
+// slight color difference when in a private room vs shared room vs solo project". So each kind has
+// a colour, a texture and plain words, in one strip that follows you from Tasks to Talk to Code and
+// sits above the terminal, and a small mark in the list. A project has a room or it doesn't; a room
+// that nobody else has joined is private. Only what is known is claimed: a project kept somewhere
+// else (Hi Hi, a service, another Loyd) gets a plain strip that says where, not "only you".
+const roomsKnown = new Map();           // "place/project" -> people in its room, from this Loyd
+let roomsAsked = false;
+const roomKey = (place, project) => `${place}/${project}`;
+async function loadRooms() {
+  try {
+    const r = await api('rooms');
+    roomsKnown.clear();
+    for (const x of r.rooms) roomsKnown.set(roomKey(x.place, x.project), x.people);
+    roomsAsked = true;
+    drawPlaces(); drawLevel();
+  } catch { /* someone with no rooms here: no marks */ }
+}
+// room: {people} when it has one, null when it has none, undefined when nobody has said yet.
+function levelFor(p, project, room) {
+  if (!p || !project) return null;
+  if (p.shared) return { kind: 'shared', label: 'Shared project', words: 'The people on it in Hi Hi see what you add' };
+  if (room && room.people > 1) return { kind: 'shared', label: 'Shared room', words: room.people === 2 ? 'You and 1 other person' : `You and ${room.people - 1} other people` };
+  if (room) return { kind: 'own', label: 'Private room', words: 'Only you are in it' };
+  if (p.kind !== 'local') return { kind: 'far', label: 'Project', words: `Kept in ${p.name}` };
+  if (room === undefined) return null;
+  return { kind: 'solo', label: 'Solo project', words: 'Only you and Loyd' };
+}
+function levelOf(s) {
+  if (!s || !s.project) return null;
+  const known = roomsKnown.get(roomKey(s.place, s.project));
+  const room = s.room ? (s.room.room || (s.room.rooms ? null : undefined)) : known ? { people: known } : roomsAsked ? null : undefined;
+  return levelFor(places.get(s.place), s.project, room);
+}
+// The list's mark follows what a project just said about its room.
+function roomHeard(s) {
+  const r = s.room;
+  if (!r || !r.rooms) return;
+  const k = roomKey(s.place, s.project), had = roomsKnown.get(k), now = r.room ? r.room.people : undefined;
+  if (had === now) return;
+  if (now) roomsKnown.set(k, now); else roomsKnown.delete(k);
+  drawPlaces();
+}
+const levelStrip = lv => lv && el('p', { class: 'level ' + lv.kind }, el('b', {}, lv.label), el('span', {}, lv.words));
+function drawLevel() {
+  const lv = levelOf(cur), box = $('level');
+  document.body.dataset.level = lv ? lv.kind : '';
+  box.hidden = !lv;
+  box.className = 'level slim' + (lv ? ' ' + lv.kind : '');
+  box.replaceChildren(...(lv ? [el('b', {}, lv.label), el('span', {}, lv.words)] : []));
+}
+
 function drawPlaces() {
   const want = $('filter').value.trim().toLowerCase();
   const box = $('places'), top = box.scrollTop;
@@ -142,10 +195,14 @@ function drawTree(p, all, shown, here, want) {
   const t = tree(all, shown), out = [];
   const add = (x, depth) => {
     const kids = t.kids.get(x.id) || [], key = `${p.id}/${x.id}`, isOpen = !!want || unfolded.has(key), n = isOpen ? x : t.sum(x);
+    const known = roomsKnown.get(roomKey(p.id, x.id));
+    const lv = levelFor(p, x.id, known ? { people: known } : roomsAsked ? null : undefined);
+    const kind = lv && lv.kind !== 'far' ? lv.kind : '';       // a solo project stays plain: only rooms get a mark
+    const mark = (kind === 'own' || kind === 'shared') && el('span', { class: 'mark ' + kind, role: 'img', 'aria-label': lv.label, title: `${lv.label}: ${lv.words}` });
     const b = el('button', { type: 'button', title: x.client ? `${x.name} (${x.client})` : x.name,
-      class: 'proj' + (here && cur.project === x.id ? ' on' : '') + (x.status !== 'active' ? ' quiet' : '') + (x.moved ? ' moved' : ''),
+      class: 'proj' + (kind ? ' ' + kind : '') + (here && cur.project === x.id ? ' on' : '') + (x.status !== 'active' ? ' quiet' : '') + (x.moved ? ' moved' : ''),
       onclick: () => { open(p.id, x); show('detail'); } },
-      el('span', { class: 'nm' }, x.name),
+      el('span', { class: 'nm' }, x.name), mark,
       n.blocked > 0 && el('span', { class: 'ct blocked', title: `${n.blocked} blocked` }, '!' + n.blocked),
       n.open > 0 && el('span', { class: 'ct', title: `${n.open} open` }, String(n.open)));
     x.moved = false;                    // once is enough
@@ -335,6 +392,7 @@ function drawTabs() {
   }));
   document.body.classList.toggle('busy', [...sessions.values()].some(s => s.busy));
   $('phonebar-where').textContent = cur ? cur.title : '';
+  drawLevel();
 }
 
 function drawMode() {
@@ -895,6 +953,7 @@ async function refreshProject(s, quiet = false) {
   s.checking = false;
   if (info) { s.info = info; s.seenAt = Date.now(); }
   if (r) s.room = r;
+  roomHeard(s);
   s.infoErr = bad;
   if (info) snapPut(s);
   if (!quiet || JSON.stringify([s.info, s.infoErr]) !== was || JSON.stringify(r) !== s.roomWas) { drawFront(s); if (s === cur) drawDetail(); }
@@ -1005,7 +1064,7 @@ function roomBlock(s) {
         if (!await window.locked.ready()) { b.textContent = 'Open your rooms here first: Ideas, Rooms'; return; }
         const board = await window.locked.createRoom(s.title || 'Project room');
         s.room = { ...got, room: (await api('room', { place: s.place, id: String(s.project), board, name: s.title })).room };
-        drawFront(s); if (s === cur) drawDetail();
+        roomHeard(s); drawFront(s); if (s === cur) drawDetail();
         window.locked.open(board);
       } catch (x) { b.textContent = x.message; }
     } }, 'Make a room');
@@ -1015,7 +1074,7 @@ function roomBlock(s) {
   const unlink = me.operator && el('button', { type: 'button', class: 'linkish', onclick: async e => {
     const b = e.currentTarget;
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: the room stays, it just stops being this project\'s room'; return; }
-    try { await api('room', { place: s.place, id: String(s.project) }); s.room = { ...got, room: null }; drawFront(s); if (s === cur) drawDetail(); }
+    try { await api('room', { place: s.place, id: String(s.project) }); s.room = { ...got, room: null }; roomHeard(s); drawFront(s); if (s === cur) drawDetail(); }
     catch (x) { b.textContent = x.message; }
   } }, 'Unlink');
   return el('div', { class: 'room' },
@@ -1030,7 +1089,7 @@ window.roomMade = async (place, id, board, name) => {
   const s = [...sessions.values()].find(x => x.place === place && String(x.project) === String(id));
   try {
     const r = await api('room', { place, id: String(id), board, name });
-    if (s) { s.room = { rooms: true, room: r.room }; drawFront(s); if (s === cur) drawDetail(); }
+    if (s) { s.room = { rooms: true, room: r.room }; roomHeard(s); drawFront(s); if (s === cur) drawDetail(); }
   } catch (x) { if (s) row(s, 'bad', `The room was made, but tying it to ${name} failed: ${x.message}`); }
 };
 // The Loyd app's Locked boards wants to add this Loyd beside boards it has elsewhere: a one-time code,
@@ -1354,11 +1413,12 @@ function codeFor(s) {
 function roomRedraw() { const b = $('detail'); b.dataset.drawn = ''; if (cur) drawDetail(); }
 function drawRoomTab(s, p, box, tab) {
   // Talk and Code hold what you were reading: they redraw only when the tab, or the room, changes.
-  const mark = [s.key, tab, tab === 'talk' ? JSON.stringify(s.room || null) : ''].join('|');
+  const lv = levelOf(s);
+  const mark = [s.key, tab, tab === 'talk' ? JSON.stringify(s.room || null) : '', lv ? lv.label + lv.words : ''].join('|');
   if (box.dataset.drawn === mark) return;
   box.dataset.drawn = mark; box.dataset.key = s.key;
   const view = el('div', { class: 'room-' + tab }), claude = tab === 'code' && el('div', {});
-  box.replaceChildren(...[el('h2', {}, s.title), roomBar(s), roomNote(s, p, tab), claude, view].filter(Boolean));
+  box.replaceChildren(...[el('h2', {}, s.title), levelStrip(lv), roomBar(s), roomNote(s, p, tab), claude, view].filter(Boolean));
   box.scrollTop = 0;
   if (tab === 'code') { if (typeof drawClaude === 'function') drawClaude(s, claude); return openCode(s, view); }
   drawTalk(s, p, view);
@@ -1386,6 +1446,7 @@ function drawDetail(wait) {
   const s = cur, box = $('detail'), p = places.get(s.place), i = s.info;
   if (s.work && work && work.here) { box.dataset.drawn = ''; document.body.dataset.room = ''; return drawWork(box); }
   const tab = roomTab(s);
+  drawLevel();
   document.body.dataset.room = isRoom(s) ? tab : '';
   $('views').querySelector('[data-view="detail"]').textContent = isRoom(s) ? 'Room' : 'Details';
   if (tab !== 'tasks') return drawRoomTab(s, p, box, tab);
@@ -1403,8 +1464,8 @@ function drawDetail(wait) {
       el('h3', {}, 'Sharing and resources'), ...resources(s, p),
     ].filter(Boolean));
   }
-  if (!i) return box.replaceChildren(el('h2', {}, s.title), isRoom(s) && roomBar(s), goBar(s, p), el('p', { class: s.infoErr ? 'err' : 'desc' }, s.infoErr || wait || ''),
-    s.infoErr && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: () => refreshProject(s) }, 'Try again')));
+  if (!i) return box.replaceChildren(...[el('h2', {}, s.title), levelStrip(levelOf(s)), isRoom(s) && roomBar(s), goBar(s, p), el('p', { class: s.infoErr ? 'err' : 'desc' }, s.infoErr || wait || ''),
+    s.infoErr && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: () => refreshProject(s) }, 'Try again'))].filter(Boolean));
   const can = new Set(i.can), left = i.tasks.filter(t => t.status !== 'done'), done = i.tasks.length - left.length;
   const card = (title, meta, text, more) => {
     const d = el('details', { class: 'card' }, el('summary', {}, title), el('p', { class: 'meta' }, meta), el('p', {}, text));
@@ -1421,7 +1482,7 @@ function drawDetail(wait) {
   const tally = [left.length && `${left.length} open`, n('doing') && `${n('doing')} doing`, n('blocked') && `${n('blocked')} blocked`,
     done && `${done} done`].filter(Boolean).join(' · ') || 'no tasks yet';
   box.replaceChildren(...[
-    el('h2', {}, i.name), isRoom(s) && roomBar(s), el('p', { class: 'meta' }, `${p.name} · ${i.status} · ${tally}`),
+    el('h2', {}, i.name), levelStrip(levelOf(s)), isRoom(s) && roomBar(s), el('p', { class: 'meta' }, `${p.name} · ${i.status} · ${tally}`),
     isRoom(s) && roomNote(s, p, 'tasks'),
     seenLine(s),
     goBar(s, p),
@@ -2015,6 +2076,8 @@ async function start() {
   if (phone.matches) show('side');
   for (const p of places.values()) loadPlace(p);
   if ([...places.values()].some(p => p.kind === 'hive')) loadWork();
+  roomsKnown.clear(); roomsAsked = false;
+  if (me.ideas) loadRooms();
   api('jobs').then(r => { for (const j of r.jobs) { const s = sessions.get(j.tab); if (s && !s.job) { row(s, 'you sh', el('span', { class: 'p' }, '$ '), j.command); follow(s, j.id); } } }).catch(() => {});
 }
 function pickApp(hash) {
