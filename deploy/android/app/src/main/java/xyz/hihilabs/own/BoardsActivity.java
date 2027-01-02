@@ -581,7 +581,7 @@ public class BoardsActivity extends Screen {
             if (!room.pins.isEmpty()) {
                 boolean buttons = false;
                 for (Locked.Item p : room.pins) buttons |= p.button();
-                head(buttons ? "Hot links and buttons" : "Hot links");
+                group(buttons ? "Hot links and buttons" : "Hot links", look.accent2, 0);
                 List<String> labels = new java.util.ArrayList<>();
                 List<Runnable> taps = new java.util.ArrayList<>();
                 for (Locked.Item p : room.pins) {
@@ -590,7 +590,7 @@ public class BoardsActivity extends Screen {
                 }
                 tiles(labels, taps);
             }
-            if (!room.talk.isEmpty()) head("Talk");
+            if (!room.talk.isEmpty()) group("Talk", look.accent2, 0);
             else if (!b.needsKey) say("Nothing written yet. Say something below, or paste a link.", 14);
             for (Locked.Item it : room.talk) {
                 boolean under = room.depth.get(it.id) == 1;
@@ -638,6 +638,7 @@ public class BoardsActivity extends Screen {
                     open(id);
                 }).setPadding(dp(12), dp(6), 0, dp(6));
             }
+            if (b.needsKey) return;                 // nothing can be written until the room opens
             // Writing stays at the bottom of the screen, whatever the talk's length.
             EditText note = bar(above, "+ File", () -> pickFile(id),
                     answering != null ? "Write your reply" : "Write a message or paste a link", "Send", typed -> {
@@ -705,24 +706,29 @@ public class BoardsActivity extends Screen {
             say("Big buttons at the top of the room, for everyone in it.", 14);
             if (pins.isEmpty()) say("None yet. Pin a link from the talk, or add one here.", 15);
             for (Locked.Item p : pins) {
-                say(p.button() ? label(p) + " · " + p.value : line(p), 15).setTextIsSelectable(true);
-                actions(p.button() ? "Try it" : "Open", (Runnable) () -> tap(p),
+                LinearLayout c = card(0, false, null);
+                text(c, label(p), 15, look.text).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                TextView where = text(c, p.button() ? p.value : p.url, 13, look.soft);
+                where.setPadding(0, dp(2), 0, 0);
+                where.setTextIsSelectable(true);
+                links(c, p.button() ? "Try it" : "Open", (Runnable) () -> tap(p),
                         p.waiting || !(b.mine || p.author == me) ? null : "Take down", (Runnable) () -> confirm("Take this hot link down for everyone?",
                                 "Take down", () -> App.run(this, () -> {
                                     locked().delete(b.id, p.id);
                                     return true;
                                 }, ok -> hotLinks(b))));
             }
+            group("Add one", look.accent2, 0);
             EditText name = field("Name, like Community Playlist", InputType.TYPE_TEXT_FLAG_CAP_WORDS);
             EditText url = field("Link", InputType.TYPE_TEXT_VARIATION_URI);
-            button("Add hot link", () -> {
+            main(button("Add hot link", () -> {
                 String link = Locked.firstLink(url.getText().toString().trim());
                 if (link.isEmpty()) {
                     url.setError("That needs to be a web link, starting https://");
                     return;
                 }
                 pinAs(b.id, name.getText().toString().trim(), link, () -> hotLinks(b));
-            });
+            }));
             button("Add a button", () -> addButton(b));
         });
     }
@@ -856,9 +862,11 @@ public class BoardsActivity extends Screen {
             say("Sealed on the phone that sent them: the Loyd keeps only locked pieces. Up to 25 MB each.", 14);
             if (list.isEmpty()) say("None yet.", 15);
             for (Locked.Item it : list) {
-                say(it.title + " · " + Locked.sizeOf(it.file.optLong("size")) + " · " + names.get(it.author)
-                        + (it.at.length() < 10 ? "" : " · " + when(it.at)), 15);
-                actions(it.waiting ? null : "Save", (Runnable) () -> saveFile(it),
+                LinearLayout c = card(it.author == me ? look.accent2 : 0, false, null);
+                text(c, it.title, 15, look.text).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                text(c, Locked.sizeOf(it.file.optLong("size")) + " · " + names.get(it.author)
+                        + (it.waiting ? " · waiting to be sent" : it.at.length() < 10 ? "" : " · " + when(it.at)), 13, look.soft).setPadding(0, dp(2), 0, 0);
+                links(c, it.waiting ? null : "Save", (Runnable) () -> saveFile(it),
                         b.mine || it.author == me ? "Delete" : null, (Runnable) () -> confirm("Delete " + it.title + " for everyone?",
                                 "Delete", () -> App.run(this, () -> {
                                     locked().delete(b.id, it.id);

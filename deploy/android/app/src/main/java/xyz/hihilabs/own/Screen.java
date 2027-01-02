@@ -144,7 +144,7 @@ abstract class Screen extends Activity {
         row.setClipToOutline(true);
         View bar = new View(this);
         bar.setBackgroundColor(edge);
-        row.addView(bar, new LinearLayout.LayoutParams(dp(edge == 0 ? 0 : 5), -1));
+        row.addView(bar, new LinearLayout.LayoutParams(dp(5), -1));    // kept when it has no colour, so words line up
         LinearLayout inside = new LinearLayout(this);
         inside.setOrientation(LinearLayout.VERTICAL);
         inside.setPadding(dp(12), dp(3), dp(12), dp(3));
@@ -179,6 +179,7 @@ abstract class Screen extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.TOP);
+        row.setBaselineAligned(false);          // or the count is pushed down to the name's baseline and cut off
         card.addView(row);
         TextView t = text(row, name, 16, look.text);
         t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -475,9 +476,13 @@ abstract class Screen extends Activity {
         for (int i = 0; i + 1 < pairs.length; i += 2) {
             if (pairs[i] == null) continue;
             String label = (String) pairs[i];
-            link(row, label, label.startsWith("Delete") || label.startsWith("Remove") ? look.bad : look.accent2, (Runnable) pairs[i + 1]);
+            boolean away = label.startsWith("Delete") || label.startsWith("Remove") || label.startsWith("Take down");
+            link(row, label, away ? look.bad : look.accent2, (Runnable) pairs[i + 1]);
         }
-        if (row.getChildCount() > 0) in.addView(row);
+        if (row.getChildCount() > 0) {
+            in.addView(row);
+            in.setPadding(in.getPaddingLeft(), in.getPaddingTop(), in.getPaddingRight(), dp(3));
+        }
         return row;
     }
 
