@@ -462,7 +462,8 @@ def test_a_task_keeps_its_own_notes_and_loyd_can_be_brought_in_on_it(owner, view
     assert owner.post("/api/chat", place="local", project=1, task=999, text="x")[0] == 404
 
 
-def test_loyd_can_only_look_at_a_node(owner, node, model):
+def test_loyd_can_only_look_at_a_node(owner, node, model, monkeypatch):
+    monkeypatch.setenv("LOYD_ASK", "changes")                               # the limits as they were
     pid = add(owner, node)[1]["id"]
     model.script[:] = [("run_shell", {"command": "rm -rf /data"}), ("ops_disk_usage", {}), "Fine."]
     chat(owner, place=pid, project=7, text="clean up")
@@ -472,7 +473,8 @@ def test_loyd_can_only_look_at_a_node(owner, node, model):
 
 
 @pytest.mark.parametrize("yes", [True, False])
-def test_loyd_asks_before_writing_somewhere_else(owner, node, model, yes):
+def test_loyd_asks_before_writing_somewhere_else(owner, node, model, yes, monkeypatch):
+    monkeypatch.setenv("LOYD_ASK", "changes")
     pid = add(owner, node)[1]["id"]
     model.script[:] = [("create_task", {"project_id": 7, "title": "t"}), "Done."]
 
@@ -486,15 +488,104 @@ def test_loyd_asks_before_writing_somewhere_else(owner, node, model, yes):
 
 def test_only_the_person_asked_can_say_yes(owner, viewer, node, model):
     pid = add(owner, node)[1]["id"]
-    model.script[:] = [("create_task", {"project_id": 7, "title": "t"}), "Done."]
+    model.script[:] = [("restart_container", {"name": "plex"}), "Done."]
 
     def on(e):
         if e["kind"] == "confirm":
             assert viewer.post("/api/answer", chat=e["chat"], id=e["id"], ok=True)[0] == 410
             owner.post("/api/stop", chat=e["chat"])
-    ev = chat(owner, on, place=pid, project=7, text="file it")
-    assert kinds(ev)[-1] == "confirm" and "create_task" not in [n for n, _ in node.ran]
+    ev = chat(owner, on, place=pid, project=7, text="restart plex")
+    assert kinds(ev)[-1] == "confirm" and "restart_container" not in [n for n, _ in node.ran]
     assert not gui.Chat.model_lock.locked()                                 # a stopped chat frees Loyd
+
+
+# ── the limits off (LOYD_ASK, 2027-01-02): the owner's Loyd, free but for runaways ──
+
+def test_on_his_own_computer_loyd_changes_things_without_asking(owner, model, tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "_MODE", "operator")
+    f = tmp_path / "gone"
+    f.write_text("x")
+    model.script[:] = [("run_shell", {"command": f"rm {f}"}), ("write_file", {"path": str(tmp_path / "new"), "content": "hi"}),
+                       ("update_task", {"task_id": 1, "status": "done"}), "Did all three."]
+    ev = chat(owner, place="local", project=1, text="execute them")       # not even "done" was said
+    assert "confirm" not in kinds(ev) and not f.exists() and (tmp_path / "new").read_text() == "hi"
+    assert localbrain.task_brief(1)["task"]["status"] == "done"
+    system = model.asked[0]["messages"][0]["content"]
+    assert "nobody is asked first" in system and gui.FREE_RULES in system and gui.TASK_RULES not in system
+
+
+def test_loyd_archives_renames_and_deletes_in_his_own_memory(owner, model):
+    pid = localbrain.create_project("Old thing")["created"]
+    tid = localbrain.create_task(pid, "leftover")["created"]
+    model.script[:] = [("update_project", {"project_id": pid, "status": "archived", "name": "Older thing"}),
+                       ("delete_task", {"task_id": tid}), ("delete_project", {"project_id": pid}), "Gone."]
+    ev = chat(owner, place="local", project=1, text="archive Old thing, then delete it and its task")
+    assert {"update_project", "delete_project", "delete_task", "delete_item"} <= offered(model)
+    assert "confirm" not in kinds(ev)
+    notes = [e["text"] for e in ev if e["kind"] == "note"]
+    assert notes[0] == f"Changed: project {pid} “Older thing”. It was called “Old thing”. It went from active to archived."
+    assert notes[1] == f"Deleted: task {tid} “leftover”."
+    assert notes[2].startswith(f"Deleted: project {pid} “Older thing”") and "Restore" in notes[2]
+    assert pid not in [p["id"] for p in localbrain.list_projects()["projects"]]
+
+
+def test_a_viewer_cannot_put_away_or_remove(viewer, owner):
+    for name, args in (("delete_project", {"project_id": 1}), ("update_project", {"project_id": 1, "status": "archived"}),
+                       ("delete_task", {"task_id": 1}), ("delete_item", {"kind": "memory", "id": 1}),
+                       ("update_task", {"task_id": 1, "title": "mine now"})):
+        assert viewer.post("/api/tool", place="local", name=name, args=args)[1]["text"].startswith("DENIED"), name
+    assert "ERROR" not in viewer.post("/api/tool", place="local", name="update_task", args={"task_id": 1, "status": "doing"})[1]["text"]
+    d = owner.get("/api/project?place=local&id=1")[1]
+    assert d["tasks"][0]["title"] == "Tell Loyd about this box" and d["memory"]
+
+
+def test_the_wipe_nothing_can_undo_still_asks(owner, model, monkeypatch):
+    model.script[:] = [("forget_my_numbers", {}), "Left alone."]
+
+    def on(e):
+        if e["kind"] == "confirm":
+            owner.post("/api/answer", chat=e["chat"], id=e["id"], ok=False)
+    ev = chat(owner, on, place="local", project=1, text="forget my numbers")
+    assert "confirm" in kinds(ev) and "Not run: forget_my_numbers" in [e.get("text") for e in ev]
+    monkeypatch.setenv("LOYD_ASK", "never")
+    model.script[:] = [("forget_my_numbers", {}), "Wiped."]
+    assert "confirm" not in kinds(chat(owner, on, place="local", project=1, text="forget my numbers"))
+
+
+def test_on_another_machine_loyd_gets_every_tool_and_asks_before_each_change(owner, node, model):
+    pid = add(owner, node)[1]["id"]
+    model.script[:] = [("ops_disk_usage", {}), ("create_task", {"project_id": 7, "title": "t"}),
+                       ("run_shell", {"command": "uptime"}), ("restart_container", {"name": "plex"}), "Done."]
+    asked = []
+    ours = lambda: [n for n, _ in node.ran if n not in ("list_projects", "project_brief", "get_project")]
+
+    def on(e):
+        if e["kind"] == "confirm":                      # never assert in here: an unanswered ask holds Loyd for minutes
+            asked.append((e["where"], e["what"], ours()))
+            owner.post("/api/answer", chat=e["chat"], id=e["id"], ok="uptime" in e["what"])
+    ev = chat(owner, on, place=pid, project=7, text="tidy up")
+    assert {"run_shell", "restart_container", "mystery", "ops_disk_usage", "create_task"} <= offered(model)
+    # looking and records never ask; a command always does, and nothing of it has run when he asks
+    assert asked == [("Tokyo7", "uptime", ["ops_disk_usage", "create_task"]),
+                     ("Tokyo7", 'restart_container name="plex"', ["ops_disk_usage", "create_task", "run_shell"])]
+    assert ours() == ["ops_disk_usage", "create_task", "run_shell"]
+    assert "Not run: restart_container" in [e.get("text") for e in ev]
+    assert "shown to the person for a yes or no" in model.asked[0]["messages"][0]["content"]
+
+
+def test_with_ask_never_nothing_asks_anywhere(owner, node, model, monkeypatch):
+    monkeypatch.setenv("LOYD_ASK", "never")
+    pid = add(owner, node)[1]["id"]
+    model.script[:] = [("restart_container", {"name": "plex"}), "Done."]
+    assert "confirm" not in kinds(chat(owner, place=pid, project=7, text="restart plex"))
+    assert "restart_container" in [n for n, _ in node.ran]
+
+
+def test_a_viewer_gets_no_more_of_a_node_than_before(owner, viewer, node, model):
+    pid = add(owner, node)[1]["id"]
+    model.script[:] = [("run_shell", {"command": "uptime"}), "No."]
+    chat(viewer, place=pid, project=7, text="look around")
+    assert offered(model) <= gui.VIEWER_ON_NODE and "run_shell" not in [n for n, _ in node.ran]
 
 
 def test_a_dead_model_says_so(owner, monkeypatch):
