@@ -30,6 +30,8 @@ public class PhoneActivity extends Activity {
         int pad = (int) (24 * getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad, pad, pad);
         box.addView(line(R.string.settings, 24));
+        String mine = Updater.mine(this);                   // which Loyd app this is, so nobody has to dig for it
+        if (mine != null) box.addView(plain(getString(R.string.app_version, mine), 14));
         box.addView(head(R.string.part_phone));
         box.addView(line(R.string.phone_help, 14));
         box.addView(button(R.string.phone_allow, this::allow));

@@ -141,6 +141,8 @@ function drawCode(wait, ...body) {
       c.on === 'desk' && deskSwitch(),
       c.box && el('button', { type: 'button', onclick: () => openCode(s), title: 'The same, in a bigger window' }, 'Wider')),
     ...(c.note ? [el('p', { class: 'err' }, c.note)] : []),
+    // Your own folders and the room's terminal come through the helper on your computer: say so when it's away.
+    ...(me && me.operator && !me.hosted && !me.desk ? [el('p', { class: 'meta desk-away' }, 'Your computer isn\u2019t connected, so this shows only machines Loyd can reach. For your own code folders and the room\u2019s terminal, open Loyd Window on your computer once; it stays connected after that.')] : []),
     el('div', { class: 'code-main' }, files, el('div', { class: 'reader', 'aria-live': 'polite' }, ...(wait ? [el('p', { class: 'meta' }, wait)] : body.filter(Boolean))))].filter(Boolean));
   files.scrollTop = top;
 }

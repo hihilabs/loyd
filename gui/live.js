@@ -260,6 +260,32 @@ function watchBox(board, t, done) {
   return box;
 }
 
+// The owner's way in, said in one place: is the terminal there, is it on, and the one button that
+// comes next. binsky 2027-01-02: "Not an option to enable terminal in rooms that I can see".
+function roomTermState(mine, err, draw) {
+  const of = mine.project, desk = mine.desk, on = !!(desk && desk.terminal);
+  const say = (tag, cls, words, ...buttons) => el('div', { class: 'room-term-state' },
+    el('p', {}, el('span', { class: cls }, tag), ' ', words), buttons.length ? el('p', { class: 'quick' }, ...buttons) : null);
+  const flip = to => async () => {
+    err.textContent = '';
+    if (to && !confirm('Switch on a terminal on your computer? It runs as you, in your code folders, and only your own sign-in to this window can use it. Friends watch what you show, and type only in a sandbox you open for them.')) return;
+    try { me.desk = { ...me.desk, ...await api('desk', { terminal: to }) }; } catch (x) { err.textContent = x.message; }
+    if (typeof drawMode === 'function') drawMode();
+    draw();
+  };
+  if (!desk) return say('Not connected', 'lock-tag', 'The terminal runs on your computer, through Loyd\u2019s helper there, and the helper isn\u2019t running. On that computer, open Loyd Window once. It stays connected after that.',
+    el('button', { type: 'button', onclick: async () => { try { me = await api('me' + q({ ahead: -new Date().getTimezoneOffset() })); } catch { /* as it was */ } draw(); } }, 'Check again'));
+  if (!of) return say('No terminal', 'lock-tag', 'This room isn\u2019t a project\u2019s room. A terminal opens in a project\u2019s folder, so make this the room of a project first (the project\u2019s page, then Sharing and resources).');
+  if (!on) return say('Off', 'lock-tag', 'The terminal on your computer is off.', el('button', { type: 'button', class: 'go', onclick: flip(true) }, 'Turn it on'));
+  return say('On', 'open-tag', `The terminal on your computer is on. Open it${mine.folder ? ` in ${mine.folder}` : ''}, then press Show in the room there and everyone here watches.`,
+    el('button', { type: 'button', class: 'go', onclick: () => {
+      document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      open(of.place, { id: Number(of.project) || of.project, name: of.name });
+      cur.mode = 'sh'; drawMode(); drawStatus(); keep(); show('term');
+    } }, 'Open the terminal'),
+    el('button', { type: 'button', onclick: flip(false) }, 'Turn it off'));
+}
+
 async function roomTerminals(box, board, owner) {
   if (!window.Terminal || !window.locked) return;
   const open = new Map();                           // terminal id -> its watch box
@@ -273,6 +299,9 @@ async function roomTerminals(box, board, owner) {
     let shown = [], mine = null;
     try { shown = (await locked.api('GET', `boards/${board}/terminals`)).terminals || []; } catch { shown = []; }
     if (windowOwner) { try { mine = await api('term/room' + q({ board })); } catch { mine = null; } }
+    // The helper came or went since the page loaded: the rest of the window (Code, the terminal) hears it too.
+    if (mine && !!mine.desk !== !!me.desk) { try { me = await api('me' + q({ ahead: -new Date().getTimezoneOffset() })); } catch { /* as it was */ } }
+    else if (mine && mine.desk && me.desk && mine.desk.terminal !== me.desk.terminal) me.desk = { ...me.desk, ...mine.desk };
     if (!box.isConnected) return false;
     const sandboxOf = t => {                        // the owner knows whose it is
       const m = mine && (mine.terminals || []).find(x => x.id === t.id);
@@ -291,22 +320,21 @@ async function roomTerminals(box, board, owner) {
         t.sandbox ? 'Take it back' : 'Stop showing') : null));
     const people = mine ? mine.people || [] : [];
     const pick = people.length ? el('select', { 'aria-label': 'Who the sandbox is for' }, ...people.map(p => el('option', { value: p.id }, p.name))) : null;
-    const sandbox = windowOwner && mine && mine.desk && pick ? el('p', {}, el('button', { type: 'button', onclick: async () => {
+    const of = mine && mine.project, desk = mine && mine.desk, on = !!(desk && desk.terminal);
+    const sandbox = windowOwner && on && of && pick ? el('p', {}, el('button', { type: 'button', onclick: async () => {
       err.textContent = '';
-      const s = cur;
-      let cwd = '';
-      try { const f = await api('code/folder' + q({ place: s.place, id: s.project })); if (f.folder && f.folder.on === 'desk') cwd = f.folder.path; } catch { /* none */ }
-      if (!cwd) { err.textContent = 'Pick this project\u2019s folder on your computer first: Code, then Your computer, then Use this folder.'; return; }
+      if (!mine.folder) { err.textContent = `Pick ${of.name || 'this project'}\u2019s folder on your computer first: its Code tab, then Your computer, then Use this folder.`; return; }
       const who = people.find(p => String(p.id) === pick.value);
-      if (!confirm(`Open a sandbox for ${who ? who.name : 'them'}? They can type in it. It holds only ${cwd}, with no network, no GPU and no other files. End it with Take it back.`)) return;
-      try { await api('term/sandbox', { board, person: Number(pick.value), cwd, cols: 100, rows: 30, title: s.title }); } catch (x) { err.textContent = x.message; }
+      if (!confirm(`Open a sandbox for ${who ? who.name : 'them'}? They can type in it. It holds only ${mine.folder}, with no network, no GPU and no other files. End it with Take it back.`)) return;
+      try { await api('term/sandbox', { board, person: Number(pick.value), cols: 100, rows: 30, title: of.name || '' }); } catch (x) { err.textContent = x.message; }
       draw();
     } }, 'Open a sandbox for'), ' ', pick) : null;
+    const state = windowOwner && mine ? roomTermState(mine, err, draw) : null;
     box.hidden = !rows.length && !windowOwner && !open.size;      // nothing to watch: say nothing
     list.replaceChildren(...[
       el('h3', {}, 'Terminals'),
-      rows.length ? el('ul', {}, ...rows) : el('p', { class: 'locked-hint' }, windowOwner ? 'None shown. Open the Terminal and press Show in the room, or open a sandbox for a friend.' : 'None shown right now.'),
-      sandbox,
+      rows.length ? el('ul', {}, ...rows) : el('p', { class: 'locked-hint' }, windowOwner ? 'None shown here yet.' : 'None shown right now.'),
+      state, sandbox,
       el('p', { class: 'locked-hint' }, 'A terminal shown here comes from its owner\u2019s Loyd as plain text over your connection to it. It isn\u2019t sealed like the talk.')].filter(Boolean));
     return true;
   };
