@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The boot intro (Android 12+ splash screen): "loyd" writes itself letter by letter, then the
+     eye in the o pops open. MainActivity keeps it up until the eye is open (0.9 s), on a launch only. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="288dp" android:height="288dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:pivotX="54" android:pivotY="55" android:scaleX="0.82" android:scaleY="0.82" android:translateX="0" android:translateY="-1">
+                <path android:name="l" android:pathData="M19,38 L19,62" android:strokeColor="#FFFF5FA8" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0" />
+                <path android:name="y1" android:pathData="M53,48 L60.1,61" android:strokeColor="#FFFF5FA8" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0" />
+                <path android:name="y2" android:pathData="M65,48 L56,72" android:strokeColor="#FFFF5FA8" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0" />
+                <path android:name="dbowl" android:pathData="M89,55 A7,7 0 1,1 75,55 A7,7 0 1,1 89,55" android:strokeColor="#FFFF5FA8" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0" />
+                <path android:name="dstem" android:pathData="M89,38 L89,62" android:strokeColor="#FFFF5FA8" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0" />
+                <path android:name="ring" android:pathData="M29,55 A7,7 0 1,0 43,55 A7,7 0 1,0 29,55" android:strokeColor="#FF5FD4FF" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0" />
+                <group android:name="eye" android:pivotX="36" android:pivotY="55" android:scaleX="0" android:scaleY="0"><path android:pathData="M33.4,55 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0z" android:fillColor="#FFFFFFFF" /></group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="l">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="0" android:duration="260" android:interpolator="@android:interpolator/decelerate_quad" />
+        </aapt:attr>
+    </target>
+    <target android:name="ring">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="110" android:duration="260" android:interpolator="@android:interpolator/decelerate_quad" />
+        </aapt:attr>
+    </target>
+    <target android:name="y1">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="220" android:duration="260" android:interpolator="@android:interpolator/decelerate_quad" />
+        </aapt:attr>
+    </target>
+    <target android:name="y2">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="280" android:duration="260" android:interpolator="@android:interpolator/decelerate_quad" />
+        </aapt:attr>
+    </target>
+    <target android:name="dbowl">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="360" android:duration="260" android:interpolator="@android:interpolator/decelerate_quad" />
+        </aapt:attr>
+    </target>
+    <target android:name="dstem">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="420" android:duration="260" android:interpolator="@android:interpolator/decelerate_quad" />
+        </aapt:attr>
+    </target>
+    <target android:name="eye">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:valueFrom="0" android:valueTo="1"
+                    android:startOffset="600" android:duration="300" android:interpolator="@android:interpolator/overshoot" />
+                <objectAnimator android:propertyName="scaleY" android:valueFrom="0" android:valueTo="1"
+                    android:startOffset="600" android:duration="300" android:interpolator="@android:interpolator/overshoot" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

@@ -31,7 +31,7 @@ abstract class Screen extends Activity {
 
     int dp(int n) { return (int) (n * getResources().getDisplayMetrics().density); }
 
-    private LinearLayout header, dock;
+    private LinearLayout header, dock, root;
     private ScrollView scroll;
 
     void page(String title) {
@@ -49,7 +49,7 @@ abstract class Screen extends Activity {
         dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.VERTICAL);
         dock.setVisibility(View.GONE);
-        LinearLayout root = new LinearLayout(this);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
         root.setBackgroundColor(look.bg);
@@ -64,6 +64,99 @@ abstract class Screen extends Activity {
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(0, dp(6), 0, dp(6));
         t.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    // ── where you are: a solo project, a private room or a shared room ────────────────────
+    // binsky 2027-01-02: "I have a hard time seeing what level I'm on. Suggested texture difference or
+    // slight color difference when in a private room vs shared room vs solo project". The same three
+    // looks as the window (gui/app.css ".level"): each kind has a colour AND a texture, so it reads
+    // without telling hues apart. Solo is the theme's green and plain, private its main colour with
+    // dots, shared its second colour with stripes.
+    static final int SOLO = 0, PRIVATE = 1, SHARED = 2;
+
+    int levelColour(int kind) { return kind == SOLO ? look.good : kind == PRIVATE ? look.accent : look.accent2; }
+
+    /** A fill with the kind's texture over it: nothing, dots or slanted stripes. */
+    final class Texture extends android.graphics.drawable.Drawable {
+        private final int kind, fill, ink;
+        private final float step, size;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Texture(int kind, int fill, int ink, float stepDp, float sizeDp) {
+            this.kind = kind;
+            this.fill = fill;
+            this.ink = ink;
+            float d = getResources().getDisplayMetrics().density;
+            step = stepDp * d;
+            size = sizeDp * d;
+        }
+
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            c.save();
+            c.clipRect(b);
+            c.drawColor(fill);
+            paint.setColor(ink);
+            if (kind == PRIVATE) {
+                paint.setStyle(Paint.Style.FILL);
+                for (float y = b.top + step / 2; y < b.bottom; y += step)
+                    for (float x = b.left + step / 2; x < b.right; x += step) c.drawCircle(x, y, size, paint);
+            } else if (kind == SHARED) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(size);
+                float h = b.height();
+                for (float x = b.left - h; x < b.right; x += step) c.drawLine(x, b.bottom, x + h, b.top, paint);
+            }
+            c.restore();
+        }
+
+        @Override public void setAlpha(int a) { }
+
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+
+        @Override public int getOpacity() { return android.graphics.PixelFormat.OPAQUE; }
+    }
+
+    /** The strip that says where you are. It sits above the page and stays put while the page scrolls. */
+    View level(int kind, String label, String words) {
+        int lv = levelColour(kind);
+        root.setBackgroundColor(mix(lv, look.bg, 0.04f));              // a slight wash on the whole page
+        LinearLayout band = new LinearLayout(this);
+        band.setOrientation(LinearLayout.HORIZONTAL);
+        band.setGravity(Gravity.CENTER_VERTICAL);
+        band.setBackground(new Texture(kind, mix(lv, look.bg, 0.15f), mix(lv, look.bg, kind == SHARED ? 0.42f : 0.55f), 9, kind == SHARED ? 2 : 1.1f));
+        View bar = new View(this);
+        bar.setBackgroundColor(lv);
+        band.addView(bar, new LinearLayout.LayoutParams(dp(6), -1));
+        TextView name = text(band, label.toUpperCase(java.util.Locale.ROOT), 12, lv);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setLetterSpacing(0.08f);
+        name.setBackground(round(look.bg, lv, 10));
+        name.setPadding(dp(9), dp(2), dp(9), dp(2));
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-2, -2);
+        at.setMargins(dp(10), dp(8), dp(8), dp(8));
+        name.setLayoutParams(at);
+        TextView said = text(band, words, 14, look.text);
+        said.setBackground(round(mix(look.bg, mix(lv, look.bg, 0.15f), 0.84f), 0, 6));
+        said.setPadding(dp(6), dp(1), dp(6), dp(1));
+        said.setMaxLines(1);
+        said.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams rest = new LinearLayout.LayoutParams(-2, -2);
+        rest.setMargins(0, 0, dp(12), 0);
+        said.setLayoutParams(rest);
+        band.setContentDescription(label + ". " + words);
+        View line = new View(this);
+        line.setBackgroundColor(mix(lv, look.bg, 0.45f));
+        root.addView(band, 0, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(line, 1, new LinearLayout.LayoutParams(-1, dp(1)));
+        return band;
+    }
+
+    /** Gives a card's left edge the kind's colour and texture, wide enough for the texture to show. */
+    void edge(LinearLayout card, int colour, int kind) {
+        View bar = ((ViewGroup) card.getParent()).getChildAt(0);
+        bar.setBackground(new Texture(kind, colour, look.bg, kind == SHARED ? 6 : 6, kind == SHARED ? 2 : 1.3f));
+        bar.getLayoutParams().width = dp(13);
     }
 
     /** A small action beside the page's title (Refresh). */
@@ -469,21 +562,33 @@ abstract class Screen extends Activity {
         return row;
     }
 
-    /** The same, small and inside a card: words to tap, side by side. Pairs of label and action. */
+    /** The same, small and inside a card: words to tap, side by side, on a second row when one is full.
+     * Pairs of label and action. */
     LinearLayout links(ViewGroup in, Object... pairs) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = null;
+        int room = getResources().getDisplayMetrics().widthPixels - dp(96), used = 0;
         for (int i = 0; i + 1 < pairs.length; i += 2) {
             if (pairs[i] == null) continue;
             String label = (String) pairs[i];
             boolean away = label.startsWith("Delete") || label.startsWith("Remove") || label.startsWith("Take down");
-            link(row, label, away ? look.bad : look.accent2, (Runnable) pairs[i + 1]);
+            TextView t = link(null, label, away ? look.bad : look.accent2, (Runnable) pairs[i + 1]);
+            int wide = Math.round(t.getPaint().measureText(label)) + dp(18);
+            if (row == null || used + wide > room) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                rows.addView(row);
+                used = 0;
+            }
+            row.addView(t);
+            used += wide;
         }
-        if (row.getChildCount() > 0) {
-            in.addView(row);
+        if (rows.getChildCount() > 0) {
+            in.addView(rows);
             in.setPadding(in.getPaddingLeft(), in.getPaddingTop(), in.getPaddingRight(), dp(3));
         }
-        return row;
+        return rows;
     }
 
     void confirm(String question, String yes, Runnable then) {

@@ -1,5 +1,6 @@
 package xyz.hihilabs.own;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -8,10 +9,12 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
@@ -40,7 +43,7 @@ public class MainActivity extends Activity {
     private static final String KEY = "address";
     static final String CHANGE = "change";              // PhoneActivity's "Change address"
     // Coming back from Locked boards: a room was made for a project, or a project is to be opened.
-    static final String ROOM_MADE = "room_made", OPEN = "open_project", PLACE = "place", ID = "id", NAME = "name";
+    static final String ROOM_MADE = "room_made", OPEN = "open_project", TERMINAL = "open_terminal", PLACE = "place", ID = "id", NAME = "name";
     // Locked boards asks the window for a one-time code to add your own Loyd; what to reopen after.
     static final String PAIR_BOARDS = "pair_boards";
     private String[] afterPair;
@@ -71,6 +74,27 @@ public class MainActivity extends Activity {
         link(getIntent());
         placePage(getIntent());
         paired(getIntent());
+        holdIntro(state);
+    }
+
+    /** Android 12+ shows the boot intro (res/drawable/splash) until the first frame; that comes
+     *  before the logo has finished writing itself, so a launch from the app grid waits for the
+     *  eye to open (0.9 s from the start). Not on a link, a shortcut or a turned screen, and not
+     *  when the phone has animations off. */
+    private void holdIntro(Bundle state) {
+        Intent i = getIntent();
+        if (Build.VERSION.SDK_INT < 31 || state != null || !ValueAnimator.areAnimatorsEnabled()
+                || i == null || !Intent.ACTION_MAIN.equals(i.getAction()) || !i.hasCategory(Intent.CATEGORY_LAUNCHER)) return;
+        final long until = SystemClock.uptimeMillis() + 900;
+        final View content = findViewById(android.R.id.content);
+        content.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (SystemClock.uptimeMillis() < until) return false;     // Android asks again next frame
+                content.getViewTreeObserver().removeOnPreDrawListener(this);
+                return true;
+            }
+        });
     }
 
     /** The window on the whole screen, like the hihilabs app: a swipe from an edge shows the bars for a moment. */
@@ -118,6 +142,7 @@ public class MainActivity extends Activity {
             call("boardsCode");
         } else if (place != null && id != null && web != null) {
             if (in.getStringExtra(ROOM_MADE) != null) call("roomMade", place, id, in.getStringExtra(ROOM_MADE), name);
+            else if (in.getBooleanExtra(TERMINAL, false)) call("openTerminal", place, id, name);
             else if (in.getBooleanExtra(OPEN, false)) call("openProject", place, id, name);
         }
         String v = view(in);

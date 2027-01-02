@@ -16,7 +16,7 @@
 <body data-view="term">
 
 <main id="signin" hidden>
-  <pre class="logo" aria-hidden="true"></pre>
+  <div class="logo" aria-hidden="true"></div>
   <h1 class="sr">Loyd</h1>
   <form id="signin-form">
     <label for="code">Sign-in code</label>
@@ -33,7 +33,7 @@
   </header>
 
   <nav id="side" class="pane" aria-label="Projects">
-    <pre class="logo" aria-hidden="true"></pre>
+    <div class="logo" aria-hidden="true"></div>
     <div class="find">
       <input id="filter" type="search" placeholder="Find a project" aria-label="Find a project" autocapitalize="off" spellcheck="false">
       <button id="show-all" type="button" aria-pressed="false" title="Show paused, done and archived projects too">All</button>
@@ -55,6 +55,7 @@
 
   <section id="term" class="pane" aria-label="Terminal">
     <div id="tabs" role="tablist" aria-label="Open terminals"></div>
+    <p id="level" class="level slim" hidden></p>
     <div id="screens"></div>
     <div id="focus" hidden></div>
     <div id="suggest" hidden></div>
@@ -95,6 +96,7 @@
 <script src="code.js"></script>
 <script src="xterm.js"></script>
 <script src="xterm-fit.js"></script>
+<script src="watch.js"></script>
 <script src="live.js"></script>
 <script src="work.js"></script>
 </body>

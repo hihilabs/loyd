@@ -18,6 +18,7 @@
     <string name="boards">Rooms</string>
     <string name="phone">Phone</string>
     <string name="settings">Settings</string>
+    <string name="app_version">Loyd app %1$s</string>
     <string name="back_to_phone">Back to phone</string>
     <string name="part_phone">This phone</string>
     <string name="part_hihi">Your Loyd</string>

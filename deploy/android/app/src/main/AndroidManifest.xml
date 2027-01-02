@@ -86,6 +86,13 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <!-- One terminal shown in a room, watched or (your own sandbox) typed in: the room's Terminal tab opens it. -->
+        <activity
+            android:name=".TermActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity
             android:name=".ShareActivity"
             android:exported="true"
