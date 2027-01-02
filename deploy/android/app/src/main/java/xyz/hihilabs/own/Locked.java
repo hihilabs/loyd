@@ -59,6 +59,11 @@ final class Locked {
         String id, name, server = "";
         int owner, epoch;
         boolean mine, needsKey, needsRotation;
+        // For the list of rooms: notes from others since it was last opened here, whether it is a
+        // project's room (as last heard from its Loyd), and who made it.
+        int unseen;
+        boolean project;
+        String from = "";
     }
 
     /** What a note is for. Old notes, and notes from older apps, carry no kind and are talk. */
@@ -670,6 +675,9 @@ final class Locked {
             b.needsKey = key(j, b.epoch) == null;
             String name = nameOf(id, j);
             b.name = name != null ? name : "Room from " + person(j.optInt("unchecked", b.owner)).name;
+            b.unseen = j.optInt("unseen");
+            b.project = s.optJSONObject("rooms") != null && s.optJSONObject("rooms").has(id);
+            b.from = person(b.owner).name;
             out.add(b);
         }
         Collections.sort(out, (a, b) -> a.name.compareToIgnoreCase(b.name));
@@ -1073,6 +1081,13 @@ final class Locked {
     /** A project this board is the room of, as {place, project, name}, or null. Asked of the board
      * server each time, remembered for when there is no signal; a server without rooms has none. */
     JSONObject roomOf(String board) throws Exception {
+        rooms();
+        JSONObject all = s.optJSONObject("rooms");
+        return all == null ? null : all.optJSONObject(board);
+    }
+
+    /** Asks this Loyd which boards are a project's room, and keeps the answer. */
+    void rooms() throws Exception {
         try {
             JSONObject all = new JSONObject();
             JSONArray rows = api("GET", "rooms", null).getJSONArray("rooms");
@@ -1085,8 +1100,6 @@ final class Locked {
         } catch (java.io.IOException e) {
             // no signal: what was known last time
         }
-        JSONObject all = s.optJSONObject("rooms");
-        return all == null ? null : all.optJSONObject(board);
     }
 
     /** Search happens here: the server cannot read any of it. */

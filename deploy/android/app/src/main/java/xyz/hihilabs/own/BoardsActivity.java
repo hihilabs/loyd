@@ -10,17 +10,22 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.UnderlineSpan;
+import android.view.View;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.time.Instant;
 import java.util.List;
 
-/** The locked boards: notes only this app can read. Pair, keys, boards, people; a board reads as a
- * room, with hot links at the top and talk with replies. */
+/** The locked boards: notes only this app can read. Pair, keys, boards, people. The list reads as
+ * cards, yours apart from those shared with you; a board reads as a room, with tabs for its talk,
+ * hot links, files and people, and the box to write in kept at the bottom. */
 public class BoardsActivity extends Screen {
-    private static final String LIST = "list", BOARD = "board";
+    // Where Back goes: from a room's other tabs to its talk, from a room (or any other page) to the list.
+    private static final String LIST = "list", BOARD = "board", TAB = "tab";
     static final String ROOM = "room", NEW_ROOM = "new_room";
     // A texted invite, opened from its link: the Loyd, the invite, its secret, the inviter's fingerprint.
     static final String JOIN_SERVER = "join_u", JOIN_ID = "join_j", JOIN_SECRET = "join_k", JOIN_FP = "join_f";
@@ -147,7 +152,7 @@ public class BoardsActivity extends Screen {
 
     /** Invite someone by text: a one-time link, and your Loyd's Tailscale share link so they can reach it. */
     private void inviteScreen(Locked.Board b) {
-        at = BOARD;
+        at = TAB;
         android.content.SharedPreferences prefs = getSharedPreferences("invites", MODE_PRIVATE);
         App.run(this, () -> new Object[]{locked().invites(b.id), locked().server()}, got -> {
             @SuppressWarnings("unchecked") List<Locked.Invite> open = (List<Locked.Invite>) got[0];
@@ -193,11 +198,12 @@ public class BoardsActivity extends Screen {
     private void addServer() {
         at = BOARD;
         page("Add a Loyd");
+        up("Rooms", this::list);
         say("Rooms on a friend's Loyd, or on another of yours, sit beside the ones you have. You stay one "
                 + "person on all of them, with the same keys and recovery code.", 15);
         EditText server = field("Its address", InputType.TYPE_TEXT_VARIATION_URI);
         EditText code = field("16-character code (none needed through Tailscale)", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        button("Add it", () -> {
+        main(button("Add it", () -> {
             String address = MainActivity.clean(server.getText().toString());
             if (address == null) {
                 server.setError("That needs to be an https address.");
@@ -208,10 +214,9 @@ public class BoardsActivity extends Screen {
                 App.join(this, address, typed, Build.MODEL);
                 return true;
             }, ok -> sync(this::list));
-        });
+        }));
         String home = Own.address(this);
         if (home != null) button("Add my own Loyd", () -> addOwn(home, this::list));
-        button("Back", this::list);
     }
 
     private Locked cur;                 // the server of the board open now; the first one otherwise
@@ -314,59 +319,195 @@ public class BoardsActivity extends Screen {
         });
     }
 
-    // ---- the list
+    // ---- the list: your rooms, then rooms shared with you, each a card that says where it stands
+    /** One room on the list, with what the card says under its name. */
+    private static final class Row {
+        Locked.Board b;
+        String last;            // "Dexter wrote · today", or what it is waiting on
+        boolean check;          // it opens once you compare codes with someone
+    }
+
+    private boolean askedRooms;
+
     private void list() {
         at = LIST;
         cur = null;
+        boolean ask = !askedRooms;
+        askedRooms = true;
         App.run(this, () -> {
-            List<Locked.Board> boards = new java.util.ArrayList<>();
+            List<Row> rows = new java.util.ArrayList<>();
             int waiting = 0, servers = 0;
             boolean joining = false;
             for (Locked l : App.all(this)) {
                 joining |= l.joining();
                 if (!l.ready()) continue;
                 servers++;
-                boards.addAll(l.boards());
                 waiting += l.waiting();
+                if (ask) try {
+                    l.rooms();                  // which rooms belong to a project, for the Project tag
+                } catch (Exception e) {
+                    // the tag shows as it was last known
+                }
+                for (Locked.Board b : l.boards()) {
+                    Row r = new Row();
+                    r.b = b;
+                    int on = b.needsKey ? l.waitingOn(b.id) : 0;
+                    r.check = on != 0;
+                    r.last = r.check ? "Compare codes with " + l.person(on).name + " to open it"
+                            : b.needsKey ? "Someone in it has to send you its key" : last(l, b.id);
+                    rows.add(r);
+                }
             }
-            java.util.Collections.sort(boards, (a, b) -> a.name.compareToIgnoreCase(b.name));
-            return new Object[]{boards, waiting, servers, joining};
+            java.util.Collections.sort(rows, (a, b) -> a.b.name.compareToIgnoreCase(b.b.name));
+            return new Object[]{rows, waiting, servers, joining};
         }, got -> {
-            @SuppressWarnings("unchecked") List<Locked.Board> boards = (List<Locked.Board>) got[0];
+            @SuppressWarnings("unchecked") List<Row> rows = (List<Row>) got[0];
+            int waiting = (int) got[1];
             boolean several = (int) got[2] > 1;
             page("Rooms");
-            if ((int) got[1] > 0) say(got[1] + " waiting to be sent", 14);
-            if ((boolean) got[3]) say("You're waiting to be let in to a room you were invited to. It shows up here once "
-                    + "the person who invited you has synced.", 14);
-            if (boards.isEmpty()) say("No rooms yet.", 15);
-            for (Locked.Board b : boards) {
-                String where = several ? "  ·  " + Uri.parse(b.server).getHost().replaceFirst("\\..*", "") : "";
-                button((b.needsKey ? b.name + " (needs a check)" : b.name) + where, () -> open(b.id));
+            corner("Refresh", () -> sync(this::list));
+            List<View[]> cards = new java.util.ArrayList<>();      // {card, its group's name}
+            List<String> names = new java.util.ArrayList<>();
+            EditText find = null;
+            TextView deep = null;
+            if (!rows.isEmpty()) {
+                find = entry(null, "Search rooms and notes", 0);
+                find.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+                LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(-1, -2);
+                wide.setMargins(0, dp(6), 0, dp(6));
+                column.addView(find, wide);
+                final EditText words = find;
+                deep = link(column, "", look.accent2, () -> search(words.getText().toString()));
+                deep.setVisibility(View.GONE);
+                find.setOnEditorActionListener((v, action, key) -> {
+                    search(words.getText().toString());
+                    return true;
+                });
             }
+            if (waiting > 0) notice(waiting == 1 ? "1 note waiting to be sent" : waiting + " notes waiting to be sent");
+            if ((boolean) got[3]) notice("You're waiting to be let in to a room you were invited to. It shows up here once "
+                    + "the person who invited you has synced.");
+            if (rows.isEmpty()) say("No rooms yet. Make one here, or open an invite link a friend sent you.", 15);
+            for (int mine = 1; mine >= 0; mine--) {
+                int n = 0;
+                for (Row r : rows) if (r.b.mine == (mine == 1)) n++;
+                if (n == 0) continue;
+                TextView head = group(mine == 1 ? "Yours" : "Shared with you", mine == 1 ? look.accent : look.accent2, n);
+                for (Row r : rows) {
+                    Locked.Board b = r.b;
+                    if (b.mine != (mine == 1)) continue;
+                    // The edge says whose it is: yours in the main accent, a friend's in the second, amber when it can't open yet.
+                    LinearLayout c = card(b.needsKey ? look.warn : b.mine ? look.accent : look.accent2, true, () -> open(b.id));
+                    title(c, b.name, b.unseen > 0 ? b.unseen + " new" : null);
+                    tags(c, !b.needsKey ? null : r.check ? "Needs a check" : "Waiting for its key", look.warn,
+                            b.mine ? null : "from " + b.from, look.accent2,
+                            several ? host(b.server) : null, look.soft,
+                            b.project ? "Project" : null, look.good);
+                    text(c, r.last, 12, look.faint).setPadding(0, dp(4), 0, 0);
+                    cards.add(new View[]{(View) c.getParent(), head});
+                    names.add(b.name.toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+            // One main thing to do here. Its name box shows once it is asked for.
             EditText name = field("New room's name", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            button("Make a room", () -> {
+            Button create = main(button("Make the room", () -> {
                 String n = name.getText().toString().trim();
-                if (n.isEmpty()) return;
+                if (n.isEmpty()) {
+                    name.setError("Give it a name first.");
+                    return;
+                }
                 App.run(this, () -> locked().createBoard(n), this::open);
+            }));
+            Button make = main(button("+  New room", () -> { }));
+            name.setVisibility(View.GONE);
+            create.setVisibility(View.GONE);
+            make.setOnClickListener(v -> {
+                make.setVisibility(View.GONE);
+                name.setVisibility(View.VISIBLE);
+                create.setVisibility(View.VISIBLE);
+                name.requestFocus();
+                getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(name, 0);
             });
-            EditText words = field("Search your locked notes", 0);
-            button("Search", () -> search(words.getText().toString()));
-            button("People and codes", this::people);
-            button("Add a Loyd", this::addServer);
-            button("Refresh", () -> sync(this::list));
+            group("More", look.faint, 0);
+            quiet("People and codes", this::people, "Add a Loyd", this::addServer);
+            if (find == null) return;
+            final TextView notes = deep;
+            // Typing narrows the rooms by name; the line under the box looks inside the notes.
+            find.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+                public void onTextChanged(CharSequence s, int a, int b, int c) { }
+
+                public void afterTextChanged(android.text.Editable typed) {
+                    String q = typed.toString().trim().toLowerCase(java.util.Locale.ROOT);
+                    java.util.Set<View> shown = new java.util.HashSet<>();
+                    for (int k = 0; k < cards.size(); k++) {
+                        boolean fits = names.get(k).contains(q);
+                        cards.get(k)[0].setVisibility(fits ? View.VISIBLE : View.GONE);
+                        if (fits) shown.add(cards.get(k)[1]);
+                    }
+                    for (View[] c : cards) c[1].setVisibility(shown.contains(c[1]) ? View.VISIBLE : View.GONE);
+                    notes.setText("Search notes for \u201c" + typed.toString().trim() + "\u201d");
+                    notes.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+                }
+            });
         });
     }
 
+    /** What a room's card says under its name: who wrote last and when. Read on this phone; no server is asked. */
+    private static String last(Locked l, String board) throws Exception {
+        List<Locked.Item> items = l.items(board);
+        for (int i = items.size() - 1; i >= 0; i--) {
+            Locked.Item it = items.get(i);
+            if (it.pin() && !it.unreadable) continue;
+            String who = l.person(it.author).name;
+            return who + (it.isFile() ? " added a file" : " wrote") + (it.waiting ? " \u00b7 waiting to be sent" : " \u00b7 " + when(it.at));
+        }
+        return "Nothing written yet";
+    }
+
+    /** A day as people say it: today, yesterday, Jan 1. */
+    static String when(String at) {
+        try {
+            java.time.ZoneId here = java.time.ZoneId.systemDefault();
+            java.time.LocalDate day = Instant.parse(at).atZone(here).toLocalDate(), today = java.time.LocalDate.now(here);
+            if (day.equals(today)) return "today";
+            if (day.equals(today.minusDays(1))) return "yesterday";
+            return day.format(java.time.format.DateTimeFormatter.ofPattern(day.getYear() == today.getYear() ? "MMM d" : "MMM d, yyyy",
+                    java.util.Locale.getDefault()));
+        } catch (RuntimeException e) {
+            return at.length() < 10 ? "" : at.substring(0, 10);
+        }
+    }
+
+    /** A Loyd by its short name: tokyo7, not the whole address. */
+    private static String host(String server) {
+        String h = Uri.parse(server).getHost();
+        return h == null ? server : h.replaceFirst("\\..*", "");
+    }
+
     private void search(String words) {
+        if (words.trim().isEmpty()) return;
         at = BOARD;
         App.run(this, () -> {
             List<Locked.Item> found = new java.util.ArrayList<>();
-            for (Locked l : App.all(this)) if (l.ready()) found.addAll(l.search(words));
-            return found;
-        }, found -> {
-            page("Found " + found.size());
-            for (Locked.Item it : found) button(line(it), () -> open(it.board));
-            button("Back", this::list);
+            java.util.Map<String, String> rooms = new java.util.HashMap<>();
+            for (Locked l : App.all(this)) {
+                if (!l.ready()) continue;
+                found.addAll(l.search(words));
+                for (Locked.Board b : l.boards()) rooms.put(b.id, b.name);
+            }
+            return new Object[]{found, rooms};
+        }, got -> {
+            @SuppressWarnings("unchecked") List<Locked.Item> found = (List<Locked.Item>) got[0];
+            @SuppressWarnings("unchecked") java.util.Map<String, String> rooms = (java.util.Map<String, String>) got[1];
+            page(found.isEmpty() ? "Nothing found" : "Found " + found.size());
+            up("Rooms", this::list);
+            say("Notes with \u201c" + words.trim() + "\u201d. Searched on this phone: no Loyd can read them.", 14);
+            for (Locked.Item it : found) {
+                LinearLayout c = card(0, true, () -> open(it.board));
+                text(c, clip(line(it), 160), 15, it.unreadable ? look.faint : look.text);
+                tags(c, rooms.get(it.board), look.accent, when(it.at), look.soft);
+            }
         });
     }
 
@@ -419,49 +560,60 @@ public class BoardsActivity extends Screen {
             @SuppressWarnings("unchecked") java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[2];
             Locked.Person check = (Locked.Person) got[3];
             org.json.JSONObject of = (org.json.JSONObject) got[4];
+            nLinks = room.pins.size();
+            nFiles = 0;
+            for (Locked.Item it : room.byId.values()) if (it.isFile()) nFiles++;
             page(b.name);
-            if (of != null) button("Open the project: " + of.optString("name"), () -> {
+            top(b, 0);
+            if (of != null) link(column, "Open the project: " + of.optString("name") + " \u203a", look.good, () -> {
                 startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                         .putExtra(MainActivity.OPEN, true).putExtra(MainActivity.PLACE, of.optString("place"))
                         .putExtra(MainActivity.ID, of.optString("project")).putExtra(MainActivity.NAME, of.optString("name")));
             });
             if (b.needsKey && check != null) {
-                say("To open this room, compare codes with " + check.name + " first.", 15).setTextColor(look.warn);
-                button("Check " + check.name, () -> verify(check));
+                notice("To open this room, compare codes with " + check.name + " first.");
+                main(button("Check " + check.name, () -> verify(check)));
             } else if (b.needsKey) {
-                say("Waiting for someone in this room to send you its key.", 15).setTextColor(look.warn);
+                notice("Waiting for someone in this room to send you its key.");
             }
             if (!room.pins.isEmpty()) {
                 boolean buttons = false;
                 for (Locked.Item p : room.pins) buttons |= p.button();
                 head(buttons ? "Hot links and buttons" : "Hot links");
-                for (Locked.Item p : room.pins) button(label(p), () -> tap(p));
+                List<String> labels = new java.util.ArrayList<>();
+                List<Runnable> taps = new java.util.ArrayList<>();
+                for (Locked.Item p : room.pins) {
+                    labels.add(label(p));
+                    taps.add(() -> tap(p));
+                }
+                tiles(labels, taps);
             }
             if (!room.talk.isEmpty()) head("Talk");
+            else if (!b.needsKey) say("Nothing written yet. Say something below, or paste a link.", 14);
             for (Locked.Item it : room.talk) {
                 boolean under = room.depth.get(it.id) == 1;
                 String who = names.get(it.author);
-                String when = it.waiting ? "waiting to be sent" : it.at.length() < 10 ? "" : it.at.substring(0, 10);
-                String pad = under ? "      " : "";
+                boolean me = "You".equals(who);
+                // Each note is a card. Yours carry the second accent on their edge; a reply sits in from the left.
+                LinearLayout c = card(me ? look.accent2 : 0, false, null);
+                if (under) ((LinearLayout.LayoutParams) ((View) c.getParent()).getLayoutParams()).leftMargin = dp(22);
                 // Who in the main accent (you in the second one), when in grey, links in the link colour.
-                SpannableStringBuilder top = new SpannableStringBuilder(pad + (under ? "↳ " : ""));
-                tint(top, who, "You".equals(who) ? look.accent2 : look.accent, true);
-                tint(top, " · " + when, it.waiting ? look.warn : look.faint, false);
-                say(top, 13).setPadding(0, dp(under ? 8 : 14), 0, 0);
+                SpannableStringBuilder top = new SpannableStringBuilder(under ? "\u21b3 " : "");
+                tint(top, who, me ? look.accent2 : look.accent, true);
+                tint(top, " \u00b7 " + (it.waiting ? "waiting to be sent" : when(it.at)), it.waiting ? look.warn : look.faint, false);
+                text(c, top, 13, look.faint);
                 String words = line(it);
-                SpannableStringBuilder said = new SpannableStringBuilder(pad + words);
+                SpannableStringBuilder said = new SpannableStringBuilder(words);
                 int link = it.url.isEmpty() ? -1 : words.indexOf(it.url);
                 if (link >= 0) {
-                    int from = pad.length() + link, to = from + it.url.length();
-                    said.setSpan(new ForegroundColorSpan(look.accent2), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    said.setSpan(new UnderlineSpan(), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    said.setSpan(new ForegroundColorSpan(look.accent2), link, link + it.url.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    said.setSpan(new UnderlineSpan(), link, link + it.url.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
-                TextView body = say(said, 16);
-                body.setTextColor(it.unreadable ? look.faint : look.text);
-                body.setPadding(0, dp(2), 0, 0);
+                TextView body = text(c, said, 16, it.unreadable ? look.faint : look.text);
+                body.setPadding(0, dp(3), 0, dp(2));
                 body.setTextIsSelectable(true);
-                boolean mine = it.author == 0 || "You".equals(who) || b.mine;
-                actions(it.isFile() && !it.waiting ? "Save file" : null, (Runnable) () -> saveFile(it),
+                boolean mine = it.author == 0 || me || b.mine;
+                links(c, it.isFile() && !it.waiting ? "Save file" : null, (Runnable) () -> saveFile(it),
                         it.url.isEmpty() ? null : "Open link", (Runnable) () -> link(it.url),
                         it.waiting || it.unreadable ? null : "Reply", (Runnable) () -> {
                             replyTo = it.id;
@@ -471,35 +623,53 @@ public class BoardsActivity extends Screen {
                         mine ? "Delete" : null, (Runnable) () -> forget(id, it, "Delete this note for everyone?"));
             }
             Locked.Item answering = replyTo == null ? null : room.byId.get(replyTo);
+            LinearLayout above = null;
             if (answering != null) {
-                say("Replying to " + names.get(answering.author) + ": " + clip(line(answering), 60), 13).setTextColor(look.warn);
-                actions("Don't reply", (Runnable) () -> {
+                above = new LinearLayout(this);
+                above.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                TextView to = text(above, "Replying to " + names.get(answering.author) + ": " + clip(line(answering), 60), 13, look.warn);
+                to.setMaxLines(1);
+                to.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                to.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                link(above, "Don't reply", look.accent2, () -> {
                     replyTo = null;
                     open(id);
-                });
+                }).setPadding(dp(12), dp(6), 0, dp(6));
             }
-            EditText note = field(answering != null ? "Write your reply" : "Write a message or paste a link",
-                    InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            // Writing stays at the bottom of the screen, whatever the talk's length.
+            EditText note = bar(above, "+ File", () -> pickFile(id),
+                    answering != null ? "Write your reply" : "Write a message or paste a link", "Send", typed -> {
+                        String words = typed.trim();
+                        if (words.isEmpty()) return;
+                        String answers = answering == null ? null : answering.id;
+                        App.run(this, () -> {
+                            locked().write(id, words, Locked.firstLink(words), answers, Instant.now().toString());
+                            return true;
+                        }, ok -> {
+                            replyTo = null;
+                            sync(() -> open(id));
+                        });
+                    });
             if (answering != null) note.requestFocus();
-            main(button("Send", () -> {
-                String words = note.getText().toString().trim();
-                if (words.isEmpty()) return;
-                String answers = answering == null ? null : answering.id;
-                App.run(this, () -> {
-                    locked().write(id, words, Locked.firstLink(words), answers, Instant.now().toString());
-                    return true;
-                }, ok -> {
-                    replyTo = null;
-                    sync(() -> open(id));
-                });
-            }));
-            button("Add a file", () -> pickFile(id));
-            button("Hot links and buttons", () -> hotLinks(b));
-            button("Files", () -> files(b));
-            button("People in this room", () -> members(b));
-            button("Refresh", () -> sync(() -> open(id)));
-            button("Back", this::list);
+            if (!room.talk.isEmpty()) toEnd();
         });
+    }
+
+    // What every page of a room starts with: the way back, which Loyd and whose, and the room's tabs.
+    private static final String[] TABS = {"Talk", "Links", "Files", "People"};
+    private int nLinks, nFiles;
+
+    private void top(Locked.Board b, int tab) {
+        at = tab == 0 ? BOARD : TAB;
+        up("Rooms", this::list);
+        Runnable[] go = {() -> open(b.id), () -> hotLinks(b), () -> files(b), () -> members(b)};
+        corner("Refresh", () -> sync(go[tab]));
+        tags(column, host(b.server), look.soft, b.mine ? "Yours" : "from " + b.from, b.mine ? look.accent : look.accent2,
+                b.project ? "Project" : null, look.good);
+        String[] labels = TABS.clone();
+        if (nLinks > 0) labels[1] += "  " + nLinks;
+        if (nFiles > 0) labels[2] += "  " + nFiles;
+        tabs(labels, tab, go);
     }
 
     private void forget(String board, Locked.Item it, String question) {
@@ -527,7 +697,9 @@ public class BoardsActivity extends Screen {
         App.run(this, () -> new Object[]{Locked.room(locked().items(b.id)).pins, locked().me()}, got -> {
             @SuppressWarnings("unchecked") List<Locked.Item> pins = (List<Locked.Item>) got[0];
             int me = (int) got[1];
-            page("Hot links on " + b.name);
+            nLinks = pins.size();
+            page(b.name);
+            top(b, 1);
             say("Big buttons at the top of the room, for everyone in it.", 14);
             if (pins.isEmpty()) say("None yet. Pin a link from the talk, or add one here.", 15);
             for (Locked.Item p : pins) {
@@ -550,7 +722,6 @@ public class BoardsActivity extends Screen {
                 pinAs(b.id, name.getText().toString().trim(), link, () -> hotLinks(b));
             });
             button("Add a button", () -> addButton(b));
-            button("Back", () -> open(b.id));
         });
     }
 
@@ -677,7 +848,9 @@ public class BoardsActivity extends Screen {
             @SuppressWarnings("unchecked") List<Locked.Item> list = (List<Locked.Item>) got[0];
             @SuppressWarnings("unchecked") java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[1];
             int me = (int) got[2];
-            page("Files on " + b.name);
+            nFiles = list.size();
+            page(b.name);
+            top(b, 2);
             say("Sealed on the phone that sent them: the Loyd keeps only locked pieces. Up to 25 MB each.", 14);
             if (list.isEmpty()) say("None yet.", 15);
             for (Locked.Item it : list) {
@@ -690,8 +863,7 @@ public class BoardsActivity extends Screen {
                                     return true;
                                 }, ok -> files(b))));
             }
-            button("Add a file", () -> pickFile(b.id));
-            button("Back", () -> open(b.id));
+            main(button("Add a file", () -> pickFile(b.id)));
         });
     }
 
@@ -717,8 +889,9 @@ public class BoardsActivity extends Screen {
             @SuppressWarnings("unchecked") List<Locked.Person> members = (List<Locked.Person>) got[0];
             @SuppressWarnings("unchecked") List<Locked.Person> everyone = (List<Locked.Person>) got[1];
             @SuppressWarnings("unchecked") java.util.Set<Integer> invited = (java.util.Set<Integer>) got[2];
-            page("On " + b.name);
-            if (b.mine) button("Invite by text", () -> inviteScreen(b));
+            page(b.name);
+            top(b, 3);
+            if (b.mine) main(button("Invite by text", () -> inviteScreen(b)));
             for (Locked.Person p : members) {
                 say(p.name + (p.id == b.owner ? " (made it)" : "") + (p.name.equals("You") ? ""
                         : !p.verified ? " · not checked" : invited.contains(p.id) ? " · checked by your invite" : ""), 16);
@@ -744,13 +917,13 @@ public class BoardsActivity extends Screen {
                     }, ok -> members(b)));
                 }
             }
+            group("Careful", look.bad, 0);
             button(b.mine ? "Delete this room" : "Leave this room", () -> confirm(
                     b.mine ? "Delete this room and everything in it, for everyone?" : "Leave this room?",
                     b.mine ? "Delete" : "Leave", () -> App.run(this, () -> {
                         if (b.mine) locked().deleteBoard(b.id); else locked().remove(b.id, locked().me());
                         return true;
-                    }, ok -> list())));
-            button("Back", () -> open(b.id));
+                    }, ok -> list()))).setTextColor(look.bad);
         });
     }
 
@@ -762,6 +935,7 @@ public class BoardsActivity extends Screen {
         }, got -> {
             @SuppressWarnings("unchecked") List<Locked.Person> everyone = (List<Locked.Person>) got[0];
             page("People and codes");
+            up("Rooms", this::list);
             say("Your code (" + got[2] + ")", 14);
             say(grouped((String) got[1]), 16).setTypeface(android.graphics.Typeface.MONOSPACE);
             for (Locked.Person p : everyone) {
@@ -769,7 +943,6 @@ public class BoardsActivity extends Screen {
                 else if (p.verified) say(p.name + " · checked", 16);
                 else button((p.changed ? "Their key CHANGED: " : "Check ") + p.name, () -> verify(p));
             }
-            button("Back", this::list);
         });
     }
 
@@ -794,7 +967,8 @@ public class BoardsActivity extends Screen {
 
     @Override
     public void onBackPressed() {
-        if (at.equals(BOARD)) list();
+        if (at.equals(TAB) && board != null) open(board);
+        else if (!at.equals(LIST)) list();
         else super.onBackPressed();
     }
 }
