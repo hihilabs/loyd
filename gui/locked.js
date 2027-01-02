@@ -672,6 +672,11 @@
       return out;
     },
 
+    /** Allow help (roomhelp.py): may Loyd help in this room, its maker switching that, and a question for him. */
+    helpState(board) { return this.api('GET', 'boards/' + board + '/help'); },
+    setHelp(board, on) { return this.api('PUT', 'boards/' + board + '/help', { on }); },
+    askHelp(board, question, notes) { return this.api('POST', 'boards/' + board + '/help/ask', { question, notes }); },
+
     /** Fetches what is new on a board since the last look, still sealed. True when there was anything. */
     async pull(board) {
       const c = this.room(board);
@@ -1274,12 +1279,21 @@
     const mine = it => it.author === L.dev.user || L.room(board).card.owner === L.dev.user;
     const owner = L.room(board).card.owner === L.dev.user;
     const card = L.room(board).card;
-    let lv = level({ people: card.people, mine: owner });
-    if (lv && lv.kind === 'shared') try {                    // name them when there are only a few
-      const rows = (await L.api('GET', 'boards/' + board + '/members')).members.filter(m => m.id !== L.dev.user);
-      lv = level({ people: rows.length + 1, mine: owner }, rows.map(m => L.name(m.id)));
-    } catch { /* the count is enough */ }
-    const strip = lv && !into ? el('p', { class: 'level ' + lv.kind }, el('b', {}, lv.label), el('span', {}, lv.words)) : null;
+    const strip = el('p', { role: 'status' });
+    const drawStrip = lv => {
+      strip.hidden = !lv || !!into;                          // a project's Talk tab has the page's own strip
+      strip.className = 'level ' + (lv ? lv.kind : '');
+      strip.replaceChildren(...(lv ? [el('b', {}, lv.label), el('span', {}, lv.words)] : []));
+    };
+    // Who is in it now, by name when there are only a few. Asked again while the room is open: "only you"
+    // must not stay up once somebody has come in.
+    const whoIsIn = async () => {
+      const all = (await L.api('GET', 'boards/' + board + '/members')).members;
+      drawStrip(level({ people: all.length, mine: owner }, all.filter(m => m.id !== L.dev.user).map(m => L.people.has(m.id) ? L.name(m.id) : m.name)));
+      if (globalThis.roomPeople) globalThis.roomPeople(board, all.length);
+    };
+    drawStrip(level({ people: card.people, mine: owner }));
+    try { await whoIsIn(); } catch { /* the count is enough */ }
     const head = el('header', { class: 'locked-head' }, el('h2', {}, name),
       owner ? el('button', { type: 'button', onclick: act(() => invitesDialog(board, name)) }, 'Invite') : null,
       el('button', { type: 'button', onclick: act(reload) }, 'Refresh'), closer());
@@ -1342,16 +1356,19 @@
     const joined = el('p', { class: 'locked-good', role: 'status' });
     talk.after(joined);
     const watch = async () => {
-      let met = L.came.length, away = 0;
+      let met = L.came.length, away = 0, looks = 0;
       while (head.isConnected) {
         await pause(3000);
         if (!head.isConnected || !L.dev) return;
         const news = L.came.slice(met).filter(x => x.board === board).map(x => x.name);
         met = L.came.length;
         if (news.length) joined.textContent = news.join(' and ') + (news.length > 1 ? ' are in.' : ' is in.');
+        if (news.length) whoIsIn().catch(() => {});
         if (document.hidden || sending) continue;
         try {
-          if (await L.pull(board)) {
+          const anyNew = await L.pull(board);
+          if (anyNew || ++looks % 5 === 0) await whoIsIn();
+          if (anyNew) {
             await L.keysFor(board);
             const fresh = await L.items(board);
             if (fresh.some(it => it.author !== L.dev.user && !L.people.has(it.author))) await L.loadPeople();
@@ -1369,6 +1386,62 @@
       }
     };
     watch();
+
+    const help = el('section', { class: 'locked-help' });      // Allow help: under the talk, above the message box
+    talk.after(help);
+    roomHelp(help, board, r, reload, canWrite);
+  }
+
+  const HELP_NOTES = 12000;       // as roomhelp.MAX_NOTES
+
+  /** What of a room goes to Loyd with a question: its links, then as many of its newest notes as fit, oldest first. */
+  function notesFor(r, most = HELP_NOTES) {
+    const links = r.pins.map(p => 'Link: ' + [p.title, p.url || p.value].filter(Boolean).join(' ')).join('\n').slice(0, most / 4);
+    const who = it => it.author === L.dev.user ? (L.dev.name || 'Me') : L.name(it.author);    // "You" would be Loyd
+    const talk = r.talk.filter(it => !it.unreadable).map(it => who(it) + ' (' + (it.at || '').slice(0, 10) + '): ' +
+      (it.kind === 'file' ? '[a file: ' + (it.title || 'no name') + '] ' : '') + (it.text || '').slice(0, most / 2));
+    let size = links.length, from = talk.length;
+    while (from > 0 && size + talk[from - 1].length + 1 <= most) { from--; size += talk[from].length + 1; }
+    return [links, ...talk.slice(from)].filter(Boolean).join('\n');
+  }
+
+  /** The room's Allow help switch (its maker only) and, with it on, a box to ask Loyd about the room. */
+  async function roomHelp(where, board, r, reload, canWrite) {
+    let st;
+    try { st = await L.helpState(board); } catch { return; }             // a Loyd from before Allow help
+    if (!where.isConnected) return;
+    const err = el('p', { class: 'err', role: 'alert' });
+    const draw = () => {
+      const tick = st.mine && !st.off_here ? el('label', { class: 'locked-help-switch' },
+        el('input', { type: 'checkbox', checked: st.on, onchange: async e => {
+          err.textContent = '';
+          try { st = await L.setHelp(board, e.target.checked); } catch (x) { err.textContent = x.message; }
+          draw();
+        } }), ' Allow help: people in this room can ask Loyd about it') : null;
+      const said = el('div', { class: 'locked-help-said' });
+      const q = el('input', { type: 'text', maxlength: 2000, placeholder: 'Ask Loyd about this room', 'aria-label': 'Ask Loyd about this room' });
+      const go = el('button', { class: 'go' }, 'Ask Loyd');
+      const ask = async e => {
+        e.preventDefault();
+        const question = q.value.trim();
+        if (!question) return;
+        err.textContent = ''; go.disabled = true;
+        said.replaceChildren(el('p', { class: 'locked-hint' }, 'Loyd is reading the room…'));
+        try {
+          const a = await L.askHelp(board, question, notesFor(r));
+          said.replaceChildren(el('div', { class: 'who' }, el('strong', {}, a.by), ' · only you see this'), el('div', { class: 'said' }, a.answer),
+            canWrite ? el('p', {}, el('button', { type: 'button', onclick: async () => {
+              try { await L.write(board, 'Loyd, asked “' + question + '”:\n' + a.answer); reload(); } catch (x) { err.textContent = x.message; }
+            } }, 'Put it in the room')) : null);
+          q.value = '';
+        } catch (x) { said.replaceChildren(); err.textContent = x.message; }
+        go.disabled = false;
+      };
+      where.replaceChildren(...[tick, st.on ? el('form', { class: 'locked-help-ask', onsubmit: ask }, q, go) : null,
+        st.on ? el('p', { class: 'locked-hint locked-help-note' }, 'Asking sends this room’s notes, opened, to the Loyd that holds it. ' +
+          'He answers from them alone, with no tools, and keeps nothing.') : null, st.on ? said : null, err].filter(Boolean));
+    };
+    draw();
   }
 
   function words(it) {

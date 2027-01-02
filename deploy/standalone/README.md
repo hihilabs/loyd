@@ -11,7 +11,7 @@ Joining the Hi Hi hive later is a setting, not a reinstall.
 |---|---|---|
 | **Memory**: projects, memories, notes, tasks, handoffs, gaps | `data/brain.db` (SQLite) | Same tool names as Hi Hi (`project_brief`, `create_project_memory`, `log_handoff`, …). Starts with a sample project. |
 | **Local model** | the `ollama` container, models in `models/` | `qwen3.5:4b` (3.3 GB) by default. Runs on the CPU; uses an NVIDIA, AMD Radeon or Intel Arc card if Docker can reach one (below). |
-| **Tools** | inside Loyd's container | notes search, read-only shell, `ops` and `netdiag` kits. Read-only by default. |
+| **Tools** | inside Loyd's container | notes search, a shell, `ops` and `netdiag` kits. He may change things there without asking (see "What Loyd may do" below). |
 | **MCP server** | `http://127.0.0.1:8848/mcp/` | Bearer token from `.env`. Every call goes in `data/audit.jsonl`. |
 | **Terminal chat** | `docker compose exec loyd loyd` | Talks to the local model only, never the cloud. |
 | **Window** | `http://127.0.0.1:8849/` | Projects, a terminal and Loyd, on this computer or your phone (below). |
@@ -280,7 +280,40 @@ SSH key that only works here, as in `deploy/box/README.md` step 2: put the key a
 `config` in `ssh/`, add the public key to root's `authorized_keys`, then set
 `LOYD_REMOTE=root@host.docker.internal` in `.env` and `docker compose up -d`.
 
-He stays read-only unless you set `LOYD_MODE=operator`, and every write asks first.
+With that key he changes things on the machine itself, as root, so read the next part first.
+
+## What Loyd may do
+
+Since 2027-01-02 a Loyd of your own starts with the limits off, so you can see what he can
+do before deciding what he shouldn't:
+
+- **On his own computer** he runs commands, writes files and changes, archives or deletes
+  projects and tasks in his memory without asking. Out of the box "his own computer" is his
+  container: read-only but for `data/` and `/tmp`, with no extra rights. With `LOYD_REMOTE`
+  set it is the machine you pointed him at.
+- **On another machine** you connected in the window (Connect a machine) he gets its whole
+  tool menu, shell included. The tools that only look run freely; before any command or
+  change there he shows it to you and waits for a yes.
+- **Records** (tasks, notes, memories, handoffs), here, in Hi Hi or on another Loyd, never
+  ask: that is what they are for.
+
+What stays, whatever you set, so he can't run away with it: 8 steps to a question, a
+repeated call ends the turn, model and command timeouts, 8 commands at once, the commands he
+never runs (disk wipe, deleting a system folder, power-off), and a copy of his memory kept
+before anything is removed from it (Memory, then Restore, brings it back). One thing still
+asks on his own computer: wiping your phone and health numbers, because nothing brings them
+back.
+
+A read-only sign-in (an `r` token) is another person, and is as limited as before: no
+changes, no removals, no shell on other machines.
+
+To put the limits back, in `.env`, then `docker compose up -d`:
+
+| Setting | What it does |
+|---|---|
+| `LOYD_ASK=changes` | he asks before every change, and only looks at other machines (as before 2027-01-02) |
+| `LOYD_ASK=never` | he never asks, not even on other machines |
+| `LOYD_MODE=readonly` | his shell refuses anything that changes the machine |
 
 ## Sort Downloads and Desktop (desktop app only)
 

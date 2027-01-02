@@ -10,7 +10,7 @@ dialog.locked-room:not([open]) { display: none; }
 .locked-pin { border: 1px solid var(--pink); border-radius: 6px; padding: 8px 14px; color: var(--text); text-decoration: none; font-weight: 700; }
 .locked-pin:hover { background: var(--raise); }
 .locked-pin small { color: var(--faint); font-weight: 400; }
-.locked-talk { flex: 1; overflow-y: auto; display: grid; align-content: start; gap: 12px; padding-right: 6px; }
+.locked-talk { flex: 1; min-height: 220px; overflow-y: auto; display: grid; align-content: start; gap: 12px; padding-right: 6px; }
 .locked-talk article.reply { margin-left: 28px; border-left: 2px solid var(--line); padding-left: 10px; }
 .locked-talk .who { color: var(--faint); font-size: 13px; }
 .locked-talk .who strong { color: var(--pink); }
@@ -49,3 +49,14 @@ dialog.locked-invite { width: min(560px, 94vw); }
 .locked-dialog ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .locked-dialog a:not(.go) { color: var(--blue); }
 dialog.locked-dialog > * + * { margin-top: 10px; }
+.locked-help { display: grid; gap: 6px; }
+.locked-help:empty { display: none; }
+.locked-help-switch { color: var(--soft); display: flex; gap: 8px; align-items: center; }
+.locked-help-switch input { width: auto; margin: 0; flex: none; }
+.locked-help-note { font-size: 13px; margin: 0; }
+.locked-help-ask { display: flex; gap: 8px; }
+.locked-help-ask input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
+.locked-help-said { max-height: 30dvh; overflow-y: auto; }
+.locked-help-said .who { color: var(--faint); font-size: 13px; }
+.locked-help-said .who strong { color: var(--pink); }
+.locked-help-said .said { white-space: pre-wrap; overflow-wrap: anywhere; }

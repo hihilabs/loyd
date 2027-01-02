@@ -16,7 +16,9 @@ ships, add a row here in the same change.
 | look something up in our notes | ask, or `/run search_kb query=...` | `kb/`, `kb.py` |
 | run a long job and come back later | ask for it "in the background" (`run_in_tmux`, `job_output`) | `MCP.md` "Long jobs and tmux" |
 | see what Loyd did | `/audit`, or the `audit_tail` tool (operators) | `audit.py` |
-| change something (write a file, restart a container) | operator mode; every write asks y/N | `tools.py`, `MCP.md` "Security model" |
+| change something (write a file, restart a container) | operator mode; every write asks y/N in the CLI | `tools.py`, `MCP.md` "Security model" |
+| archive, rename or delete a project or a task in Loyd's own memory | ask Loyd (`update_project`, `delete_project`, `delete_task`, `delete_item`); a copy of the memory is kept before anything is removed | `localbrain.py` |
+| let Loyd in the window work without asking first, or put the limits back | `LOYD_ASK`: `elsewhere` (default), `never`, `changes` | `gui.py` (`loyd_asks`) |
 | work with no internet | nothing to do: it falls back to the local model | `brain.py`, `kb/pocket-loyd.md` |
 | never use the cloud at all | `LOYD_BRAIN_POLICY=local-only` | `brain.py` |
 | run on a small device | `LOYD_PROFILE=pocket loyd` | `profiles/pocket.json` |
@@ -35,6 +37,7 @@ ships, add a row here in the same change.
 | a weekly report on my phone and my health | **My week** (every Loyd has it); ask "how was my week"; allow health data in the Loyd app's Phone screen | `myweek.py`, `deploy/android/README.md` |
 | weather at home and snow on my mountains | My week page, **Outside**: Set up weather (home, then ski areas within a distance or picked); or ask "how is the skiing"; the Monday report gets the week ahead; `LOYD_WEATHER=off` stops every call | `weather.py` |
 | fix a note I wrote in a room, or look at a link or file before opening it | in a room: **Edit** on your own note or hot link; **Inspect** on a link or file shows it there (where it goes, tracking tags, the picture or the words), and **Ask Loyd to look** sends that one item to your own Loyd; or ask "what is this link"; `LOYD_INSPECT=off` stops the fetch and the model | `lookat.py`, `gui/locked.js`, `deploy/android/README.md` |
+| let the people in a room ask Loyd about it | the room's maker ticks **Allow help** in the room (off at first); Loyd answers from the room's notes alone, with no tools; `LOYD_ROOM_HELP=off` stops it for every room | `roomhelp.py` |
 | get a yes/no with a real probability | the judge (`noul`, `choice`, `score`) | `judge.py`, `judge_questions.py` |
 | audit a client's network (with written permission) | the `audit` kit and its scope file | `auditkit.py`, `audits/README.md` |
 | add vetted commands for a project | write a kit | `kits.py`, any `kits/*.json` |
@@ -51,7 +54,7 @@ ships, add a row here in the same change.
 |---|---|---|---|
 | **CLI** | `loyd` | a model picks tools; you approve writes | daily use at a terminal or over SSH |
 | **MCP server** | `loyd_mcp.py` | Claude (apps, Desktop, VS Code) picks tools; per-user tokens, read-only or operator | using Loyd from a phone or another machine |
-| **Window** | `gui.py` | the local model picks tools; you approve changes | your projects, machines and Loyd on a desktop or a phone |
+| **Window** | `gui.py` | the local model picks tools; he asks you only before a change on another machine (`LOYD_ASK`) | your projects, machines and Loyd on a desktop or a phone |
 | **No model** | `loyd --no-model` | you pick tools from a menu | no cloud, no GPU, or when you just know what you want |
 
 ## Which brain answers
@@ -92,6 +95,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `deploy/desktop/hihi-alerts` | Hi Hi's reminders as desktop notifications, window open or not; `hihi-window alerts` turns it on |
 | `gui.py`, `gui/` | the Loyd window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
 | `codeview.py`, `gui/code.js` | the window's code view: a folder, a file, or what changed, on any machine open to Loyd; looks only |
+| `roomhelp.py` | Allow help: a room's switch (its maker only, off at first) that lets the people in it ask this Loyd about the room. The asker's window sends the notes it opened; Loyd answers from those alone (no tools, nothing kept, sizes only in the audit log), a set number of questions an hour |
 | `liveterm.py`, `gui/live.js` | the live terminal in a room: a real shell on this computer (xterm.js, `gui/xterm*`, MIT), for an operator with changing things on. The owner can show it in the project's room for everyone there to watch, or open a sandbox (bubblewrap, only the project's folder) for one friend to type in; friends use their room sign-in (boards/<room>/terminals under the board API) `gui/watch.js` is the watching code, shared with `gui/roomterm.html`: the page the Loyd app opens for one terminal from a room's Terminal tab (`TermActivity`), signed in through the app's own bridge |
 | `deploy/desktop/loyd-work`, `gui/work.js` | Claude Code (or Pi, on a local model or a plan, in a bubblewrap jail) at work in a room: one job at a time on a copy (a worktree on its own branch) of a repository in your code folders; See changes, Keep or Drop. Also the room's code view, editing (Edit, then Save; only a file unchanged since you opened it, never key files or hihilabs' code) and live terminal on your real code folders ("Your computer"; the terminal is off until you switch it on, and its pseudo-terminal is handed to the window over the socket). Runs on this computer as you, beside hihi-helpers; never hihilabs' code `hihi-window` keeps it, and `hihi-helpers`, as systemd user services where there is systemd, so they are back after the computer restarts; a room says "Not connected" when it is away |
 | `services.py` | task services in the window (Connect a service): Google Tasks and Todoist lists as projects, one shape for adding more |
@@ -119,7 +123,8 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 |---|---|
 | `LOYD_PROFILE` | load `profiles/<name>.json` as defaults for the rest |
 | `LOYD_BRAIN_POLICY` | `claude-first`, `local-first`, `auto`, `local-only` |
-| `LOYD_MODE` | `readonly` (default) or `operator` |
+| `LOYD_MODE` | `readonly` (default) or `operator` (the standalone profile's choice since 2027-01-02) |
+| `LOYD_ASK` | when Loyd in the window asks you first: `elsewhere` (default: only before a command or change on another machine), `never`, or `changes` (every change, and he only looks at other machines) |
 | `LOYD_KITS` | which kits to load, e.g. `ops,netdiag` |
 | `LOYD_TOOLS`, `LOYD_MAX_TOOLS` | trim and cap the tool menu |
 | `OLLAMA_AI_MODEL`, `OLLAMA_URL` | the local model and where it is served |
