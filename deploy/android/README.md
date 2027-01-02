@@ -8,6 +8,10 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.26: **Keep as a note.** Share text or a link from any app, or jot from the tile or the New idea
+shortcut, and pick Keep as a note: it lands in the window's Notes as a note in no project, which only
+you see and Loyd doesn't read. Offline, it waits on the phone (sealed in the app's vault) and goes the
+next time you open the app with your Loyd in reach, as ideas do.
 0.25: **My Hi Hi is called Loyd now**: the app's name under its icon, its screens, the widget and
 the calendar it writes (the same calendar, renamed in place, so no events move). It updates over
 0.24 like any other release: same package, same key, nothing to reinstall. Hi Hi stays the name of

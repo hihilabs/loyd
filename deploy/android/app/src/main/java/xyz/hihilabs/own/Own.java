@@ -34,6 +34,54 @@ final class Own {
                 + "and you are signed in.";
     }
 
+    /**
+     * A note of your own (the window's Notes, in no project: only you see it), from the share sheet or
+     * the quick jot. Kept on the phone until your Loyd takes it. Call inside App.run.
+     */
+    static String note(Context context, String title, String text) throws Exception {
+        Vault vault = new Vault(context, "notes.bin");
+        JSONArray waiting = queue(vault);
+        waiting.put(new JSONObject().put("title", title).put("text", text));
+        vault.save(waiting.toString());
+        String[] problem = new String[1];
+        int left = flushNotes(context, problem);
+        if (problem[0] != null) return problem[0];
+        return left == 0 ? "Added to your notes" : "Kept on this phone. It goes to your notes when your Loyd is "
+                + "reachable and you are signed in.";
+    }
+
+    /** Sends the notes that wait; returns how many are still here. One your Loyd turned down is dropped. */
+    static int flushNotes(Context context, String[] problem) throws Exception {
+        Vault vault = new Vault(context, "notes.bin");
+        JSONArray waiting = queue(vault);
+        String home = address(context);
+        if (waiting.length() == 0 || home == null) return waiting.length();
+        Map<String, String> headers = headers(home);
+        while (waiting.length() > 0) {
+            JSONObject one = waiting.getJSONObject(0);
+            JSONObject body = new JSONObject().put("title", one.optString("title")).put("text", one.optString("text"));
+            Locked.Reply r;
+            try {
+                r = Wire.send("POST", home + "api/notes/save", headers, body.toString());
+            } catch (IOException e) {
+                break;
+            }
+            if (r.status == 401 || r.status == 429 || r.status >= 500) break;      // try again later
+            if (r.status != 200 && problem != null) {
+                String said = "Your Loyd said no.";
+                try {
+                    said = new JSONObject(r.body).optString("error", said);
+                } catch (org.json.JSONException e) {
+                    // not JSON: keep the plain words
+                }
+                problem[0] = "Not added: " + said;
+            }
+            waiting.remove(0);
+            vault.save(waiting.toString());
+        }
+        return waiting.length();
+    }
+
     private static Map<String, String> headers(String home) {
         String cookie = CookieManager.getInstance().getCookie(home);
         Map<String, String> headers = new HashMap<>();
@@ -97,6 +145,7 @@ final class Own {
     /** Sends what waits; returns how many ideas are still here. */
     static int flush(Context context) throws Exception {
         flushCalls(context, null);
+        flushNotes(context, null);
         Vault vault = new Vault(context, "mine.bin");
         JSONArray waiting = queue(vault);
         String home = address(context);

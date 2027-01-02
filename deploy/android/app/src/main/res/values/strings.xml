@@ -71,6 +71,7 @@
     <string name="idea_title">New idea</string>
     <string name="idea_hint">What\'s on your mind?</string>
     <string name="idea_keep">Keep in my ideas</string>
+    <string name="idea_note">Keep as a note</string>
     <string name="idea_send">Send to someone or a room</string>
     <string name="idea_empty">Write something first.</string>
     <string name="idea_no_home">Set the app up with your own Loyd first.</string>

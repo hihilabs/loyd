@@ -15,7 +15,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Where a shared thing goes: your own ideas, a locked board, or one person. It comes from another
+ * Where a shared thing goes: your own ideas or notes, a locked board, or one person. It comes from another
  * app's Share menu (text or a link) or from the Share buttons in your Loyd. Nothing is sent until
  * a destination is tapped.
  */
@@ -79,6 +79,10 @@ public class ShareActivity extends Screen {
         if (whole) say("They get a copy of your ideas as they are now. Later changes don't follow.", 14);
         if (!fromWindow && Own.address(this) != null) button("Keep in my ideas", () -> App.run(this,
                 () -> Own.add(this, first.optString("title"), first.optString("thought"), first.optString("link")),
+                this::done));
+        if (!fromWindow && Own.address(this) != null) button("Keep as a note", () -> App.run(this,
+                () -> Own.note(this, first.optString("title"), (first.optString("thought")
+                        + (first.optString("link").isEmpty() ? "" : "\n" + first.optString("link"))).trim()),
                 this::done));
         String place = Site.host(this);
         if (!fromWindow && place != null) button("Send to " + place, () -> App.run(this, () -> {
