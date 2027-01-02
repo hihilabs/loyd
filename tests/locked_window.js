@@ -10,6 +10,23 @@ let passed = 0;
 const ok = (yes, what) => { if (!yes) { console.log('FAILED: ' + what); process.exit(1); } passed++; console.log('ok  ' + what); };
 const refused = async (fn) => { try { await fn(); } catch (e) { return e.message; } throw new Error('should have been refused'); };
 
+/** The parts that keep a room live, with a stand-in for this Loyd's answers. */
+async function livePieces(ok) {
+  const dev = { ...L, dev: { person: 'me', user: 1, invites: {} }, cache: new Map(), people: new Map(), came: [], checking: null };
+  const asked = [], pages = [{ items: [{ id: 'a', seq: 4 }, { id: 'b', seq: 5 }], more: false }, { items: [{ id: 'a', seq: 6, deleted: true }], more: false }];
+  dev.api = async (method, path) => { asked.push(path); return pages.shift() || { items: [], more: false }; };
+  ok(await dev.pull('r') && await dev.pull('r') && !await dev.pull('r'), 'a room says when something is new, and when nothing is');
+  ok(asked[2].endsWith('since=6') && [...dev.room('r').items.keys()].join() === 'b', 'it asks only for what came since, and a deleted note goes');
+  asked.length = 0;
+  await dev.letIn();
+  ok(!asked.length, 'with no invite out, nobody is looked for');
+  dev.dev.invites = { i1: { board: 'r', secret: '' } };
+  dev.api = async (method, path) => { asked.push(path); await new Promise(go => setTimeout(go, 5)); return path === 'people' ? { people: [] } : { invites: [{ id: 'i1', user: null }] }; };
+  await Promise.all([dev.checkInvites(), dev.checkInvites()]);
+  ok(asked.filter(p => p.endsWith('/invites')).length === 1, 'two looks at once do not let the same friend in twice');
+  ok(dev.dev.invites.i1 && !dev.came.length, 'an unused invite waits');
+}
+
 (async () => {
   const [vectors, server, code, ...java] = process.argv.slice(2);
   const v = JSON.parse(fs.readFileSync(vectors, 'utf8'));
@@ -47,6 +64,8 @@ const refused = async (fn) => { try { await fn(); } catch (e) { return e.message
   ok(two.indexOf('admin/invite/abc') < two.indexOf('#j=1') && two.includes('You stay signed in to your own account'),
      'a friend with their own Tailscale reads the Tailscale step first, and that they keep their account');
   ok(!T.inviteText('Band', 'https://box.ts.net/#j=1', '').includes('Tailscale'), 'someone who can already open this Loyd gets the room link alone');
+  ok(two.indexOf('tailscale.com/download') < two.indexOf('admin/invite/abc'), 'a friend with no Tailscale is told to install it before anything else');
+  await livePieces(ok);
   if (!server) { console.log(passed + ' passed'); return; }
 
   const phone = spawn(java[0], java.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] });
