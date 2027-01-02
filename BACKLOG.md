@@ -45,11 +45,10 @@ so none of its code is used here; only the ideas. Later, roughly in this order:
 - [ ] Optional: switch panel to the hardened `deploy/loyd-mcp.service` (review the paths first), then redeploy with `deploy/deploy.sh`.
 - [ ] For field audits: install nmap on the field device (laptop / Termux: `pkg install nmap dnsutils openssl-tool`), write the scope file from the client's written authorization, then `LOYD_KITS=...,audit`.
 - [ ] Install mosh on Tokyo7 (Unraid: un-get / NerdTools) so `mosh tokyo7 -- tmux new -A -s loyd loyd` works from the phone; Termux + Tailscale on the Samsung.
-- [ ] Switch on the new kits' write commands after one supervised run each against the real system, then flip
-      `"verified": true`: `forge_merge`, `forge_tag`, `forge_sync` (`kits/forge.json`; tested so far only against the
-      stand-in Forge in `tests/test_forge_kit.py`) and `server_restart_service` (`kits/server.json`).
-- [ ] Score the 4B model with `forge`, `server` and `resources` loaded (`scripts/eval_tools.py`, 56 new cases) before
-      adding any of them to `profiles/standalone.json`; the last score was taken at 30 tools.
+- [ ] Watch one supervised run each of `forge_merge`, `forge_tag`, `forge_sync` and `server_restart_service`, then flip
+      `"verified": true` (so far only tried against the stand-ins in `tests/`).
+- [ ] Score the 4B model with `forge`, `server` and `resources` loaded (`scripts/eval_tools.py`) before naming any of
+      them in `profiles/standalone.json`; the last score was taken at 30 tools.
 - [ ] Verify the `hihilabs` kit commands (`kits/hihilabs.json`: container name, test runner, migrate) and set `LOYD_KITS=ops,hihilabs` on the MCP server against the real container/repo and flip
       `"verified": true` (first app-dev kit, chosen 2026-11-18).
 - [ ] Decide if/when to flip `LOYD_BRAIN_POLICY` to `auto` (reverses "GPU box never primary").
