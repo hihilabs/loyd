@@ -8,6 +8,12 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.34: **See which kind of room you are in.** A strip at the top of every page of a room says
+"Private room, only you are in it" or "Shared room, you and Dexter", and stays put while the page
+scrolls. Private is your main colour with dots, shared is your second colour with stripes, so they
+read apart by texture as well as colour (the Loyd window shows the same strips, plus a plain green
+one for a solo project). The Rooms list groups rooms the same way, Private then Shared, with the
+texture on each card's edge.
 Settings says which Loyd app this is ("Loyd app 0.32") under its title, from the next build on.
 0.33: **A room's terminal, from the Rooms screen.** Every room has a Terminal tab. It lists the
 terminals shown in the room: tap one to watch it, or to type in the sandbox its owner opened for you
