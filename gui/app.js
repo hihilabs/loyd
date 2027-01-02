@@ -1682,7 +1682,7 @@ async function showIdeas() {
 // can open them (gui/locked.js, window.lockedRooms) this lists what the server knows without a key.
 function roomsBlock() {
   const box = el('section', { id: 'idea-rooms' }, el('h3', {}, 'Rooms'));
-  if (window.lockedRooms) { window.lockedRooms(box); return box; }
+  if (window.lockedRooms) { const list = el('div', {}); box.append(list); window.lockedRooms(list); return box; }
   api('rooms').then(r => {
     if (!r.rooms.length) return box.append(el('p', { class: 'meta' },
       'No rooms yet. A room is a sealed place for one project, shared with the people you pick. Make one from the project in the Loyd app on your phone.'));
@@ -1979,6 +1979,7 @@ async function start() {
   const kept = me.prefs || {};
   unfolded = new Set(kept.open || []); seen = kept.seen || ''; work = null; loadWork.told = false;
   $('signin').hidden = true; $('app').hidden = false;
+  if (window.locked && !inApp) window.locked.ready().catch(() => {});      // keys kept here let friends in from any page
   $('add-service').hidden = $('add-phone').hidden = !me.operator;
   if (me.hosted) {                       // no machine here: no shell, no other boxes (the picker offers Hi Hi only)
     $('mode').hidden = true;
@@ -2061,13 +2062,12 @@ function joinPage(hash) {
   const android = /Android/i.test(navigator.userAgent);
   const inBrowser = window.locked && el('button', { type: 'button', class: android ? null : 'go',
     onclick: () => window.locked.joinHere(hash, $('signin')) }, android ? 'Join in this browser instead' : 'Join in this browser');
+  // The app's own link does nothing on a computer or an iPhone, so those see the one button that works.
   const box = el('div', { class: 'pick' },
-    el('p', {}, 'You\'re invited to a room on this Loyd. Rooms are sealed, so the keys stay on your own phone or ' +
-      'browser; you pick the name people see.'),
-    ...(android ? [el('a', { class: 'go button', href: link }, 'Open in the Loyd app'), get, inBrowser]
-      : [inBrowser, el('a', { class: 'button', href: link }, 'Open in the Loyd app (Android)'), get]));
+    el('p', {}, 'You\'re invited to a room. Only the people in it can read it. No account needed: you pick the name they see.'),
+    ...(android ? [el('a', { class: 'go button', href: link }, 'Open in the Loyd app'), get, inBrowser] : [inBrowser]));
   $('signin').append(box);
-  fetch('/api/app').then(r => r.ok ? r.json() : {}).then(r => {
+  if (android) fetch('/api/app').then(r => r.ok ? r.json() : {}).then(r => {
     if (r.app && /^my-hihi-[0-9.]+\.apk$/.test(r.app.file)) get.replaceChildren('No app yet? ', el('a', { href: r.app.file, download: '' }, 'Get the Loyd app ' + r.app.version),
       ', install it, then open the invite link again.');
   }).catch(() => {});
