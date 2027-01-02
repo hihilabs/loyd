@@ -8,6 +8,7 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+Settings says which Loyd app this is ("Loyd app 0.29") under its title, from the next build on.
 0.29: **Rooms on every Loyd, not only the first.** With rooms on more than one Loyd, a new room asks
 where it lives, with a button for each Loyd and your own one first, and People and codes lists the
 people on each Loyd, so someone who is only on your second Loyd can be checked from there. On the
