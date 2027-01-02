@@ -23,3 +23,14 @@ dialog.locked-room:not([open]) { display: none; }
 .locked-code { font-size: 20px; letter-spacing: .05em; color: var(--pink); user-select: all; overflow-wrap: anywhere; }
 .locked-guest { max-width: 640px; margin: 0 auto; text-align: left; }
 .locked-dialog a.go { display: inline-block; background: var(--pink); color: var(--on-pink); padding: 6px 14px; border-radius: 4px; font-weight: 700; text-decoration: none; }
+.locked-help { display: grid; gap: 6px; }
+.locked-help:empty { display: none; }
+.locked-help-switch { color: var(--soft); display: flex; gap: 8px; align-items: center; }
+.locked-help-switch input { width: auto; margin: 0; flex: none; }
+.locked-help-note { font-size: 13px; margin: 0; }
+.locked-help-ask { display: flex; gap: 8px; }
+.locked-help-ask input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
+.locked-help-said { max-height: 30dvh; overflow-y: auto; }
+.locked-help-said .who { color: var(--faint); font-size: 13px; }
+.locked-help-said .who strong { color: var(--pink); }
+.locked-help-said .said { white-space: pre-wrap; overflow-wrap: anywhere; }

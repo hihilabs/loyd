@@ -91,6 +91,7 @@ import liveterm                                    # noqa: E402
 import localbrain                                  # noqa: E402
 import myweek                                      # noqa: E402
 import notes                                       # noqa: E402
+import roomhelp                                    # noqa: E402
 import rooms                                       # noqa: E402
 import secretguard                                 # noqa: E402
 import services                                    # noqa: E402
@@ -1640,6 +1641,8 @@ class DeskSandbox(Desk):
 # room reach these with their room sign-in (boards.py), never a window sign-in.
 
 ROOM_TERM = re.compile(r"boards/([0-9a-fA-F-]{36})/terminals(?:/([\w-]{8,40})(?:/(write|size))?)?")
+# Allow help (roomhelp.py): the room's switch, and a question to Loyd from someone in the room.
+ROOM_HELP = re.compile(r"boards/([0-9a-fA-F-]{36})/help(/ask)?")
 
 
 def room_of(user, board):
@@ -2002,6 +2005,9 @@ class Handler(BaseHTTPRequestHandler):
         m = ROOM_TERM.fullmatch(parts.path[len("/ideas/api/"):])
         if m:
             return self._room_term(m, raw, query)
+        m = ROOM_HELP.fullmatch(parts.path[len("/ideas/api/"):])
+        if m:
+            return self._room_help(m, raw)
         try:
             status, answer = boards.handle(self.command, parts.path[len("/ideas/api/"):], self.headers, raw, query)
         except Exception as e:
@@ -2033,6 +2039,29 @@ class Handler(BaseHTTPRequestHandler):
         self._head(200, "application/octet-stream", size, {"Cache-Control": "no-store"})
         with open(file, "rb") as f:
             shutil.copyfileobj(f, self.wfile, circle.CHUNK)
+
+    def _room_help(self, m, raw):
+        """Someone in a room, with their room sign-in: is Loyd allowed to help here (GET), the
+        room's maker switching that (PUT), or a question for him (POST .../ask)."""
+        board, asking = m.group(1).lower(), bool(m.group(2))
+        try:
+            me = boards.who(self.headers) if localbrain.enabled() else None
+            if me is None:
+                return self._send({"error": "sign in to this room again"}, 401)
+            if self.command == "GET" and not asking:
+                return self._send(roomhelp.state(me, board))
+            body = json.loads(raw or b"{}")
+            if not isinstance(body, dict):
+                return self._send({"error": "not a JSON object"}, 400)
+            if self.command == "PUT" and not asking:
+                return self._send(roomhelp.switch(me, board, body))
+            if self.command == "POST" and asking:
+                return self._send(roomhelp.ask(me, board, body, Chat.model_lock))
+            return self._send({"error": "method not allowed"}, 405)
+        except boards.Refused as e:
+            return self._send({"error": str(e)}, e.status)
+        except ValueError:
+            return self._send({"error": "not JSON"}, 400)
 
     def _room_term(self, m, raw, query):
         """Someone in a room, with their room sign-in: the terminals shown there, one of them, or typing
