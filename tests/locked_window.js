@@ -43,6 +43,10 @@ const refused = async (fn) => { try { await fn(); } catch (e) { return e.message
      && T.sniff(Uint8Array.from([0, 1, 2, 3])).kind === 'other' && T.sniff(new Uint8Array(0)).kind === 'other', 'inspect tells a picture, words and other files apart by their first bytes');
   T.fill(it, { v: 1, text: 'x', edited: '2027-01-02T00:00:00Z' });
   ok(it.edited === '2027-01-02T00:00:00Z', 'an edited note says so');
+  const two = T.inviteText('Band', 'https://box.ts.net/#j=1', 'https://login.tailscale.com/admin/invite/abc');
+  ok(two.indexOf('admin/invite/abc') < two.indexOf('#j=1') && two.includes('You stay signed in to your own account'),
+     'a friend with their own Tailscale reads the Tailscale step first, and that they keep their account');
+  ok(!T.inviteText('Band', 'https://box.ts.net/#j=1', '').includes('Tailscale'), 'someone who can already open this Loyd gets the room link alone');
   if (!server) { console.log(passed + ' passed'); return; }
 
   const phone = spawn(java[0], java.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] });

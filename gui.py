@@ -95,6 +95,7 @@ import notes                                       # noqa: E402
 import rooms                                       # noqa: E402
 import secretguard                                 # noqa: E402
 import services                                    # noqa: E402
+import tailshare                                   # noqa: E402
 import weather                                     # noqa: E402
 import tools                                       # noqa: E402
 from loyd_core import LoydAgent, build_system      # noqa: E402
@@ -1641,6 +1642,10 @@ class DeskSandbox(Desk):
 # room reach these with their room sign-in (boards.py), never a window sign-in.
 
 ROOM_TERM = re.compile(r"boards/([0-9a-fA-F-]{36})/terminals(?:/([\w-]{8,40})(?:/(write|size))?)?")
+# The Tailscale handshake for invites (tailshare.py), with a room sign-in: is it set up, the share link
+# that goes out with one invite, and who has accepted theirs.
+ROOM_SHARE = re.compile(r"share|boards/([0-9a-fA-F-]{36})/(?:shares|invites/([0-9a-fA-F-]{36})/share)")
+ROOM_INVITE = re.compile(r"boards/[0-9a-fA-F-]{36}/invites/([0-9a-fA-F-]{36})")
 
 
 def room_of(user, board):
@@ -2003,12 +2008,67 @@ class Handler(BaseHTTPRequestHandler):
         m = ROOM_TERM.fullmatch(parts.path[len("/ideas/api/"):])
         if m:
             return self._room_term(m, raw, query)
+        m = ROOM_SHARE.fullmatch(parts.path[len("/ideas/api/"):])
+        if m:
+            return self._room_share(m)
         try:
             status, answer = boards.handle(self.command, parts.path[len("/ideas/api/"):], self.headers, raw, query)
         except Exception as e:
             log(f"boards: {type(e).__name__}: {e}")
             status, answer = 500, {"error": "something went wrong on this board server"}
+        took = ROOM_INVITE.fullmatch(parts.path[len("/ideas/api/"):]) if self.command == "DELETE" and status == 200 else None
+        if took:                                        # an unused share link goes with the invite it went out with
+            try:
+                tailshare.take_back(took.group(1).lower())
+            except Exception as e:
+                log(f"tailshare: {type(e).__name__}: {e}")
         self._send(answer, status)
+
+    def _room_share(self, m):
+        """The Tailscale handshake, asked with a room sign-in (the Loyd app, or a room open in the window).
+        Only someone this Loyd's owner signed in makes a share link, and only for a room they made: a guest
+        who came in by an invite never hands this machine on."""
+        board, invite = (m.group(1) or "").lower(), (m.group(2) or "").lower()
+        try:
+            me = boards.who(self.headers) if localbrain.enabled() else None
+            if me is None:
+                return self._send({"error": "sign in to this room again"}, 401)
+            may = not boards._guest(me)
+            if not board:
+                if self.command != "GET":
+                    return self._send({"error": "method not allowed"}, 405)
+                state = tailshare.public(self._reach() or "") if may else {"on": False}
+                return self._send({"on": state["on"], "device": state.get("device", ""), "rule": state.get("rule", ""),
+                                   "reach": self._reach() or ""})
+            b = boards._board(me, board)                # in the room, or 404
+            if b["owner"] != me or not may:
+                return self._send({"error": "only the person who made the room invites people"}, 403)
+            if not invite:
+                if self.command != "GET":
+                    return self._send({"error": "method not allowed"}, 405)
+                return self._send({"shares": tailshare.shares(board)})
+            if self.command != "POST":
+                return self._send({"error": "method not allowed"}, 405)
+            row = boards._one("SELECT person FROM board_invites WHERE id=? AND board=? AND expires>=?",
+                              (invite, board, time.time()))
+            if row is None:
+                return self._send({"error": "no such invite"}, 404)
+            if row["person"] is not None:
+                return self._send({"error": "that invite has been used: make a new one"}, 409)
+            url = tailshare.link(invite, board)
+            audit.record(f"room:{me}", "tailscale_share", {"board": board, "invite": invite}, "ok", 0, 0, False)
+            return self._send({"url": url})
+        except boards.Refused as e:
+            return self._send({"error": str(e)}, e.status)
+        except services.Trouble as e:
+            return self._send({"error": str(e)}, 404 if e.code == 404 else 502)
+        except Exception as e:
+            log(f"tailshare: {type(e).__name__}: {e}")
+            return self._send({"error": "something went wrong asking Tailscale"}, 500)
+
+    def _reach(self):
+        """The address friends and phones open this Loyd at, or None when it is only on this computer."""
+        return phone_url(self.headers.get("Host"), "https" if self._https() else "http")
 
     # Backup circle (circle.py): a friend's Loyd sends or fetches sealed copies with its own lend
     # code or recovery proof, never the window's cookie. The body is read by circle, in pieces.
@@ -2907,6 +2967,33 @@ class Handler(BaseHTTPRequestHandler):
             raise Oops("Rooms need Loyd's own memory (LOYD_BRAIN_DB).", 404)
         self._send({"key": base64.b64encode(room_wrap_key(ident["user"])).decode()})
 
+    # The Tailscale handshake for invites (tailshare.py): the owner pastes a Tailscale key once, and each
+    # room invite then goes out with its own one-time link that shares this machine with the friend.
+    def share_state(self, _q, ident):
+        self._operator(ident)
+        self._send({**tailshare.public(self._reach() or ""), "reach": self._reach() or ""})
+
+    def share_connect(self, b, ident):
+        self._operator(ident)
+        if not localbrain.enabled():
+            raise Oops("Rooms need Loyd's own memory (LOYD_BRAIN_DB).", 404)
+        pick = "" if tools.HOSTED else str(b.get("device") or "")      # a copy shares only the machine it is on
+        try:
+            got = tailshare.connect(b.get("key"), self._reach() or "", ident["user"], pick)
+        except tailshare.Which as e:
+            if tools.HOSTED:
+                raise Oops("That key's Tailscale doesn't have the machine this copy is on.", 409)
+            return self._send({"which": e.machines})
+        except services.Trouble as e:
+            raise Oops(str(e), 400 if e.code == 400 else 502)
+        audit.record(f"gui:{ident['user']}", "tailscale_connect", {"device": got.get("device")}, "ok", 0, 0, False)
+        self._send({**got, "reach": self._reach() or ""})
+
+    def share_off(self, _b, ident):
+        self._operator(ident)
+        audit.record(f"gui:{ident['user']}", "tailscale_forget", {}, "ok", 0, 0, False)
+        self._send({**tailshare.forget(), "reach": self._reach() or ""})
+
     def phone(self, _b, ident):
         self._operator(ident)
         url = phone_url(self.headers.get("Host"), "https" if self._https() else "http")
@@ -3023,7 +3110,7 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/code/changes": Handler.code_changes, "/api/code/folder": Handler.code_folder,
         "/api/term": Handler.term_read, "/api/notes": Handler.note_list, "/api/note": Handler.note_get, "/api/term/room": Handler.term_room,
         "/api/work/repos": Handler.work_repos, "/api/work/tie": Handler.work_tie,
-        "/api/work/run": Handler.work_run, "/api/work/jobs": Handler.work_jobs, "/api/work/diff": Handler.work_diff}
+        "/api/share": Handler.share_state, "/api/work/run": Handler.work_run, "/api/work/jobs": Handler.work_jobs, "/api/work/diff": Handler.work_diff}
 OAUTH = {"/oauth/google": Handler.oauth_google}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
@@ -3033,7 +3120,7 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
          "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/work/tie": Handler.work_tie_set,
          "/api/work/start": Handler.work_start, "/api/work/stop": Handler.work_stop, "/api/work/keep": Handler.work_keep,
          "/api/work/drop": Handler.work_drop, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
-         "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/boards/wrap": Handler.board_wrap, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
+         "/api/phone": Handler.phone, "/api/share": Handler.share_connect, "/api/share/off": Handler.share_off, "/api/boards/code": Handler.board_code, "/api/boards/wrap": Handler.board_wrap, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
          "/api/weather/set": Handler.weather_set, "/api/room": Handler.room_set,
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
