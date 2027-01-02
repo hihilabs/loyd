@@ -384,6 +384,7 @@ def board_(me, pk, method):
                   "board_invites"):
             con.execute(f"DELETE FROM {t} WHERE board=?", (b["id"],))
         con.execute("DELETE FROM locked_boards WHERE id=?", (b["id"],))
+        con.execute("DELETE FROM settings WHERE key=?", ("board_help:" + b["id"],))    # its Allow help switch (roomhelp.py)
     _tx(go)
     return {"ok": True}
 
