@@ -411,14 +411,42 @@
     },
 
     // ── invites: a one-time link, by email from here (or by text from the phone) ──
-    async invite(board) {
+    async invite(board) { return (await this.inviteWith(board)).link; },
+
+    /** {id, link}: the id is what a Tailscale share link is tied to (shareLink). */
+    async inviteWith(board) {
       const c = this.room(board);
       if (!c.card || c.card.owner !== this.dev.user) throw new Refused('Only the person who made the room invites people.', 403);
       const secret = random(32), id = uuid();
       await this.api('POST', 'boards/' + board + '/invites', { id, digest: hex(await sha256(utf8(await inviteAuth(secret)))) });
       this.dev.invites = { ...(this.dev.invites || {}), [id]: { board, secret: b64(secret) } };
       await this.save();
-      return this.origin() + '#j=' + id + '&k=' + b64url(secret) + '&f=' + await this.fingerprint();
+      return { id, link: this.origin() + '#j=' + id + '&k=' + b64url(secret) + '&f=' + await this.fingerprint() };
+    },
+
+    // ── the Tailscale handshake (tailshare.py): this Loyd makes the link that shares its machine ──
+    /** {on, device, rule, reach}: whether this Loyd holds a Tailscale key, and the machine it shares. */
+    async share() {
+      try { return await this.api('GET', 'share'); } catch { return { on: false }; }
+    },
+    /** The one-time Tailscale link that goes out with one invite. */
+    async shareLink(board, invite) { return (await this.api('POST', 'boards/' + board + '/invites/' + invite + '/share')).url; },
+    /** {invite id: {state: 'waiting' | 'accepted', by}} for the invites that went out with a share link. */
+    async shares(board) {
+      try { return (await this.api('GET', 'boards/' + board + '/shares')).shares || {}; } catch { return {}; }
+    },
+    /** The signed-in window only: keep a Tailscale key on this Loyd ({which: [...]} asks which machine). */
+    async shareConnect(key, device) { return this.window(this.base + 'api/share', { key, device: device || '' }); },
+    async shareOff() { return this.window(this.base + 'api/share/off', {}); },
+    async window(url, body) {
+      let r;
+      try {
+        r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: JSON.stringify(body) });
+      } catch { throw new Refused("Can't reach this Loyd.", 0); }
+      let got = {};
+      try { got = await r.json(); } catch { /* not JSON */ }
+      if (!r.ok) throw new Refused(got.error || 'That went wrong (' + r.status + ').', r.status);
+      return got;
     },
 
     origin() {
@@ -802,49 +830,173 @@
       async name => { const id = await L.createRoom(name); await mount(where); openRoom(id, name.trim()); });
   }
 
-  /** The invite as an email draft in your own mail app: nothing here sends mail. */
-  function inviteByEmail(board, name) {
-    const shareKey = 'hihi-tailscale-share';
-    const d = ask('Invite to ' + name, 'You get an email draft in your own mail app, with a link that works once, for a week. ' +
-      'They open it, say their name and make keys in their browser (or in the Loyd app). They get in the next time you open ' +
-      'your rooms here. To reach this Loyd they need Tailscale: add your share link once (Tailscale admin page, Machines, ' +
-      'this Loyd, Share, a reusable link).',
-      [{ label: 'Their email (you can leave it empty)', attrs: { type: 'email', placeholder: 'friend@example.com' } },
-        { label: 'Tailscale share link (optional)', attrs: { type: 'url', placeholder: 'https://login.tailscale.com/admin/invite/…', value: localStorage.getItem(shareKey) || '' } }],
-      async (to, share) => {
-        share = share.trim();
-        if (share && !/^https:\/\//.test(share)) throw new Refused('The share link needs to start with https://', 400);
-        localStorage.setItem(shareKey, share);
-        const link = await L.invite(board);
-        const body = 'Join my room "' + name + '" on Loyd. It is sealed, so only the people in it can read it.\n\n' +
-          (share ? '1. Get onto my Loyd with Tailscale: ' + share + '\n2. ' : '') + 'Open this link: ' + link +
-          '\n\nThe link works once, for a week.';
-        const mail = 'mailto:' + encodeURIComponent(to.trim()) + '?subject=' + encodeURIComponent('Join my room: ' + name) +
-          '&body=' + encodeURIComponent(body);
-        const form = d.querySelector('form');
-        form.replaceChildren(...[el('h2', {}, 'Invite ready'),
-          L.localOnly() && el('p', { class: 'err' }, 'This link only opens on this computer. For a friend, this Loyd first needs its Tailscale ' +
-            'address: on this computer run hihi-window phone (the Phone button says the same), then take this invite back and make a new one.'),
-          el('p', {}, el('a', { class: 'go button', href: mail }, 'Open the email draft')),
-          el('p', { class: 'locked-hint' }, 'Or copy the link and send it another way:'),
-          el('input', { readonly: true, value: link, onfocus: e => e.target.select() }),
-          el('p', {}, el('button', { type: 'button', onclick: () => navigator.clipboard && navigator.clipboard.writeText(link) }, 'Copy link'), ' ',
-            el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Done'))].filter(Boolean));
-        return false;
-      });
+  /** What the friend reads. With a share link it is two steps, the Tailscale one first: the room link is
+   *  this Loyd's Tailscale address, which doesn't exist for them until step 1 is done. */
+  function inviteText(name, link, share) {
+    const head = 'Join my room "' + name + '" on Loyd. It is sealed, so only the people in it can read it.\n\n';
+    if (!share) return head + 'Open this link: ' + link + '\n\nThe link works once, for a week.';
+    return head +
+      '1. Tap this first. It adds my Loyd to your Tailscale. You stay signed in to your own account and nothing else of yours changes. ' +
+      'No Tailscale yet? It walks you through a free one.\n' + share + '\n\n' +
+      '2. Then open the room:\n' + link + '\n\n' +
+      'If step 2 shows an error page, step 1 has not finished: check Tailscale is on, then tap step 2 again. ' +
+      'The room link works once, for a week.';
+  }
+
+  const SHARE_KEY = 'hihi-tailscale-share', REACH_KEY = 'hihi-invite-reach';
+
+  /** Invite wizard: how the friend reaches this Loyd comes first, since a link they can't open is no invite. */
+  async function inviteWizard(board, name) {
+    const state = await L.share();
+    const d = el('dialog', { class: 'locked-dialog locked-invite' });
+    const close = () => { d.close(); d.remove(); };
+    const err = el('p', { class: 'err', role: 'alert' });
+    const to = el('input', { type: 'email', placeholder: 'friend@example.com', autocomplete: 'off' });
+    const pasted = el('input', { type: 'url', placeholder: 'https://login.tailscale.com/admin/invite/…', value: localStorage.getItem(SHARE_KEY) || '', autocomplete: 'off', spellcheck: 'false' });
+    let how = localStorage.getItem(REACH_KEY) === 'already' ? 'already' : 'share';
+    const pick = (value, title, about) => el('label', { class: 'locked-pick' },
+      el('input', { type: 'radio', name: 'reach', value, checked: how === value, onchange: () => { how = value; draw(); } }),
+      el('span', {}, el('strong', {}, title), el('br'), about));
+    const needs = el('div', { class: 'locked-needs' });
+    function draw() {
+      needs.replaceChildren(...(how === 'already' ? [] : state.on ? [
+        el('p', { class: 'locked-ok' }, 'Loyd makes their Tailscale link for this invite: a one-time link that shares ' + state.device + ' with them.'),
+        el('p', { class: 'locked-hint' }, 'Unless your Tailscale access rules say otherwise, someone a machine is shared with can reach everything on it, not only Loyd. ',
+          el('button', { type: 'button', class: 'link', onclick: () => narrowDialog(state) }, 'How to narrow it'))
+      ] : [
+        el('p', { class: 'locked-hint' }, 'They need a Tailscale share link for this machine. Loyd can make one for every invite: ',
+          el('button', { type: 'button', class: 'link', onclick: () => { close(); tailscaleSetup(() => inviteWizard(board, name)); } }, 'set that up once'), '.'),
+        el('label', {}, 'Or paste a share link you made (Tailscale admin page, Machines, this machine, Share)', pasted)
+      ]));
+    }
+    draw();
+    d.append(el('form', { method: 'dialog', onsubmit: async e => {
+      e.preventDefault();
+      err.textContent = '';
+      try {
+        let share = '';
+        if (how === 'share' && !state.on) {
+          share = pasted.value.trim();
+          if (!share) throw new Refused('Without a Tailscale link they can’t open the room link. Paste one, let Loyd make it, or pick the other answer if they can already open this Loyd.', 400);
+          if (!/^https:\/\//.test(share)) throw new Refused('The share link needs to start with https://', 400);
+          localStorage.setItem(SHARE_KEY, share);
+        }
+        localStorage.setItem(REACH_KEY, how);
+        const made = await L.inviteWith(board);
+        if (how === 'share' && state.on) {
+          try { share = await L.shareLink(board, made.id); } catch (x) {
+            await L.takeBack(board, made.id).catch(() => {});
+            throw new Refused(x.message + ' No invite was made.', x.status);
+          }
+        }
+        ready(made.link, share);
+      } catch (x) { err.textContent = x.message; }
+    } },
+    el('h2', {}, 'Invite to ' + name),
+    el('p', { class: 'locked-hint' }, 'They get a link that works once, for a week. They open it, say their name and make keys in their browser or the Loyd app. ' +
+      'They are in the next time you open your rooms here.'),
+    el('label', {}, 'Their email (you can leave it empty)', to),
+    el('p', {}, el('strong', {}, 'How do they reach this Loyd?')),
+    pick('share', 'They have their own Tailscale, or none yet', 'They get a link that adds this machine to their Tailscale. They stay on their own account.'),
+    pick('already', 'They can already open this Loyd', 'They are on your Tailscale, or this machine was shared with them before.'),
+    needs, err,
+    el('p', {}, el('button', { class: 'go' }, 'Make the invite'), ' ', el('button', { type: 'button', onclick: close }, 'Cancel'))));
+
+    function ready(link, share) {
+      const body = inviteText(name, link, share);
+      const mail = 'mailto:' + encodeURIComponent(to.value.trim()) + '?subject=' + encodeURIComponent('Join my room: ' + name) +
+        '&body=' + encodeURIComponent(body);
+      const text = el('textarea', { readonly: true, rows: share ? 12 : 6, class: 'locked-text' });
+      text.value = body;
+      d.replaceChildren(...[el('h2', {}, 'Invite ready'),
+        L.localOnly() && el('p', { class: 'err' }, 'This link only opens on this computer. For a friend, this Loyd first needs its Tailscale ' +
+          'address: on this computer run hihi-window phone (the Phone button says the same), then take this invite back and make a new one.'),
+        el('p', { class: 'locked-hint' }, share ? 'Send all of it: the Tailscale step has to come first.' : 'Send this to them:'),
+        text,
+        el('p', {}, el('a', { class: 'go button', href: mail }, 'Open the email draft'), ' ',
+          el('button', { type: 'button', onclick: () => navigator.clipboard && navigator.clipboard.writeText(body) }, 'Copy the text'), ' ',
+          el('button', { type: 'button', onclick: close }, 'Done')),
+        share && state.on && el('p', { class: 'locked-hint' }, 'Invite, on the room, shows when they have accepted the Tailscale step.')].filter(Boolean));
+    }
+    document.body.append(d);
+    d.showModal();
+  }
+
+  /** The rule that keeps shared friends to Loyd's own port. Putting it in is the owner's: Loyd never changes Tailscale's rules. */
+  function narrowDialog(state) {
+    const d = el('dialog', { class: 'locked-dialog' });
+    const rule = el('textarea', { readonly: true, rows: 3, class: 'locked-text' });
+    rule.value = state.rule || '';
+    d.append(el('h2', {}, 'Keep shared friends to Loyd'),
+      el('p', {}, 'Tailscale’s own rules decide what a friend reaches on a machine you share. A new Tailscale lets everyone reach everything, ' +
+        'and that includes friends a machine is shared with.'),
+      el('p', {}, 'To narrow it, in Tailscale’s admin page open Access controls, and:'),
+      el('ol', {},
+        el('li', {}, 'Change the rule that lets everyone reach everything so it names your own devices (autogroup:member, and your tags) instead of *.'),
+        el('li', {}, 'Add this, which lets shared friends reach Loyd and nothing else:')),
+      rule,
+      el('p', { class: 'locked-hint' }, 'Loyd doesn’t change these rules for you: a wrong one can lock your own devices out.'),
+      el('p', {}, el('a', { class: 'go button', href: (state.admin || 'https://login.tailscale.com/admin') + '/acls/file', target: '_blank', rel: 'noopener' }, 'Open Access controls'), ' ',
+        el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Close')));
+    document.body.append(d);
+    d.showModal();
+  }
+
+  /** Once per Loyd: the owner pastes a Tailscale key, and Loyd finds the machine it is on. */
+  function tailscaleSetup(after) {
+    const d = el('dialog', { class: 'locked-dialog locked-invite' });
+    const close = () => { d.close(); d.remove(); };
+    const err = el('p', { class: 'err', role: 'alert' });
+    const key = el('input', { type: 'password', placeholder: 'tskey-client-… or tskey-api-…', autocomplete: 'off', spellcheck: 'false', required: true });
+    const which = el('div', {});
+    let device = '';
+    d.append(el('form', { method: 'dialog', onsubmit: async e => {
+      e.preventDefault();
+      err.textContent = '';
+      try {
+        const got = await L.shareConnect(key.value, device);
+        if (got.which) {
+          which.replaceChildren(el('p', {}, el('strong', {}, 'Which machine is this Loyd on?')),
+            ...got.which.map(n => el('label', { class: 'locked-pick' },
+              el('input', { type: 'radio', name: 'machine', value: n, onchange: () => { device = n; } }), el('span', {}, n))));
+          return;
+        }
+        d.replaceChildren(el('h2', {}, 'Tailscale is connected'),
+          el('p', {}, 'From now on each invite goes out with its own one-time link that shares ' + got.device + ' with that friend.'),
+          el('p', { class: 'locked-hint' }, 'The key stays on this Loyd and goes only to Tailscale.'),
+          el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { close(); if (after) after(); } }, 'Back to the invite')));
+      } catch (x) { err.textContent = x.message; }
+    } },
+    el('h2', {}, 'Let Loyd make the Tailscale links'),
+    el('p', { class: 'locked-hint' }, 'Once, about three minutes. Loyd keeps a Tailscale key on this machine and uses it for one thing: a one-time link, per invite, ' +
+      'that shares this machine with that friend. Tailscale’s API is free.'),
+    el('ol', {},
+      el('li', {}, 'Open ', el('a', { href: 'https://login.tailscale.com/admin/settings/trust-credentials', target: '_blank', rel: 'noopener' }, 'Tailscale, Settings, Trust credentials'), ' and add an OAuth credential.'),
+      el('li', {}, 'Give it two scopes and no others: Devices, Core, Read; and Device Invites, Write.'),
+      el('li', {}, 'Tailscale shows the secret once. It starts with tskey-client-. Paste it here.')),
+    el('p', { class: 'locked-hint' }, 'If Tailscale won’t let that credential share a machine, an API access token works too (Settings, Keys). ' +
+      'It starts with tskey-api-, can do everything in your Tailscale, and runs out after at most 90 days.'),
+    el('label', {}, 'Tailscale key', key), which, err,
+    el('p', {}, el('button', { class: 'go' }, 'Connect'), ' ', el('button', { type: 'button', onclick: close }, 'Cancel'))));
+    document.body.append(d);
+    d.showModal();
+    key.focus();
   }
 
   async function invitesDialog(board, name) {
-    const list = await L.invites(board);
+    const [list, shares, state] = await Promise.all([L.invites(board), L.shares(board), L.share()]);
     const d = el('dialog', { class: 'locked-dialog' });
     const redraw = () => { d.close(); d.remove(); invitesDialog(board, name); };
+    const tail = v => { const s = shares[v.id]; return !s || v.used ? '' : s.state === 'accepted' ? ' · Tailscale: accepted by ' + s.by : ' · Tailscale: not accepted yet'; };
     d.append(el('h2', {}, 'Invites to ' + name),
       list.length ? el('ul', { class: 'locked-list' }, list.map(v => el('li', {},
         (v.bad ? 'Used with keys that didn’t come with the link: not let in' : v.used ? 'Used: they get in when you next open your rooms' + (v.mine ? '' : ' on the phone that made it') : 'Not used yet') +
-        ' · until ' + String(v.expires).slice(0, 10) + ' ',
+        tail(v) + ' · until ' + String(v.expires).slice(0, 10) + ' ',
         el('button', { type: 'button', onclick: async () => { await L.takeBack(board, v.id); redraw(); } }, 'Take back')))) : el('p', { class: 'locked-hint' }, 'No open invites.'),
-      el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); inviteByEmail(board, name); } }, 'Invite by email'), ' ',
-        el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Close')));
+      el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); inviteWizard(board, name); } }, 'Invite someone'), ' ',
+        el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Close')),
+      state.on ? el('p', { class: 'locked-hint' }, 'Tailscale links are made by this Loyd for ' + state.device + '. ',
+        el('button', { type: 'button', class: 'link', onclick: async () => { await L.shareOff().catch(() => {}); redraw(); } }, 'Forget the Tailscale key')) : null);
     document.body.append(d);
     d.showModal();
   }
@@ -1014,7 +1166,7 @@
     openRoom(b.id, b.name, into);
     return true;
   });
-  L._test = { hpkeSeal, base32, inviteProof, inviteAuth, hpkeOpen, open, seal, verify, hkdf, unbase32, fingerprint, encMatches, privateKey, arrange, fill, b64, unb64, utf8, join };
+  L._test = { inviteText, hpkeSeal, base32, inviteProof, inviteAuth, hpkeOpen, open, seal, verify, hkdf, unbase32, fingerprint, encMatches, privateKey, arrange, fill, b64, unb64, utf8, join };
   globalThis.locked = L;
   if (typeof module !== 'undefined') module.exports = L;
 })();

@@ -33,6 +33,8 @@ can use it.
 `LOYD_HOSTED=on` removes every tool except the copy's own projects, tasks, notes and memory:
 no shell, no files, no containers, no network checks, no connecting to other machines. The
 one place it will call is Hi Hi, with a project key the person pastes.
+The one other: Tailscale's API, and only when the copy's owner pastes a Tailscale key so room invites
+can share the machine the copy is on (`tailshare.py`). A key whose Tailscale doesn't have that machine is refused.
 
 ## Limits
 
