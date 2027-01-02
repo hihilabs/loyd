@@ -233,7 +233,7 @@ scheduled restart and a health check that rolls back automatically. See
 - **Tested here:** server auth (401 on bad token), operator scoping (read-only can't
   see/run writes), real tool execution over MCP (`get_container_status` returned live
   state), stateless streamable-HTTP round-trip with the official MCP client.
-- **CI:** GitHub Actions runs `pytest tests/` on 3.11–3.13 for every push and PR.
+- **CI:** our Forge runner runs `pytest tests/` on 3.11–3.13 for every push and PR.
 - **OAuth:** `pytest tests/` (19 cases: full flow, read-only scoping, refresh rotation +
   client binding, PKCE, single-use codes, redirect validation, tampering, rotation
   revokes, expiry, throttle), plus an end-to-end run with the official MCP SDK's
