@@ -159,6 +159,18 @@ function roomHeard(s) {
   if (now) roomsKnown.set(k, now); else roomsKnown.delete(k);
   drawPlaces();
 }
+// An open room says how many are in it now (locked.js): the strips change, and nothing being typed is redrawn.
+window.roomPeople = (board, people) => {
+  for (const s of sessions.values()) {
+    const room = s.room && s.room.room;
+    if (!room || room.board !== board || room.people === people) continue;
+    room.people = people; roomHeard(s);
+    if (s !== cur) continue;
+    drawLevel();
+    const old = document.querySelector('#detail > .level'), now = levelStrip(levelOf(s));
+    if (old && now) old.replaceWith(now);
+  }
+};
 const levelStrip = lv => lv && el('p', { class: 'level ' + lv.kind }, el('b', {}, lv.label), el('span', {}, lv.words));
 function drawLevel() {
   const lv = levelOf(cur), box = $('level');

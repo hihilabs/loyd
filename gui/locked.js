@@ -1262,12 +1262,21 @@
     const mine = it => it.author === L.dev.user || L.room(board).card.owner === L.dev.user;
     const owner = L.room(board).card.owner === L.dev.user;
     const card = L.room(board).card;
-    let lv = level({ people: card.people, mine: owner });
-    if (lv && lv.kind === 'shared') try {                    // name them when there are only a few
-      const rows = (await L.api('GET', 'boards/' + board + '/members')).members.filter(m => m.id !== L.dev.user);
-      lv = level({ people: rows.length + 1, mine: owner }, rows.map(m => L.name(m.id)));
-    } catch { /* the count is enough */ }
-    const strip = lv && !into ? el('p', { class: 'level ' + lv.kind }, el('b', {}, lv.label), el('span', {}, lv.words)) : null;
+    const strip = el('p', { role: 'status' });
+    const drawStrip = lv => {
+      strip.hidden = !lv || !!into;                          // a project's Talk tab has the page's own strip
+      strip.className = 'level ' + (lv ? lv.kind : '');
+      strip.replaceChildren(...(lv ? [el('b', {}, lv.label), el('span', {}, lv.words)] : []));
+    };
+    // Who is in it now, by name when there are only a few. Asked again while the room is open: "only you"
+    // must not stay up once somebody has come in.
+    const whoIsIn = async () => {
+      const all = (await L.api('GET', 'boards/' + board + '/members')).members;
+      drawStrip(level({ people: all.length, mine: owner }, all.filter(m => m.id !== L.dev.user).map(m => L.people.has(m.id) ? L.name(m.id) : m.name)));
+      if (globalThis.roomPeople) globalThis.roomPeople(board, all.length);
+    };
+    drawStrip(level({ people: card.people, mine: owner }));
+    try { await whoIsIn(); } catch { /* the count is enough */ }
     const head = el('header', { class: 'locked-head' }, el('h2', {}, name),
       owner ? el('button', { type: 'button', onclick: act(() => invitesDialog(board, name)) }, 'Invite') : null,
       el('button', { type: 'button', onclick: act(reload) }, 'Refresh'), closer());
@@ -1330,16 +1339,19 @@
     const joined = el('p', { class: 'locked-good', role: 'status' });
     talk.after(joined);
     const watch = async () => {
-      let met = L.came.length, away = 0;
+      let met = L.came.length, away = 0, looks = 0;
       while (head.isConnected) {
         await pause(3000);
         if (!head.isConnected || !L.dev) return;
         const news = L.came.slice(met).filter(x => x.board === board).map(x => x.name);
         met = L.came.length;
         if (news.length) joined.textContent = news.join(' and ') + (news.length > 1 ? ' are in.' : ' is in.');
+        if (news.length) whoIsIn().catch(() => {});
         if (document.hidden || sending) continue;
         try {
-          if (await L.pull(board)) {
+          const anyNew = await L.pull(board);
+          if (anyNew || ++looks % 5 === 0) await whoIsIn();
+          if (anyNew) {
             await L.keysFor(board);
             const fresh = await L.items(board);
             if (fresh.some(it => it.author !== L.dev.user && !L.people.has(it.author))) await L.loadPeople();
