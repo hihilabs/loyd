@@ -470,3 +470,8 @@ body.notes-page #notes { position: fixed; inset: 0; margin: 0; width: 100vw; hei
 .src-edit { width: 100%; min-height: 48vh; resize: vertical; box-sizing: border-box; padding: 8px 10px; background: var(--bg); color: var(--text);
   border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre; tab-size: 4; overflow: auto; }
 .src-edit:focus { outline: 2px solid var(--pink); outline-offset: -1px; }
+/* The Loyd app's page for one terminal in a room (roomterm.html): the terminal is the whole page. */
+body.roomterm { overflow: hidden; }
+#roomterm { height: 100dvh; display: flex; flex-direction: column; }
+#roomterm .liveterm.watching { flex: 1; height: auto; min-height: 0; margin: 0; border: 0; border-radius: 0; }
+.roomterm-say { padding: 18px; color: var(--soft); }
