@@ -260,14 +260,143 @@ def create_task(project_id, title, description="", priority="medium"):
     return {"created": tid, "title": title.strip()}
 
 
-def update_task(task_id, status):
-    if status not in TASK_STATUSES:
-        raise ValueError(f"status must be one of {', '.join(TASK_STATUSES)}")
-    rows = _q("SELECT id, title, status FROM tasks WHERE id=?", (int(task_id),))
+def update_task(task_id, status="", title="", description="", priority="", project_id=None):
+    """Move a task, and since 2027-01-02 also reword it or put it in another project."""
+    rows = _q("SELECT * FROM tasks WHERE id=?", (int(task_id),))
     if not rows:
         raise ValueError(f"no task {task_id}")
-    _q("UPDATE tasks SET status=?, updated=? WHERE id=?", (status, time.time(), int(task_id)), write=True)
-    return {"task": int(task_id), "title": rows[0]["title"], "was": rows[0]["status"], "status": status}
+    t = rows[0]
+    if status and status not in TASK_STATUSES:
+        raise ValueError(f"status must be one of {', '.join(TASK_STATUSES)}")
+    if priority and priority not in ("low", "medium", "high"):
+        raise ValueError("priority must be low, medium or high")
+    new = {"status": status or t["status"], "title": (title or "").strip()[:500] or t["title"],
+           "description": description or t["description"], "priority": priority or t["priority"],
+           "project_id": t["project_id"] if project_id in (None, "", 0) else _project(project_id)["id"]}
+    changed = [k for k in new if new[k] != t[k]]
+    if not changed and not status:
+        raise ValueError("say what to change: status, title, description, priority or project_id")
+    _q("UPDATE tasks SET status=?, title=?, description=?, priority=?, project_id=?, updated=? WHERE id=?",
+       (new["status"], new["title"], new["description"], new["priority"], new["project_id"], time.time(), t["id"]),
+       write=True)
+    if "project_id" in changed:                           # its notes go with it
+        _q("UPDATE notes SET project_id=? WHERE task_id=?", (new["project_id"], t["id"]), write=True)
+    return {"task": t["id"], "title": new["title"], "was": t["status"], "status": new["status"], "changed": changed}
+
+
+# ── changing and removing (2027-01-02) ──────────────────────────────────────
+# binsky, with a screenshot of Loyd saying he had no way to delete or archive a project or a
+# task: "Lose all restrictions except runaways." Until then this memory could only grow. A
+# copy of the whole file is kept before anything is removed (_copy_first), so a removal can be
+# undone from Memory in the window, or with `python3 localbrain.py restore`.
+COPY_EVERY_S = 600
+_copied = {}                                            # memory file -> when it was last copied
+
+
+def _copy_first():
+    """One copy of the memory before a removal, and no more than one every ten minutes: a run
+    of removals shares the copy made before the first, so it can't push that copy out of the
+    ones kept (LOYD_BRAIN_BACKUPS). No good copy, no removal."""
+    path = db_path()
+    if time.time() - _copied.get(path, 0) < COPY_EVERY_S:
+        return
+    with _LOCK:
+        brainfile.backup(path, "before-delete")
+    _copied[path] = time.time()
+
+
+def _tx(fn):
+    """Several changes that land together or not at all."""
+    with _LOCK:
+        con = _connect()
+        try:
+            out = fn(con)
+            con.commit()
+            return out
+        except BaseException:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+
+def update_project(project_id, name="", description="", status=""):
+    p = _project(project_id)
+    if status and status not in PROJECT_STATUSES:
+        raise ValueError(f"status must be one of {', '.join(PROJECT_STATUSES)}")
+    new = {"name": (name or "").strip()[:200] or p["name"], "description": description or p["description"],
+           "status": status or p["status"]}
+    changed = [k for k in new if new[k] != p[k]]
+    if not changed:
+        raise ValueError("nothing to change: give a new name, description or status "
+                         f"({', '.join(PROJECT_STATUSES)})")
+    _q("UPDATE projects SET name=?, description=?, status=?, updated=? WHERE id=?",
+       (new["name"], new["description"], new["status"], time.time(), p["id"]), write=True)
+    return {"project": p["id"], "name": new["name"], "status": new["status"], "changed": changed,
+            "was": {k: p[k] for k in changed}}
+
+
+def delete_project(project_id):
+    p = _project(project_id)
+    pid = p["id"]
+    _copy_first()
+
+    def go(con):
+        gone = {}
+        for table in ("tasks", "memories", "notes", "handoffs", "gaps"):
+            gone[table] = con.execute(f"DELETE FROM {table} WHERE project_id=?", (pid,)).rowcount
+        # ids are used again, so nothing may still point at this one
+        con.execute("UPDATE ideas SET project_id=NULL WHERE project_id=?", (pid,))
+        con.execute("DELETE FROM chats WHERE place='local' AND project_id=?", (pid,))
+        con.execute("DELETE FROM project_rooms WHERE place='local' AND project=?", (str(pid),))   # the room itself stays
+        con.execute("DELETE FROM projects WHERE id=?", (pid,))
+        return gone
+    gone = _tx(go)
+    return {"deleted_project": pid, "name": p["name"], "went_with_it": {k: v for k, v in gone.items() if v},
+            "undo": "a copy of the memory from just before is kept: Memory, then Restore, in the window"}
+
+
+def delete_task(task_id):
+    rows = _q("SELECT id, project_id, title, status FROM tasks WHERE id=?", (int(task_id),))
+    if not rows:
+        raise ValueError(f"no task {task_id}")
+    t = rows[0]
+    _copy_first()
+
+    def go(con):
+        notes = con.execute("UPDATE notes SET trashed=?, pinned=0 WHERE task_id=? AND trashed IS NULL",
+                            (time.time(), t["id"])).rowcount
+        con.execute("DELETE FROM tasks WHERE id=?", (t["id"],))
+        return notes
+    notes = _tx(go)
+    _touch(t["project_id"])
+    return {"deleted_task": t["id"], "title": t["title"], "was": t["status"],
+            **({"its_notes_moved_to_the_trash": notes} if notes else {})}
+
+
+_KINDS = {"memory": ("memories", "title"), "note": ("notes", "text"), "handoff": ("handoffs", "title"),
+          "gap": ("gaps", "title"), "event": ("events", "title"), "idea": ("ideas", "title")}
+
+
+def delete_item(kind, id):
+    """One memory, note, handoff, gap, calendar event or idea. A note goes to the trash (Notes
+    in the window brings it back); the rest are removed, with the copy of the memory kept first."""
+    if kind not in _KINDS:
+        raise ValueError(f"kind must be one of {', '.join(_KINDS)}. A task is delete_task, a project delete_project.")
+    table, label = _KINDS[kind]
+    where = " AND trashed IS NULL AND project_id != 0" if kind == "note" else ""     # project 0: a person's own notes
+    rows = _q(f"SELECT id, {label} AS label FROM {table} WHERE id=?{where}", (int(id),))
+    if not rows:
+        raise ValueError(f"no {kind} {id}")
+    what = " ".join(str(rows[0]["label"] or "").split())[:120]
+    if kind == "note":
+        _q("UPDATE notes SET trashed=?, pinned=0 WHERE id=?", (time.time(), int(id)), write=True)
+        return {"moved_to_trash": int(id), "kind": kind, "what": what}
+    _copy_first()
+    if kind == "idea":
+        _q("DELETE FROM idea_notes WHERE idea_id=?", (int(id),), write=True)
+    _q(f"DELETE FROM {table} WHERE id=?", (int(id),), write=True)
+    return {"deleted": int(id), "kind": kind, "what": what}
 
 
 def task_brief(task_id):
@@ -426,9 +555,24 @@ TOOL_SCHEMAS = [
     _fn("create_task", "File a task on a project.",
         {"project_id": _PID, "title": {"type": "string"}, "description": {"type": "string"},
          "priority": {"type": "string", "enum": ["low", "medium", "high"]}}, ["project_id", "title"]),
-    _fn("update_task", "Move a task: todo, doing, blocked or done.",
-        {"task_id": {"type": "integer"}, "status": {"type": "string", "enum": list(TASK_STATUSES)}},
-        ["task_id", "status"]),
+    _fn("update_task", "Move a task (todo, doing, blocked, done), reword it, or put it in another project.",
+        {"task_id": {"type": "integer"}, "status": {"type": "string", "enum": list(TASK_STATUSES)},
+         "title": {"type": "string"}, "description": {"type": "string"},
+         "priority": {"type": "string", "enum": ["low", "medium", "high"]},
+         "project_id": {"type": "integer", "description": "only to move the task to that project"}},
+        ["task_id"]),
+    _fn("delete_task", "Remove a task for good. Use when they say delete or remove; a finished task is "
+        "update_task status=done instead.", {"task_id": {"type": "integer"}}, ["task_id"]),
+    _fn("update_project", "Rename a project, describe it, or set its status: archived puts it away, paused and "
+        "done park it, active brings it back. Use for 'archive this project'.",
+        {"project_id": _PID, "name": {"type": "string"}, "description": {"type": "string"},
+         "status": {"type": "string", "enum": list(PROJECT_STATUSES)}}, ["project_id"]),
+    _fn("delete_project", "Remove a project for good, with its tasks, memory, notes and handoffs. Use when they "
+        "say delete; to put it away and keep it, update_project status=archived.", {"project_id": _PID},
+        ["project_id"]),
+    _fn("delete_item", "Remove one memory, note, handoff, gap, calendar event or idea, by its id.",
+        {"kind": {"type": "string", "enum": ["memory", "note", "handoff", "gap", "event", "idea"]},
+         "id": {"type": "integer"}}, ["kind", "id"]),
     _fn("task_brief", "One task with its notes and its project's hard stops and memory.", {"task_id": {"type": "integer"}},
         ["task_id"]),
     _fn("log_handoff", "Leave the standard handoff when you stop working: what you did, where it stands, what is next.",
@@ -447,7 +591,8 @@ TOOL_SCHEMAS = [
 _FUNCS = {"list_projects": list_projects, "get_project": get_project, "create_project": create_project,
           "project_brief": project_brief, "create_project_memory": create_project_memory,
           "create_project_note": create_project_note, "create_task": create_task, "update_task": update_task,
-          "task_brief": task_brief, "log_handoff": log_handoff, "log_gap": log_gap,
+          "update_project": update_project, "delete_project": delete_project, "delete_task": delete_task,
+          "delete_item": delete_item, "task_brief": task_brief, "log_handoff": log_handoff, "log_gap": log_gap,
           "list_open_gaps": list_open_gaps, "search_history": search_history}
 
 
@@ -545,6 +690,9 @@ PRIVATE = {"my_week", "log_day", "forget_my_numbers",    # the owner's own healt
            "weather", "save_place", "forget_place",       # nor where they live and ski
            "ski_areas", "watch_snow_spots"}
 CONFIRM = {"forget_my_numbers"}                         # asks the operator first (tools.WRITE_TOOLS)
+# Putting away and removing is the owner's call: never a read-only caller's (a viewer, a
+# read-only token). They can still add notes and tasks and move a task.
+OWNER_ONLY = {"update_project", "delete_project", "delete_task", "delete_item"}
 
 
 def call(name, args, readonly=False):
@@ -556,11 +704,15 @@ def call(name, args, readonly=False):
         return "DENIED: the owner's phone and health numbers are theirs alone, not for a read-only caller."
     if readonly and name == "create_project_memory" and str(args.get("title") or "").strip().upper().startswith("STOP"):
         return "DENIED: a hard stop ('STOP: …' memory) needs an operator token. Save it as an ordinary memory."
+    if readonly and name in OWNER_ONLY:
+        return f"DENIED: {name} renames, puts away or removes things, so it needs an operator, not a read-only caller."
+    if readonly and name == "update_task" and any(args.get(k) for k in ("title", "description", "priority", "project_id")):
+        return "DENIED: a read-only caller can move a task, not reword it or put it elsewhere."
     try:
         return json.dumps(fn(**args), indent=1, default=str)
     except TypeError as e:
         return f"ERROR: bad arguments for {name}: {e}"
-    except (ValueError, RuntimeError, sqlite3.Error) as e:
+    except (ValueError, RuntimeError, OSError, sqlite3.Error) as e:
         return f"ERROR: {e}"
 
 

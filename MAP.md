@@ -16,7 +16,9 @@ ships, add a row here in the same change.
 | look something up in our notes | ask, or `/run search_kb query=...` | `kb/`, `kb.py` |
 | run a long job and come back later | ask for it "in the background" (`run_in_tmux`, `job_output`) | `MCP.md` "Long jobs and tmux" |
 | see what Loyd did | `/audit`, or the `audit_tail` tool (operators) | `audit.py` |
-| change something (write a file, restart a container) | operator mode; every write asks y/N | `tools.py`, `MCP.md` "Security model" |
+| change something (write a file, restart a container) | operator mode; every write asks y/N in the CLI | `tools.py`, `MCP.md` "Security model" |
+| archive, rename or delete a project or a task in Loyd's own memory | ask Loyd (`update_project`, `delete_project`, `delete_task`, `delete_item`); a copy of the memory is kept before anything is removed | `localbrain.py` |
+| let Loyd in the window work without asking first, or put the limits back | `LOYD_ASK`: `elsewhere` (default), `never`, `changes` | `gui.py` (`loyd_asks`) |
 | work with no internet | nothing to do: it falls back to the local model | `brain.py`, `kb/pocket-loyd.md` |
 | never use the cloud at all | `LOYD_BRAIN_POLICY=local-only` | `brain.py` |
 | run on a small device | `LOYD_PROFILE=pocket loyd` | `profiles/pocket.json` |
@@ -50,7 +52,7 @@ ships, add a row here in the same change.
 |---|---|---|---|
 | **CLI** | `loyd` | a model picks tools; you approve writes | daily use at a terminal or over SSH |
 | **MCP server** | `loyd_mcp.py` | Claude (apps, Desktop, VS Code) picks tools; per-user tokens, read-only or operator | using Loyd from a phone or another machine |
-| **Window** | `gui.py` | the local model picks tools; you approve changes | your projects, machines and Loyd on a desktop or a phone |
+| **Window** | `gui.py` | the local model picks tools; he asks you only before a change on another machine (`LOYD_ASK`) | your projects, machines and Loyd on a desktop or a phone |
 | **No model** | `loyd --no-model` | you pick tools from a menu | no cloud, no GPU, or when you just know what you want |
 
 ## Which brain answers
@@ -116,7 +118,8 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 |---|---|
 | `LOYD_PROFILE` | load `profiles/<name>.json` as defaults for the rest |
 | `LOYD_BRAIN_POLICY` | `claude-first`, `local-first`, `auto`, `local-only` |
-| `LOYD_MODE` | `readonly` (default) or `operator` |
+| `LOYD_MODE` | `readonly` (default) or `operator` (the standalone profile's choice since 2027-01-02) |
+| `LOYD_ASK` | when Loyd in the window asks you first: `elsewhere` (default: only before a command or change on another machine), `never`, or `changes` (every change, and he only looks at other machines) |
 | `LOYD_KITS` | which kits to load, e.g. `ops,netdiag` |
 | `LOYD_TOOLS`, `LOYD_MAX_TOOLS` | trim and cap the tool menu |
 | `OLLAMA_AI_MODEL`, `OLLAMA_URL` | the local model and where it is served |
