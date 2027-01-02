@@ -23,6 +23,17 @@ dialog.locked-room:not([open]) { display: none; }
 .locked-code { font-size: 20px; letter-spacing: .05em; color: var(--pink); user-select: all; overflow-wrap: anywhere; }
 .locked-guest { max-width: 640px; margin: 0 auto; text-align: left; }
 .locked-dialog a.go { display: inline-block; background: var(--pink); color: var(--on-pink); padding: 6px 14px; border-radius: 4px; font-weight: 700; text-decoration: none; }
+/* The invite wizard: how the friend reaches this Loyd, and the text they get. */
+dialog.locked-invite { width: min(560px, 94vw); }
+.locked-pick { display: flex !important; gap: 10px; align-items: flex-start; color: var(--text) !important; }
+.locked-pick input { width: auto; margin-top: 4px; flex: none; }
+.locked-pick span { color: var(--soft); } .locked-pick strong { color: var(--text); }
+.locked-ok { color: var(--mint); }
+.locked-text { width: 100%; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; font: inherit; font-size: 14px; }
+.locked-dialog button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--blue); text-decoration: underline; cursor: pointer; font: inherit; }
+.locked-dialog ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.locked-dialog a:not(.go) { color: var(--blue); }
+dialog.locked-dialog > * + * { margin-top: 10px; }
 
 /* Someone asks to connect to this Loyd: set apart above the rooms, in the warning colour like the phone's notice. */
 .locked-asks { border-left: 4px solid var(--amber); padding: .2rem 0 .2rem .8rem; margin: 0 0 1rem; }

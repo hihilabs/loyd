@@ -150,48 +150,96 @@ public class BoardsActivity extends Screen {
         button("Not now", this::list);
     }
 
-    /** Invite someone by text: a one-time link, and your Loyd's Tailscale share link so they can reach it. */
+    /**
+     * Invite someone by text. How the friend reaches this Loyd comes first, since a link they can't open is
+     * no invite: someone with a Tailscale of their own (or none) gets a link that shares this machine with
+     * them, made by the Loyd itself when it holds a Tailscale key (tailshare.py), else pasted here.
+     */
+    private boolean inviteOwn = true;
+
     private void inviteScreen(Locked.Board b) {
         at = TAB;
+        App.run(this, () -> new Object[]{locked().invites(b.id), locked().server(), locked().share(), locked().shares(b.id)},
+                got -> inviteDraw(b, got));
+    }
+
+    private void inviteDraw(Locked.Board b, Object[] got) {
         android.content.SharedPreferences prefs = getSharedPreferences("invites", MODE_PRIVATE);
-        App.run(this, () -> new Object[]{locked().invites(b.id), locked().server()}, got -> {
-            @SuppressWarnings("unchecked") List<Locked.Invite> open = (List<Locked.Invite>) got[0];
-            String server = (String) got[1];
-            page("Invite to " + b.name);
-            say("You get a text to send: a link that works once, for a week. They tap it, install the Loyd app if they "
-                    + "need to, and say their name. Your phone lets them in on its next sync; the link stands in "
-                    + "for comparing codes in person.", 15);
-            say("So their phone can reach your Loyd, add your Tailscale share link. Make it once: in Tailscale's "
-                    + "admin page, Machines, your Loyd's row, Share, then copy a reusable link.", 14);
-            EditText ts = field("Tailscale share link (optional)", InputType.TYPE_TEXT_VARIATION_URI);
+        @SuppressWarnings("unchecked") List<Locked.Invite> open = (List<Locked.Invite>) got[0];
+        String server = (String) got[1];
+        org.json.JSONObject state = (org.json.JSONObject) got[2], shares = (org.json.JSONObject) got[3];
+        boolean makes = state.optBoolean("on");
+        page("Invite to " + b.name);
+        say("You get a text to send: a link that works once, for a week. They tap it, install the Loyd app if they "
+                + "need to, and say their name. Your phone lets them in on its next sync; the link stands in "
+                + "for comparing codes in person.", 15);
+        head("How do they reach your Loyd?");
+        tabs(new String[]{"Their own Tailscale, or none", "Can already open it"}, inviteOwn ? 0 : 1, new Runnable[]{
+                () -> { inviteOwn = true; inviteDraw(b, got); }, () -> { inviteOwn = false; inviteDraw(b, got); }});
+        EditText ts = null;
+        if (!inviteOwn) {
+            say("They are on your Tailscale, or this machine was shared with them before. They get the room link alone.", 14);
+        } else if (makes) {
+            say("Your Loyd makes their Tailscale link for this invite: a one-time link that shares "
+                    + state.optString("device", "this machine") + " with them. They stay on their own Tailscale account.", 14);
+            say("Unless your Tailscale access rules say otherwise, someone a machine is shared with can reach everything "
+                    + "on it, not only Loyd. The Loyd window shows how to narrow it: a room, Invite.", 13);
+        } else {
+            say("They need a Tailscale share link for this machine. Your Loyd can make one for every invite: set that up "
+                    + "once in the Loyd window (a room, Invite, then \"set that up once\").", 14);
+            say("Or paste a share link you made: in Tailscale's admin page, Machines, your Loyd's row, Share.", 14);
+            ts = field("Tailscale share link", InputType.TYPE_TEXT_VARIATION_URI);
             ts.setText(prefs.getString("share:" + server, ""));
-            button("Make an invite and text it", () -> {
-                String share = ts.getText().toString().trim();
-                if (!share.isEmpty() && !share.startsWith("https://")) {
-                    ts.setError("That needs to be a link starting https://");
+        }
+        final EditText pasted = ts;
+        final boolean own = inviteOwn;
+        button("Make an invite and text it", () -> {
+            String share = pasted == null ? "" : pasted.getText().toString().trim();
+            if (pasted != null) {
+                if (share.isEmpty()) {
+                    pasted.setError("Without a Tailscale link they can't open the room link.");
+                    return;
+                }
+                if (!share.startsWith("https://")) {
+                    pasted.setError("That needs to be a link starting https://");
                     return;
                 }
                 prefs.edit().putString("share:" + server, share).apply();
-                App.run(this, () -> locked().invite(b.id), link -> {
-                    String text = "Join my room \"" + b.name + "\" on Loyd. It's sealed, so only the people on it can read it.\n"
-                            + (share.isEmpty() ? "" : "1. Get onto my Loyd with Tailscale: " + share + "\n2. ")
-                            + "Open this on your phone: " + link + "\nThe link works once, for a week.";
-                    startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_TEXT, text), "Send the invite"));
-                    inviteScreen(b);
-                });
-            });
-            if (!open.isEmpty()) say("Open invites", 14);
-            for (Locked.Invite v : open) {
-                say((v.bad ? "Someone used this one with keys that didn't come with your link. They were not let in."
-                        : v.used ? "Used: they get in on your next sync" : "Not used yet") + " · until " + v.expires.replaceFirst("T.*", ""), 14);
-                actions("Take back", (Runnable) () -> App.run(this, () -> {
-                    locked().takeBack(b.id, v.id);
-                    return true;
-                }, ok -> inviteScreen(b)));
             }
-            button("Back", () -> members(b));
+            App.run(this, () -> {
+                String[] made = locked().inviteWith(b.id);
+                String with = share;
+                if (own && makes) {
+                    try {
+                        with = locked().shareLink(b.id, made[0]);
+                    } catch (Exception e) {                 // no share link, no invite: a link they can't open helps nobody
+                        try {
+                            locked().takeBack(b.id, made[0]);
+                        } catch (Exception ignored) {
+                        }
+                        throw e;
+                    }
+                }
+                return Locked.inviteText(b.name, made[1], with);
+            }, text -> {
+                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, text), "Send the invite"));
+                inviteScreen(b);
+            });
         });
+        if (!open.isEmpty()) say("Open invites", 14);
+        for (Locked.Invite v : open) {
+            org.json.JSONObject sh = shares.optJSONObject(v.id);
+            String tail = sh == null || v.used ? "" : "accepted".equals(sh.optString("state"))
+                    ? " · Tailscale: accepted by " + sh.optString("by") : " · Tailscale: not accepted yet";
+            say((v.bad ? "Someone used this one with keys that didn't come with your link. They were not let in."
+                    : v.used ? "Used: they get in on your next sync" : "Not used yet") + tail + " · until " + v.expires.replaceFirst("T.*", ""), 14);
+            actions("Take back", (Runnable) () -> App.run(this, () -> {
+                locked().takeBack(b.id, v.id);
+                return true;
+            }, ok -> inviteScreen(b)));
+        }
+        button("Back", () -> members(b));
     }
 
     // ---- Add a Loyd: the ones that can be found are listed, yours to add with a tap, others to ask
