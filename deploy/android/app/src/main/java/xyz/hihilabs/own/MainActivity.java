@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Boot.intro(this);                                   // the logo finishes drawing before the window shows
         pendingView = view(getIntent());
         String address = getPreferences(MODE_PRIVATE).getString(KEY, null);
         if (address == null) ask(""); else show(address);

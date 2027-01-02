@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Loyd wordmark on the launcher icon: round strokes, pink to blue like the window's night theme.
+     Kept inside the middle 66 of 108 so no launcher shape cuts it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M30.54,40.74L30.54,60.46M42.10,49.58a5.44,5.44 0 1,1 -0.01,0zM50.94,49.58L56.38,60.46M61.82,49.58L52.98,67.26M72.02,49.58a5.44,5.44 0 1,1 -0.01,0zM77.46,40.74L77.46,60.46"
+        android:strokeWidth="4.22" android:strokeLineCap="round" android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="28.4" android:startY="0" android:endX="79.6" android:endY="0"
+                android:startColor="#FFFF5FA8" android:endColor="#FF5FD4FF" />
+        </aapt:attr>
+    </path>
+</vector>

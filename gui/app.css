@@ -62,6 +62,29 @@ input, textarea { background: var(--bg); border: 1px solid var(--line); border-r
 @keyframes glow { from { color: var(--glow-from); } to { color: var(--glow-to); } }
 @media (prefers-reduced-motion: reduce) { .busy .logo, .busy #phonebar strong { animation: none; color: var(--glow-to); } }
 
+/* The boot intro: the letters of Loyd draw themselves in the theme's two accents, the o sends out
+   one ring, then the page shows. Once per visit (theme.js sets data-boot="off" after that, and in
+   the phone app on Android 12 and later, which plays the same drawing itself). Clicks pass through. */
+#boot { position: fixed; inset: 0; z-index: 90; display: grid; place-content: center; justify-items: center; gap: 18px;
+  background: var(--bg); pointer-events: none; animation: boot-out .3s 1.45s ease-in both; }
+[data-boot="off"] #boot { display: none; }
+#boot svg { width: min(62vw, 340px); overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#boot .b-from { stop-color: var(--pink); }
+#boot .b-to { stop-color: var(--blue); }
+#boot path { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; animation: boot-draw .22s cubic-bezier(.4, 0, .2, 1) both; }
+#boot .b-o { animation-delay: .14s; animation-duration: .32s; }
+#boot .b-y1 { animation-delay: .38s; animation-duration: .18s; }
+#boot .b-y2 { animation-delay: .46s; animation-duration: .26s; }
+#boot .b-d1 { animation-delay: .6s; animation-duration: .3s; }
+#boot .b-d2 { animation-delay: .76s; animation-duration: .2s; }
+#boot .b-ping { stroke: var(--pink); stroke-width: 1.6; opacity: 0; transform-box: fill-box; transform-origin: center; animation: boot-ping .52s .46s cubic-bezier(.4, 0, .2, 1) both; }
+#boot p { color: var(--soft); font-size: 13px; letter-spacing: .32em; text-indent: .32em; opacity: 0; animation: boot-say .4s .85s ease-out both; }
+@keyframes boot-draw { 0% { stroke-dashoffset: 1; opacity: 0; } 8% { opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 1; } }
+@keyframes boot-ping { from { transform: scale(1); opacity: .9; } to { transform: scale(2.6); opacity: 0; } }
+@keyframes boot-say { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes boot-out { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { #boot { display: none; } }
+
 /* sign in */
 #signin { height: 100%; display: grid; place-content: center; gap: 24px; padding: 20px; }
 #signin .logo { font-size: 16px; }

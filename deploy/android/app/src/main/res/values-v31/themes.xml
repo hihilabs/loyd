@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later: the boot intro. The Loyd logo draws itself (drawable/boot) on the window's colours. -->
+<resources>
+    <style name="Main" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#fbf8ff</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/boot</item>
+        <item name="android:windowSplashScreenAnimationDuration">1000</item>
+    </style>
+</resources>

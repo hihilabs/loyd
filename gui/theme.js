@@ -2,6 +2,14 @@
 // You keep one dark and one light theme; "Match" shows whichever your phone or computer is set to.
 // Kept on this device only: the phone and the computer can look different.
 (() => {
+  // The boot intro (#boot in app.css) plays once per visit. The phone app on Android 12 and later
+  // draws the same logo itself as it starts, so the page doesn't play it a second time there.
+  try {
+    const ua = navigator.userAgent, app = / MyHiHi/.test(ua) && +(/Android (\d+)/.exec(ua) || [0, 12])[1] >= 12;
+    const second = location.hash === '#ideas';       // the desktop app's Ideas tab: its first tab already played it
+    if (app || second || sessionStorage.getItem('hihi-boot')) document.documentElement.dataset.boot = 'off';
+    else sessionStorage.setItem('hihi-boot', '1');
+  } catch (_) { /* storage off: it plays each time */ }
   const THEMES = [
     { id: 'hihi', name: 'Hi Hi night', about: 'Pink and purple', dark: true },
     { id: 'teal', name: 'Teal and black', about: 'Teal on black', dark: true },

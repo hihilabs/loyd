@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The boot intro, light: Android 12 and later show this while the app starts (themes.xml, Boot.java).
+     The letters of Loyd draw themselves one after another and the o sends out one ring. One second. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector xmlns:android="http://schemas.android.com/apk/res/android"
+            android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:name="ping" android:pivotX="41.40" android:pivotY="55.08">
+                <path android:name="ring" android:pathData="M41.40,49.32a5.76,5.76 0 1,1 -0.01,0z"
+                    android:strokeWidth="1.6" android:strokeColor="#FFC2185B" android:strokeAlpha="0" />
+            </group>
+            <path android:name="l" android:pathData="M29.16,39.96L29.16,60.84"
+                android:strokeWidth="4.46" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0">
+                <aapt:attr name="android:strokeColor">
+                    <gradient android:type="linear" android:startX="26.9" android:startY="0" android:endX="81.1" android:endY="0"
+                        android:startColor="#FFC2185B" android:endColor="#FF0B63A0" />
+                </aapt:attr>
+            </path>
+            <path android:name="o" android:pathData="M41.40,49.32a5.76,5.76 0 1,1 -0.01,0z"
+                android:strokeWidth="4.46" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0">
+                <aapt:attr name="android:strokeColor">
+                    <gradient android:type="linear" android:startX="26.9" android:startY="0" android:endX="81.1" android:endY="0"
+                        android:startColor="#FFC2185B" android:endColor="#FF0B63A0" />
+                </aapt:attr>
+            </path>
+            <path android:name="y1" android:pathData="M50.76,49.32L56.52,60.84"
+                android:strokeWidth="4.46" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0">
+                <aapt:attr name="android:strokeColor">
+                    <gradient android:type="linear" android:startX="26.9" android:startY="0" android:endX="81.1" android:endY="0"
+                        android:startColor="#FFC2185B" android:endColor="#FF0B63A0" />
+                </aapt:attr>
+            </path>
+            <path android:name="y2" android:pathData="M62.28,49.32L52.92,68.04"
+                android:strokeWidth="4.46" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0">
+                <aapt:attr name="android:strokeColor">
+                    <gradient android:type="linear" android:startX="26.9" android:startY="0" android:endX="81.1" android:endY="0"
+                        android:startColor="#FFC2185B" android:endColor="#FF0B63A0" />
+                </aapt:attr>
+            </path>
+            <path android:name="d1" android:pathData="M73.08,49.32a5.76,5.76 0 1,1 -0.01,0z"
+                android:strokeWidth="4.46" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0">
+                <aapt:attr name="android:strokeColor">
+                    <gradient android:type="linear" android:startX="26.9" android:startY="0" android:endX="81.1" android:endY="0"
+                        android:startColor="#FFC2185B" android:endColor="#FF0B63A0" />
+                </aapt:attr>
+            </path>
+            <path android:name="d2" android:pathData="M78.84,39.96L78.84,60.84"
+                android:strokeWidth="4.46" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0">
+                <aapt:attr name="android:strokeColor">
+                    <gradient android:type="linear" android:startX="26.9" android:startY="0" android:endX="81.1" android:endY="0"
+                        android:startColor="#FFC2185B" android:endColor="#FF0B63A0" />
+                </aapt:attr>
+            </path>
+        </vector>
+    </aapt:attr>
+    <target android:name="l">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueType="floatType" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="0" android:duration="220" android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="o">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueType="floatType" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="140" android:duration="320" android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="y1">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueType="floatType" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="380" android:duration="180" android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="y2">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueType="floatType" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="460" android:duration="260" android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="d1">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueType="floatType" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="600" android:duration="300" android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="d2">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueType="floatType" android:valueFrom="0" android:valueTo="1"
+                android:startOffset="760" android:duration="200" android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="ping">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:valueType="floatType" android:valueFrom="1" android:valueTo="2.6"
+                    android:startOffset="460" android:duration="520" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                <objectAnimator android:propertyName="scaleY" android:valueType="floatType" android:valueFrom="1" android:valueTo="2.6"
+                    android:startOffset="460" android:duration="520" android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="ring">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="strokeAlpha" android:valueType="floatType" android:valueFrom="0.9" android:valueTo="0"
+                android:startOffset="460" android:duration="520" android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+</animated-vector>

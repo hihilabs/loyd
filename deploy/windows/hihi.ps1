@@ -25,11 +25,12 @@ function Pause-HiHi { [void](Read-Host 'Press Enter to go on') }
 function Show-Logo {
   Clear-Host
   Write-Host ''
-  Write-Host '   _   _ _   _   _ _' -ForegroundColor Magenta
-  Write-Host '  | | | (_) | | | (_)' -ForegroundColor Magenta
-  Write-Host '  | |_| |_  | |_| |_' -ForegroundColor Magenta
-  Write-Host '  |  _  | | |  _  | |' -ForegroundColor Magenta
-  Write-Host '  |_| |_|_| |_| |_|_|   Loyd, on your own box' -ForegroundColor Magenta
+  Write-Host '   _                    _' -ForegroundColor Magenta
+  Write-Host '  | |    ___  _   _  __| |' -ForegroundColor Magenta
+  Write-Host '  | |   / _ \| | | |/ _` |' -ForegroundColor Magenta
+  Write-Host '  | |__| (_) | |_| | (_| |' -ForegroundColor Magenta
+  Write-Host '  |_____\___/ \__, |\__,_|   on your own box' -ForegroundColor Magenta
+  Write-Host '              |___/' -ForegroundColor Magenta
   Write-Host ''
 }
 

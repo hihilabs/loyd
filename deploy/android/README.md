@@ -8,6 +8,12 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+Next build: **the Loyd logo.** The icon is the word loyd, pink to blue on violet like the window's
+night theme (`res/mipmap-anydpi-v26/ic_launcher.xml`; one colour for themed icons and the status
+bar). On Android 12 and later the app starts with a one-second boot intro: the letters draw
+themselves and the o sends out a ring (`res/drawable/boot.xml`, lighter colours when the phone is
+in light mode; `Boot.java` keeps it up until the drawing ends). The window plays the same intro
+once per visit (`#boot` in `gui/app.css`), so the page skips it inside the app.
 0.29: **Rooms on every Loyd, not only the first.** With rooms on more than one Loyd, a new room asks
 where it lives, with a button for each Loyd and your own one first, and People and codes lists the
 people on each Loyd, so someone who is only on your second Loyd can be checked from there. On the

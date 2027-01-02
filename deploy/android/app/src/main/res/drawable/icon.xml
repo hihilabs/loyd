@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- The wordmark on a violet disc: the long-press shortcuts use it. The launcher icon is mipmap/ic_launcher. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
     android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#111418" android:pathData="M24,2a22,22 0,1 0,0.01 0z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M10,15h4v7h5v-7h4v18h-4v-7h-5v7h-4zM27,15h4v7h5v-7h4v18h-4v-7h-5v7h-4z" />
+    <path android:fillColor="#FF1D1630" android:pathData="M24,2a22,22 0,1 0,0.01 0z" />
+    <path android:pathData="M8.47,15.22L8.47,28.27M16.12,21.07a3.60,3.60 0 1,1 -0.01,0zM21.98,21.07L25.57,28.27M29.18,21.07L23.32,32.77M35.92,21.07a3.60,3.60 0 1,1 -0.01,0zM39.52,15.22L39.52,28.27"
+        android:strokeWidth="2.79" android:strokeLineCap="round" android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="7.1" android:startY="0" android:endX="40.9" android:endY="0"
+                android:startColor="#FFFF5FA8" android:endColor="#FF5FD4FF" />
+        </aapt:attr>
+    </path>
 </vector>

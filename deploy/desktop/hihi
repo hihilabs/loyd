@@ -33,13 +33,14 @@ bad()  { printf '%s %s\n' "$(c 31 '✗')" "$*"; }
 ask()  { local a=""; read -r -p "$(c 33 "? $1 [y/N] ")" a </dev/tty; [[ "$a" =~ ^[Yy] ]]; }
 pause(){ read -r -p "$(c 2 'Press Enter to go on…')" _ </dev/tty; }
 
-LOGO_LINES=7      # the art below plus one blank line
+LOGO_LINES=8      # the art below plus one blank line
 PINNED=0
-ART_TEXT='   _   _ _   _   _ _
-  | | | (_) | | | (_)
-  | |_| |_  | |_| |_
-  |  _  | | |  _  | |
-  |_| |_|_| |_| |_|_|   Loyd, on your own box'
+ART_TEXT='   _                    _
+  | |    ___  _   _  __| |
+  | |   / _ \| | | |/ _` |
+  | |__| (_) | |_| | (_| |
+  |_____\___/ \__, |\__,_|   on your own box
+              |___/'
 logo() { printf '\033[35m%s\033[0m\n\n' "$ART_TEXT"; }
 
 # While Loyd waits on Docker, the logo glows (pinned logo) or a spinner turns (small
