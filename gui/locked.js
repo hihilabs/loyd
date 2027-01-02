@@ -908,15 +908,15 @@
         '&body=' + encodeURIComponent(body);
       const text = el('textarea', { readonly: true, rows: share ? 12 : 6, class: 'locked-text' });
       text.value = body;
-      d.replaceChildren(el('h2', {}, 'Invite ready'),
-        L.localOnly() ? el('p', { class: 'err' }, 'This link only opens on this computer. For a friend, this Loyd first needs its Tailscale ' +
-          'address: on this computer run hihi-window phone (the Phone button says the same), then take this invite back and make a new one.') : null,
+      d.replaceChildren(...[el('h2', {}, 'Invite ready'),
+        L.localOnly() && el('p', { class: 'err' }, 'This link only opens on this computer. For a friend, this Loyd first needs its Tailscale ' +
+          'address: on this computer run hihi-window phone (the Phone button says the same), then take this invite back and make a new one.'),
         el('p', { class: 'locked-hint' }, share ? 'Send all of it: the Tailscale step has to come first.' : 'Send this to them:'),
         text,
         el('p', {}, el('a', { class: 'go button', href: mail }, 'Open the email draft'), ' ',
           el('button', { type: 'button', onclick: () => navigator.clipboard && navigator.clipboard.writeText(body) }, 'Copy the text'), ' ',
           el('button', { type: 'button', onclick: close }, 'Done')),
-        share && state.on ? el('p', { class: 'locked-hint' }, 'Invites shows when they have accepted the Tailscale step.') : null);
+        share && state.on && el('p', { class: 'locked-hint' }, 'Invite, on the room, shows when they have accepted the Tailscale step.')].filter(Boolean));
     }
     document.body.append(d);
     d.showModal();

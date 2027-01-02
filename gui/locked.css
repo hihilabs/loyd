@@ -33,3 +33,4 @@ dialog.locked-invite { width: min(560px, 94vw); }
 .locked-dialog button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--blue); text-decoration: underline; cursor: pointer; font: inherit; }
 .locked-dialog ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .locked-dialog a:not(.go) { color: var(--blue); }
+dialog.locked-dialog > * + * { margin-top: 10px; }
