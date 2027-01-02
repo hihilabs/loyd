@@ -89,6 +89,7 @@ import hihibrain                                   # noqa: E402
 import ideas                                       # noqa: E402
 import liveterm                                    # noqa: E402
 import localbrain                                  # noqa: E402
+import lookat                                      # noqa: E402
 import myweek                                      # noqa: E402
 import notes                                       # noqa: E402
 import rooms                                       # noqa: E402
@@ -1658,6 +1659,13 @@ def room_of(user, board):
     return board
 
 
+def room_folder(board):
+    """(the project a room belongs to or None, that project's folder on your computer or None)."""
+    project = rooms.of(board)
+    kept = project_folder(project["place"], project["project"]) if project else None
+    return project, kept["path"] if kept and kept.get("on") == DESK else None
+
+
 def room_people(board, user):
     """Everyone else in the room, for the sandbox picker."""
     return [{"id": r["person"], "name": r["name"]} for r in boards._q(
@@ -2518,7 +2526,9 @@ class Handler(BaseHTTPRequestHandler):
         self._operator(ident)
         board = room_of(ident["user"], q.get("board"))
         mine = [t for t in liveterm.mine(ident["user"]) if t["room"] == board]
-        self._send({"terminals": mine, "people": room_people(board, ident["user"]), "desk": desk_status()})
+        project, folder = room_folder(board)
+        self._send({"terminals": mine, "people": room_people(board, ident["user"]), "desk": desk_status(),
+                    "project": project, "folder": folder})
 
     def term_sandbox(self, b, ident):
         """A sandbox on your computer for one person in the room, with only the project's folder."""
@@ -2530,9 +2540,17 @@ class Handler(BaseHTTPRequestHandler):
             raise Oops("Who is it for?")
         if guest not in {p["id"] for p in room_people(board, ident["user"])}:
             raise Oops("They aren't in this room.", 404)
+        # The folder is the one kept for this room's project, whatever page the window was on when it
+        # asked: a sandbox never opens on another project's folder. A room with no project names its own.
+        project, folder = room_folder(board)
         cwd = str(b.get("cwd") or "")
+        if project:
+            if cwd and folder and os.path.normpath(cwd) != os.path.normpath(folder):
+                raise Oops(f"This room belongs to {project['name'] or 'another project'}, whose folder is {folder}. "
+                           "A sandbox here opens only there.")
+            cwd = folder or ""
         if not cwd.startswith("/") or "\0" in cwd or len(cwd) > 4000:
-            raise Oops("Pick the project's folder on your computer first (Code, then Use this folder).")
+            raise Oops("Pick the project's folder on your computer first (Code, then Your computer, then Use this folder).")
         try:
             t = liveterm.open_sandbox(ident["user"], ident["operator"], board, guest, cwd, b.get("cols"), b.get("rows"),
                                       str(b.get("title") or "")[:200], desk=DeskSandbox)
@@ -2800,6 +2818,22 @@ class Handler(BaseHTTPRequestHandler):
         if not what:
             raise Oops("pin, unpin, trash, restore, forget, empty or shared?")
         self._send({"ok": True, "done": self._notes(ident, what)})
+
+    # Inspect: a room's link or file, handed over by the phone or the window that unsealed it (lookat.py)
+    _looking = threading.BoundedSemaphore(2)
+
+    def inspect(self, b, ident):
+        if not self._looking.acquire(blocking=False):
+            raise Oops("Loyd is already looking at something. Try again in a moment.", 429)
+        try:
+            out = lookat.inspect(b)
+        except lookat.Refused as e:
+            raise Oops(str(e))
+        finally:
+            self._looking.release()
+        # What was looked at stays out of the log: it came from a sealed room.
+        log(f"{ident['user']} inspect {'link' if b.get('link') else 'file'} by={out.get('by') or 'facts'}")
+        self._send(out)
 
     # Loyd
     def chat(self, b, ident):
@@ -3109,7 +3143,7 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
          "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
          "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove,
-         "/api/notes/save": Handler.note_save, "/api/notes/do": Handler.note_do,
+         "/api/notes/save": Handler.note_save, "/api/inspect": Handler.inspect, "/api/notes/do": Handler.note_do,
          "/api/brain/export": Handler.brain_export, "/api/brain/restore": Handler.brain_restore}
 OWN_BODY = {Handler.brain_restore}
 

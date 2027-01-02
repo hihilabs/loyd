@@ -562,21 +562,33 @@ abstract class Screen extends Activity {
         return row;
     }
 
-    /** The same, small and inside a card: words to tap, side by side. Pairs of label and action. */
+    /** The same, small and inside a card: words to tap, side by side, on a second row when one is full.
+     * Pairs of label and action. */
     LinearLayout links(ViewGroup in, Object... pairs) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = null;
+        int room = getResources().getDisplayMetrics().widthPixels - dp(96), used = 0;
         for (int i = 0; i + 1 < pairs.length; i += 2) {
             if (pairs[i] == null) continue;
             String label = (String) pairs[i];
             boolean away = label.startsWith("Delete") || label.startsWith("Remove") || label.startsWith("Take down");
-            link(row, label, away ? look.bad : look.accent2, (Runnable) pairs[i + 1]);
+            TextView t = link(null, label, away ? look.bad : look.accent2, (Runnable) pairs[i + 1]);
+            int wide = Math.round(t.getPaint().measureText(label)) + dp(18);
+            if (row == null || used + wide > room) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                rows.addView(row);
+                used = 0;
+            }
+            row.addView(t);
+            used += wide;
         }
-        if (row.getChildCount() > 0) {
-            in.addView(row);
+        if (rows.getChildCount() > 0) {
+            in.addView(rows);
             in.setPadding(in.getPaddingLeft(), in.getPaddingTop(), in.getPaddingRight(), dp(3));
         }
-        return row;
+        return rows;
     }
 
     void confirm(String question, String yes, Runnable then) {

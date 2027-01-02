@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
     private static final String KEY = "address";
     static final String CHANGE = "change";              // PhoneActivity's "Change address"
     // Coming back from Locked boards: a room was made for a project, or a project is to be opened.
-    static final String ROOM_MADE = "room_made", OPEN = "open_project", PLACE = "place", ID = "id", NAME = "name";
+    static final String ROOM_MADE = "room_made", OPEN = "open_project", TERMINAL = "open_terminal", PLACE = "place", ID = "id", NAME = "name";
     // Locked boards asks the window for a one-time code to add your own Loyd; what to reopen after.
     static final String PAIR_BOARDS = "pair_boards";
     private String[] afterPair;
@@ -118,6 +118,7 @@ public class MainActivity extends Activity {
             call("boardsCode");
         } else if (place != null && id != null && web != null) {
             if (in.getStringExtra(ROOM_MADE) != null) call("roomMade", place, id, in.getStringExtra(ROOM_MADE), name);
+            else if (in.getBooleanExtra(TERMINAL, false)) call("openTerminal", place, id, name);
             else if (in.getBooleanExtra(OPEN, false)) call("openProject", place, id, name);
         }
         String v = view(in);

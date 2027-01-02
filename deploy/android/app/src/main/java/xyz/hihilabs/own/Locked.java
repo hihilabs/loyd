@@ -94,6 +94,8 @@ final class Locked {
 
     static final class Item {
         String id, board, kind = TALK, text = "", url = "", title = "", replyTo, at = "";
+        String edited = "";             // when its author last changed it; "" when never
+        boolean changing;               // a change of mine that is still waiting to be sent
         String act = "", value = "";    // a button: call, map or text, and the number or address
         JSONObject file;                // a file: id, key, size, pieces, type, sha256 (inside the sealed note)
         int author;
@@ -193,6 +195,8 @@ final class Locked {
     String personId() { return s.optString("pid"); }
     String myName() { return s.optString("name"); }
     String server() { return s.optString("server"); }
+    /** This phone's sign-in on that Loyd, for the one page that asks it as this person (a room's terminal). */
+    String token() { return s.optString("token", ""); }
     int waiting() throws JSONException { return s.getJSONArray("outbox").length(); }
 
     // ---- the wire
@@ -210,6 +214,55 @@ final class Locked {
             save();
         }
         if (r.status != 200) throw new Refused(out.optString("error", "refused (" + r.status + ")"), r.status);
+        return out;
+    }
+
+    /**
+     * The terminals shown in a room, as its Loyd lists them to this person: id, title, done, sandbox
+     * (one the owner opened for somebody) and yours (that somebody is you). An older Loyd has none.
+     */
+    JSONArray terminals(String board) throws Exception {
+        try {
+            JSONArray out = api("GET", "boards/" + board + "/terminals", null).optJSONArray("terminals");
+            return out == null ? new JSONArray() : out;
+        } catch (Refused e) {
+            if (e.status == 404 || e.status == 405) return new JSONArray();
+            throw e;
+        }
+    }
+
+    /** The owner's own record of a terminal shown in the room (from their Loyd's term/room), or null. */
+    static JSONObject termOf(JSONObject own, String id) {
+        JSONArray mine = own == null ? null : own.optJSONArray("terminals");
+        for (int i = 0; mine != null && i < mine.length(); i++) {
+            JSONObject t = mine.optJSONObject(i);
+            if (t != null && id.equals(t.optString("id"))) return t;
+        }
+        return null;
+    }
+
+    /** What to call a terminal in the room's list. Only its owner knows whose sandbox a sandbox is. */
+    static String termName(JSONObject t, JSONObject own) {
+        if (t.optBoolean("yours")) return "Your sandbox";
+        if (!t.optBoolean("sandbox")) return "A live terminal";
+        JSONObject mine = termOf(own, t.optString("id"));
+        JSONArray people = own == null ? null : own.optJSONArray("people");
+        for (int i = 0; mine != null && people != null && i < people.length(); i++) {
+            JSONObject p = people.optJSONObject(i);
+            if (p != null && !mine.isNull("sandbox") && p.optInt("id", -1) == mine.optInt("sandbox", -2))
+                return p.optString("name", "Someone") + "\u2019s sandbox";
+        }
+        return "A sandbox";
+    }
+
+    /** A small JSON body from name, value pairs. */
+    static JSONObject body(Object... pairs) {
+        JSONObject out = new JSONObject();
+        try {
+            for (int i = 0; i + 1 < pairs.length; i += 2) out.put((String) pairs[i], pairs[i + 1]);
+        } catch (JSONException e) {
+            throw new IllegalArgumentException(e);
+        }
         return out;
     }
 
@@ -1001,6 +1054,108 @@ final class Locked {
         return String.format(java.util.Locale.US, "%.1f MB", n / 1048576.0);
     }
 
+    /** Changes what one of my own notes says. The note keeps its place and its replies; everyone sees
+     * "edited". Works offline like writing does: the change waits in the outbox. */
+    void edit(String board, String item, String text, String at) throws Exception {
+        String words = text.trim();
+        if (words.isEmpty()) throw new Refused("A note needs some words. To take it away, delete it.", 400);
+        change(board, item, at, plain -> {
+            String kind = plain.optString("kind", TALK);
+            if (PIN.equals(kind) || BUTTON.equals(kind) || FILE.equals(kind))
+                throw new Refused("Only a written note can be changed here.", 400);
+            plain.put("text", words).put("url", firstLink(words));
+        });
+    }
+
+    /** Changes one of my hot links: its name, where it goes, or both. */
+    void editPin(String board, String item, String name, String url, String at) throws Exception {
+        String link = firstLink(url.trim()), title = name.trim();
+        if (link.isEmpty()) throw new Refused("That needs to be a web link, starting https://", 400);
+        change(board, item, at, plain -> {
+            if (!PIN.equals(plain.optString("kind"))) throw new Refused("That isn't a hot link.", 400);
+            plain.put("title", title).put("text", title).put("url", link);
+        });
+    }
+
+    private interface Change { void to(JSONObject plain) throws Exception; }
+
+    private void change(String board, String item, String at, Change how) throws Exception {
+        JSONObject b = board(board);
+        JSONArray queue = s.getJSONArray("outbox");
+        JSONObject row = b.getJSONObject("items").optJSONObject(item);
+        for (int i = 0; i < queue.length(); i++) {          // not sent yet, or changed once already: change what waits
+            JSONObject o = queue.getJSONObject(i);
+            if (!o.getString("id").equals(item) || !o.getString("board").equals(board)) continue;
+            JSONObject plain = o.getJSONObject("plain");
+            how.to(plain);
+            if (row != null) plain.put("edited", at);
+            o.remove("epoch");                              // sealed again with the new words
+            o.remove("data");
+            save();
+            return;
+        }
+        if (row == null) throw new Refused("That note isn't there any more.", 404);
+        if (row.getInt("author") != me()) throw new Refused("Only the person who wrote a note can change it.", 403);
+        byte[] key = key(b, row.getInt("epoch"));
+        JSONObject plain;
+        try {
+            if (key == null) throw new GeneralSecurityException("no key");
+            plain = new JSONObject(new String(Crypto.open(key, Crypto.unb64(row.getString("data")),
+                    itemAad(board, item, row.getInt("epoch"), row.optString("person"))), "UTF-8"));
+        } catch (GeneralSecurityException e) {
+            throw new Refused("That note can't be opened on this phone, so it can't be changed here.", 409);
+        }
+        how.to(plain);
+        plain.put("edited", at);
+        if (Crypto.utf8(plain.toString()).length > 150000) throw new Refused("That is too long for one note.", 413);
+        queue.put(new JSONObject().put("board", board).put("id", item).put("plain", plain).put("edit", true));
+        save();
+    }
+
+    /** True when a file's bytes read as plain words: shown in the room instead of only saved. */
+    static boolean readsAsText(byte[] bytes) {
+        int n = Math.min(bytes.length, 4096);
+        if (n == 0) return false;
+        java.nio.charset.CharsetDecoder strict = java.nio.charset.StandardCharsets.UTF_8.newDecoder();
+        String head;
+        try {
+            head = strict.decode(java.nio.ByteBuffer.wrap(bytes, 0, n)).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            if (n < 4096) return false;
+            head = new String(bytes, 0, n - 4, java.nio.charset.StandardCharsets.UTF_8);   // the cut may fall inside a letter
+            if (head.indexOf('\uFFFD') >= 0) return false;
+        }
+        for (int i = 0; i < head.length(); i++) {
+            char c = head.charAt(i);
+            if (c < 32 && c != '\n' && c != '\r' && c != '\t' && c != '\f') return false;
+        }
+        return true;
+    }
+
+    /** Tags on a link that only tell the site who shared it. Taking them off changes nothing you see. */
+    private static final java.util.Set<String> TRACKING = new java.util.HashSet<>(java.util.Arrays.asList(
+            "si", "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "igshid", "igsh", "mc_cid", "mc_eid",
+            "ref_src", "ref_url", "feature", "pp", "share_id", "mibextid", "twclid", "yclid", "_hsenc", "_hsmi",
+            "vero_id", "oly_enc_id", "oly_anon_id", "s_cid", "spm"));
+
+    /** {the link without its tracking tags, the tags found (comma separated, "" for none)}. Pure. */
+    static String[] clean(String url) {
+        int q = url.indexOf('?'), hash = url.indexOf('#');
+        if (q < 0 || (hash >= 0 && hash < q)) return new String[]{url, ""};
+        String query = url.substring(q + 1, hash < 0 ? url.length() : hash);
+        StringBuilder kept = new StringBuilder(), tags = new StringBuilder();
+        for (String pair : query.split("&")) {
+            if (pair.isEmpty()) continue;
+            String k = pair.replaceFirst("=.*", "");
+            String low = k.toLowerCase(java.util.Locale.ROOT);
+            if (TRACKING.contains(low) || low.startsWith("utm_")) tags.append(tags.length() == 0 ? "" : ", ").append(k);
+            else kept.append(kept.length() == 0 ? "" : "&").append(pair);
+        }
+        if (tags.length() == 0) return new String[]{url, ""};
+        return new String[]{url.substring(0, q) + (kept.length() == 0 ? "" : "?" + kept) + (hash < 0 ? "" : url.substring(hash)),
+                tags.toString()};
+    }
+
     private String itemAad(String board, String item, int epoch, String author) {
         return "hihi-locked-v1|item|" + board + "|" + item + "|" + epoch + "|" + author;
     }
@@ -1033,10 +1188,14 @@ final class Locked {
                 JSONArray notify = new JSONArray();
                 JSONObject people = s.getJSONObject("people");
                 for (String p : keys(people)) notify.put(Integer.parseInt(p));   // the server keeps only members
-                keep(b, api("POST", "boards/" + id + "/items", new JSONObject().put("id", o.getString("id"))
+                if (o.optBoolean("edit"))
+                    keep(b, api("PUT", "boards/" + id + "/items/" + o.getString("id"), new JSONObject()
+                            .put("epoch", epoch).put("data", o.getString("data"))));
+                else keep(b, api("POST", "boards/" + id + "/items", new JSONObject().put("id", o.getString("id"))
                         .put("epoch", epoch).put("data", o.getString("data")).put("notify", notify)));
             } catch (Refused e) {
                 if (e.status == 401) throw e;
+                if (o.optBoolean("edit") && (e.status == 404 || e.status == 403)) continue;   // deleted meanwhile: nothing to change
                 if (e.status == 409 && e.getMessage().equals("that item exists")) continue;
                 if (e.status == 409) o.remove("epoch");         // seal again under the key that is current
                 left.put(o.put("why", e.getMessage()));
@@ -1051,8 +1210,8 @@ final class Locked {
         JSONArray queue = s.getJSONArray("outbox"), left = new JSONArray();
         boolean queued = false;
         for (int i = 0; i < queue.length(); i++) {
-            if (queue.getJSONObject(i).getString("id").equals(item)) queued = true;
-            else left.put(queue.getJSONObject(i));
+            if (!queue.getJSONObject(i).getString("id").equals(item)) left.put(queue.getJSONObject(i));
+            else if (!queue.getJSONObject(i).optBoolean("edit")) queued = true;
         }
         s.put("outbox", left);
         if (!queued) {
@@ -1082,6 +1241,7 @@ final class Locked {
         it.url = plain.optString("url");
         it.title = plain.optString("title");
         it.at = plain.optString("at");
+        it.edited = plain.optString("edited");
         it.replyTo = plain.isNull("reply_to") ? null : plain.optString("reply_to", null);
     }
 
@@ -1140,7 +1300,18 @@ final class Locked {
         JSONArray queue = s.getJSONArray("outbox");
         for (int i = 0; i < queue.length(); i++) {
             JSONObject o = queue.getJSONObject(i);
-            if (!o.getString("board").equals(board) || items.has(o.getString("id"))) continue;
+            if (!o.getString("board").equals(board)) continue;
+            if (items.has(o.getString("id"))) {
+                if (o.optBoolean("edit"))                   // my change, shown at once, sent when it can be
+                    for (Item was : out)
+                        if (was.id.equals(o.getString("id"))) {
+                            fill(was, o.getJSONObject("plain"));
+                            was.at = items.getJSONObject(was.id).getString("created");
+                            was.changing = true;
+                        }
+                continue;
+            }
+            if (o.optBoolean("edit")) continue;             // a change to a note that is gone
             Item it = new Item();
             it.id = o.getString("id");
             it.board = board;
