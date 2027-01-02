@@ -1653,6 +1653,13 @@ def room_of(user, board):
     return board
 
 
+def room_folder(board):
+    """(the project a room belongs to or None, that project's folder on your computer or None)."""
+    project = rooms.of(board)
+    kept = project_folder(project["place"], project["project"]) if project else None
+    return project, kept["path"] if kept and kept.get("on") == DESK else None
+
+
 def room_people(board, user):
     """Everyone else in the room, for the sandbox picker."""
     return [{"id": r["person"], "name": r["name"]} for r in boards._q(
@@ -2458,7 +2465,9 @@ class Handler(BaseHTTPRequestHandler):
         self._operator(ident)
         board = room_of(ident["user"], q.get("board"))
         mine = [t for t in liveterm.mine(ident["user"]) if t["room"] == board]
-        self._send({"terminals": mine, "people": room_people(board, ident["user"]), "desk": desk_status()})
+        project, folder = room_folder(board)
+        self._send({"terminals": mine, "people": room_people(board, ident["user"]), "desk": desk_status(),
+                    "project": project, "folder": folder})
 
     def term_sandbox(self, b, ident):
         """A sandbox on your computer for one person in the room, with only the project's folder."""
@@ -2470,9 +2479,17 @@ class Handler(BaseHTTPRequestHandler):
             raise Oops("Who is it for?")
         if guest not in {p["id"] for p in room_people(board, ident["user"])}:
             raise Oops("They aren't in this room.", 404)
+        # The folder is the one kept for this room's project, whatever page the window was on when it
+        # asked: a sandbox never opens on another project's folder. A room with no project names its own.
+        project, folder = room_folder(board)
         cwd = str(b.get("cwd") or "")
+        if project:
+            if cwd and folder and os.path.normpath(cwd) != os.path.normpath(folder):
+                raise Oops(f"This room belongs to {project['name'] or 'another project'}, whose folder is {folder}. "
+                           "A sandbox here opens only there.")
+            cwd = folder or ""
         if not cwd.startswith("/") or "\0" in cwd or len(cwd) > 4000:
-            raise Oops("Pick the project's folder on your computer first (Code, then Use this folder).")
+            raise Oops("Pick the project's folder on your computer first (Code, then Your computer, then Use this folder).")
         try:
             t = liveterm.open_sandbox(ident["user"], ident["operator"], board, guest, cwd, b.get("cols"), b.get("rows"),
                                       str(b.get("title") or "")[:200], desk=DeskSandbox)
