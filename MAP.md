@@ -103,6 +103,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `tailshare.py` | the Tailscale handshake for room invites: with a Tailscale key kept on the box, each invite goes out with its own one-time link that shares this machine with the friend (they stay on their own Tailscale), and Invite shows when they accepted. The owner connects it in the window; the Loyd app and a room in the window ask through the board API (`boards/<room>/invites/<invite>/share`) |
 | `profiles.py`, `profiles/` | device profiles |
 | `gpuload.py` | "is the GPU busy?" without counting Loyd's own model |
+| `nearby.py` | the Loyds near this one, for the Loyd app's Add a Loyd page: the Tailscale on this computer lists the machines (helper op `tailnet`), a knock on each one's open app door (`api/app`) says which run Loyd, and the board API hands the list to the people who run this Loyd (`nearby`). Asking to connect is in `boards.py`: `ask`, `ask/state`, `ask/drop` before any sign-in, `asks` and `asks/<id>` for the owner, `api/boards/asks` in the window |
 | `kb.py`, `kb/` | notes and runbooks, searched offline |
 | `audit.py`, `loydtrace.py` | what was run; what was asked and answered (opt-in) |
 | `evals/`, `scripts/eval_tools.py` | test tasks and the scorer for "did it pick the right tool" |

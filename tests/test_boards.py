@@ -138,7 +138,7 @@ def test_the_join_page_learns_which_app_to_offer_without_signing_in(server):
     w = Window(server.server_port)
     w.cookie = ""
     st, got = w.ask("GET", "/api/app")
-    assert st == 200 and set(got) == {"app"}
+    assert st == 200 and set(got) == {"app", "asks", "tailscale"}      # the last two are yes or no, nothing else
 
 
 FILE = "3c1d9a0e-7b2f-4e8a-9d61-0f5e4c3b2a19"
@@ -240,3 +240,104 @@ def test_the_window_gets_a_sealing_key_for_its_saved_room_keys(server, owner, tm
     nobody = Window(server.server_port)
     assert nobody.post("/api/boards/wrap")[0] == 401
     assert call(server, "POST", "../api/boards/wrap")[0] != 200                # a room token is not a sign-in
+
+
+# ── asking to connect (2027-01-02) ───────────────────────────────────────────
+
+ASK = "5b0c1d6e-0f3a-4a57-9d0a-3f6f3c1f0a11"
+SECRET = "ab" * 32
+
+
+def _ask(server, aid=ASK, name="Dexter", headers=None, secret=SECRET):
+    return call(server, "POST", "ask", {"id": aid, "digest": boards._digest(secret), "name": name,
+                                        "label": "Pixel 9"}, headers)
+
+
+def _phone(server, owner):
+    code = owner.post("/api/boards/code")[1]["code"]
+    return {"Authorization": "Bearer " + call(server, "POST", "pair", {"code": code})[1]["token"]}
+
+
+def test_an_ask_gives_nothing_until_the_owner_says_yes(server, owner):
+    assert _ask(server) == (200, {"ok": True, "days": boards.ASK_DAYS})
+    assert call(server, "POST", "ask/state", {"id": ASK, "auth": SECRET}) == (200, {"state": "waiting"})
+    st, said = call(server, "POST", "pair", {"ask": ASK, "auth": SECRET})
+    assert st == 403 and "yes" in said["error"]
+    assert call(server, "POST", "ask/state", {"id": ASK, "auth": "cd" * 32})[0] == 404     # not the phone that asked
+    mine = _phone(server, owner)
+    st, got = call(server, "GET", "asks", headers=mine)
+    assert st == 200 and [(a["name"], a["label"], a["login"]) for a in got["asks"]] == [("Dexter", "Pixel 9", "")]
+    st, yes = call(server, "POST", "asks/" + ASK, {"let": True}, mine)
+    assert st == 200 and yes["user"]
+    assert call(server, "GET", "asks", headers=mine)[1]["asks"] == []
+    assert call(server, "POST", "ask/state", {"id": ASK, "auth": SECRET})[1] == {"state": "in"}
+    st, paired = call(server, "POST", "pair", {"ask": ASK, "auth": SECRET, "label": "Pixel 9"})
+    assert st == 200 and paired["name"] == "Dexter" and paired["user"] == yes["user"]
+    theirs = {"Authorization": "Bearer " + paired["token"]}
+    # a guest's standing: no rooms of their own here, nothing about the owner's network, no answering asks
+    assert call(server, "GET", "nearby", headers=theirs)[0] == 403
+    assert call(server, "GET", "asks", headers=theirs)[0] == 403
+    assert _ask(server, "6b0c1d6e-0f3a-4a57-9d0a-3f6f3c1f0a12", "Mallory")[0] == 200
+    assert call(server, "POST", "asks/6b0c1d6e-0f3a-4a57-9d0a-3f6f3c1f0a12", {"let": True}, theirs)[0] == 403
+    # they see whoever let them in, so the two can compare codes, and nobody else
+    assert [p["name"] for p in call(server, "GET", "people", headers=theirs)[1]["people"]] == ["andrew"]
+    assert call(server, "POST", "asks/" + ASK, {"let": True}, mine)[0] == 404              # answered once
+
+
+def test_a_no_is_heard_and_an_ask_can_be_taken_back(server, owner):
+    mine = _phone(server, owner)
+    _ask(server)
+    assert call(server, "POST", "asks/" + ASK, {"let": "yes"}, mine)[0] == 400
+    assert call(server, "POST", "asks/" + ASK, {"let": False}, mine)[0] == 200
+    assert call(server, "POST", "ask/state", {"id": ASK, "auth": SECRET})[1] == {"state": "no"}
+    st, said = call(server, "POST", "pair", {"ask": ASK, "auth": SECRET})
+    assert st == 403 and "said no" in said["error"]
+    assert call(server, "POST", "ask/drop", {"id": ASK, "auth": SECRET})[0] == 200
+    assert call(server, "POST", "ask/state", {"id": ASK, "auth": SECRET})[0] == 404
+    assert boards._q("SELECT COUNT(*) n FROM board_people WHERE login LIKE 'asked:%'")[0]["n"] == 0
+
+
+def test_asks_are_checked_capped_and_run_out(server, owner, monkeypatch):
+    assert call(server, "POST", "ask", {"id": ASK, "digest": "short", "name": "x"})[0] == 400
+    assert call(server, "POST", "ask", {"id": ASK, "digest": boards._digest(SECRET), "name": "  "})[0] == 400
+    assert call(server, "GET", "ask")[0] == 405
+    monkeypatch.setattr(boards, "MAX_ASKS", 2)
+    assert _ask(server, ASK)[0] == 200 and _ask(server, ASK)[0] == 409
+    assert _ask(server, ASK[:-1] + "2")[0] == 200
+    assert _ask(server, ASK[:-1] + "3")[0] == 429
+    boards._q("UPDATE board_asks SET expires=1", write=True)
+    assert call(server, "POST", "ask/state", {"id": ASK, "auth": SECRET})[0] == 404
+    assert _ask(server, ASK[:-1] + "3")[0] == 200
+
+
+def test_tailscale_names_who_is_asking_and_one_login_asks_once(server, owner, monkeypatch):
+    who = {"Tailscale-User-Login": "Dexter@Example.com"}
+    _ask(server, headers=who)
+    assert boards.waiting_asks()[0]["login"] == ""              # tailscale serve isn't the only way in: not trusted
+    boards._q("DELETE FROM board_asks", write=True)
+    monkeypatch.setenv("LOYD_TAILSCALE_SIGNIN", "on")
+    _ask(server, headers=who)
+    _ask(server, ASK[:-1] + "2", "Dex", headers=who)
+    assert [(a["name"], a["login"]) for a in boards.waiting_asks()] == [("Dex", "dexter@example.com")]
+
+
+def test_the_window_answers_asks_too_and_only_an_operator(server, owner):
+    _ask(server)
+    viewer = Window(server.server_port)
+    viewer.post("/api/login", token="viewtoken")
+    assert viewer.get("/api/boards/asks")[0] == 403
+    assert viewer.post("/api/boards/asks", id=ASK, let=True)[0] == 403
+    st, got = owner.get("/api/boards/asks")
+    assert st == 200 and got["asks"][0]["name"] == "Dexter"
+    assert owner.post("/api/boards/asks", id=ASK, let=True)[0] == 200
+    assert owner.get("/api/boards/asks")[1]["asks"] == []
+    assert call(server, "POST", "pair", {"ask": ASK, "auth": SECRET})[1]["name"] == "Dexter"
+    st, said = owner.post("/api/boards/asks", id=ASK, let=True)
+    assert st == 404 and said["error"].startswith("That ask")
+
+
+def test_the_app_door_says_this_loyd_takes_asks(server, monkeypatch):
+    st, got = Window(server.server_port).get("/api/app")
+    assert st == 200 and got["asks"] is True and got["tailscale"] is False
+    monkeypatch.setenv("LOYD_TAILSCALE_SIGNIN", "on")
+    assert Window(server.server_port).get("/api/app")[1]["tailscale"] is True

@@ -12,6 +12,7 @@ import java.util.List;
  *   Check room
  *   Check invite <server> <codeA>
  *   Check live <server> <codeA>      (a room that is open on both phones, and a friend let in meanwhile)
+ *   Check ask <server> <codeA>
  *   Check files <server> <codeA>
  *   Check desktop <server> <codeA>   (the window's side runs in tests/locked_window.js)
  *   Check edit <server> <codeA> <codeB>
@@ -50,6 +51,7 @@ final class Check {
         if (args[0].equals("room")) room();
         else if (args[0].equals("invite")) invite(args[1], args[2]);
         else if (args[0].equals("live")) live(args[1], args[2]);
+        else if (args[0].equals("ask")) ask(args[1], args[2]);
         else if (args[0].equals("files")) files(args[1], args[2]);
         else if (args[0].equals("desktop")) desktop(args[1], args[2]);
         else if (args[0].equals("edit")) edit(args[1], args[2], args[3]);
@@ -441,6 +443,64 @@ final class Check {
     }
 
     /** One person on two board servers: the second takes the first's keys, so friends see one person. */
+    /** Add a Loyd by asking: a phone with no code and no invite asks, the owner's phone says yes, and the
+     * asker is a person there with a guest's standing, who can be checked and added to a room. */
+    static void ask(String url, String codeA) throws Exception {
+        Wire wire = new Wire();
+        Locked a = new Locked(wire, new Memory());
+        a.pair(url, codeA, "A");
+        a.newKeys(false);
+        a.sync();
+        ok(a.asking().isEmpty(), "nobody is asking yet");
+        boolean[] sees = {false};
+        a.nearby(false, sees);
+        ok(true, "the owner's phone may ask which Loyds are near (this one can see Tailscale: " + sees[0] + ")");
+
+        String id = java.util.UUID.randomUUID().toString();
+        byte[] secret = Crypto.random(32);
+        Locked.ask(wire, url, id, secret, "Dexter", "Pixel 9");
+        ok(Locked.askState(wire, url, id, secret).equals("waiting"), "an ask waits for the owner");
+        ok(Locked.askState(wire, url, id, Crypto.random(32)).equals("gone"), "another phone can't see how it stands");
+        Locked d = new Locked(wire, new Memory());
+        ok(refused(() -> d.pairAsk(url, id, secret, "Pixel 9")).contains("yes"), "and gets nobody in before a yes");
+        a.sync();
+        ok(a.asking().size() == 1 && a.asking().get(0).name.equals("Dexter") && a.asking().get(0).label.equals("Pixel 9"),
+                "the owner's phone hears who asks at its next sync");
+        a.answer(id, true);
+        ok(a.asking().isEmpty(), "a yes clears it");
+        ok(Locked.askState(wire, url, id, secret).equals("in"), "the asking phone hears the yes");
+        d.pairAsk(url, id, secret, "Pixel 9");
+        ok(d.paired() && d.myName().equals("Dexter"), "and pairs with its secret, under the name it gave");
+        d.newKeys(false);
+        d.sync();
+        ok(d.nearby(false, null).isEmpty() && d.asking().isEmpty(), "let in by asking is a guest: told nothing about the owner's network");
+        ok(d.people().size() == 1 && d.people().get(0).id == a.me(), "they see whoever said yes, to compare codes");
+        a.sync();
+        Locked.Person seen = a.person(d.me());
+        ok(seen.name.equals("Dexter") && seen.fingerprint != null && !seen.verified, "the owner sees them, not yet checked");
+        a.verify(d.me(), seen.fingerprint);
+        d.verify(a.me(), d.person(a.me()).fingerprint);
+        String board = a.createBoard("Shared bench");
+        a.invite(board, d.me());
+        a.write(board, "welcome", "", null, "2027-01-02T00:00:00Z");
+        a.flush();
+        d.sync();
+        ok(d.boards().size() == 1 && d.items(board).get(0).text.equals("welcome"), "once checked and added, they read the room");
+        ok(refused(() -> d.createBoard("Mine")).contains("made by the person who runs it"), "but make no rooms on a Loyd that isn't theirs");
+
+        String id2 = java.util.UUID.randomUUID().toString();
+        byte[] secret2 = Crypto.random(32);
+        Locked.ask(wire, url, id2, secret2, "Mallory", "");
+        ok(refused(() -> d.answer(id2, true)).contains("run this Loyd"), "a guest can't let anyone in");
+        a.sync();
+        a.answer(id2, false);
+        ok(Locked.askState(wire, url, id2, secret2).equals("no"), "a no is heard");
+        Locked m = new Locked(wire, new Memory());
+        ok(refused(() -> m.pairAsk(url, id2, secret2, "")).contains("said no"), "and lets nobody in");
+        Locked.askDrop(wire, url, id2, secret2);
+        ok(Locked.askState(wire, url, id2, secret2).equals("gone"), "an ask can be taken back");
+    }
+
     static void two(String url1, String url2, String codeA1, String codeA2, String codeB2, String codeB2again)
             throws Exception {
         Locked a = new Locked(new Wire(), new Memory()), a2 = new Locked(new Wire(), new Memory());

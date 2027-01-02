@@ -307,3 +307,25 @@ def test_a_hosted_copy_has_helpers_only_when_its_owner_says_so(three, monkeypatc
     assert gui.helpers() == []
     monkeypatch.setenv("LOYD_HOSTED_HELPERS", "on")
     assert "three" in {h["id"] for h in gui.helpers()}
+
+
+def test_the_helper_lists_the_tailscale_machines_without_changing_anything(tmp_path, monkeypatch):
+    """{"op":"tailnet"}: names, addresses and whose, read with `tailscale status --json` (nearby.py)."""
+    saw = tmp_path / "saw"
+    fake = tmp_path / "tailscale"
+    fake.write_text("#!%s\nimport json, sys\nopen(%r, 'w').write(' '.join(sys.argv[1:]))\n"
+                    "print(json.dumps({'Self': {'DNSName': 'box.tail1.ts.net.', 'UserID': 7, 'PublicKey': 'nodekey:x',\n"
+                    "  'TailscaleIPs': ['100.64.0.1']}, 'Peer': {'k': {'DNSName': 'tokyo7.tail1.ts.net.', 'UserID': 7,\n"
+                    "  'Online': True, 'Addrs': ['1.2.3.4:41641']}}, 'User': {'7': {'LoginName': 'b@example.com',\n"
+                    "  'DisplayName': 'binsky', 'ProfilePicURL': 'x'}}, 'AuthURL': 'secret'}))\n" % (sys.executable, str(saw)))
+    fake.chmod(0o755)
+    monkeypatch.setattr(helpers.shutil, "which", lambda name: str(fake) if name == "tailscale" else None)
+    got = helpers.tailnet()
+    assert saw.read_text() == "status --json"
+    assert got == {"Self": {"DNSName": "box.tail1.ts.net.", "UserID": 7, "TailscaleIPs": ["100.64.0.1"]},
+                   "Peer": [{"DNSName": "tokyo7.tail1.ts.net.", "UserID": 7, "Online": True}],
+                   "User": {"7": {"LoginName": "b@example.com", "DisplayName": "binsky"}}}
+    import nearby
+    assert [m["short"] for m in nearby.machines(got)] == ["box", "tokyo7"]
+    fake.write_text("#!/bin/sh\nexit 1\n")
+    assert helpers.tailnet() is None

@@ -180,6 +180,16 @@ ALTER TABLE notes ADD COLUMN shared TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS notes_pages ON notes (author, project_id, updated);
 """
 
+# Step 9 (2027-01-02): asks to connect (boards.py). Someone whose phone can reach this Loyd asks to
+# be a person on it, and whoever runs it says yes or no. This file keeps a hash of the secret the
+# asking phone made, the name they gave, the Tailscale login tailscale serve reported (if any), and,
+# after a yes, which person they became and who said it.
+V9 = """
+CREATE TABLE IF NOT EXISTS board_asks (id TEXT PRIMARY KEY, digest TEXT NOT NULL, name TEXT NOT NULL,
+  login TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'waiting',
+  person INTEGER, answered_by INTEGER, created REAL NOT NULL, expires REAL NOT NULL);
+"""
+
 
 def _my_week_for_old_files(con, _sql):
     if con.execute("SELECT COUNT(*) FROM projects").fetchone()[0]:
@@ -199,6 +209,7 @@ STEPS = [
     (V6, None, "invites to a locked board, sent by text: a hash, who used it, their proof"),
     (V7, None, "files in a locked board's room: sealed pieces only"),
     (V8, None, "notes of your own: a title, tags, pinned, the trash, which rooms a copy went to"),
+    (V9, None, "asks to connect: someone asks to be a person on this Loyd, its owner says yes or no"),
 ]
 LATEST = len(STEPS)
 

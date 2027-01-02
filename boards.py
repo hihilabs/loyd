@@ -13,6 +13,11 @@ Who is who. A phone pairs one of two ways:
     strips any copy a caller sends. Only on when LOYD_TAILSCALE_SIGNIN=on, which says the copy
     is reachable only through tailscale serve. LOYD_TAILSCALE_USERS lists the logins allowed;
     left empty, the first login to pair is the owner and the only one let in.
+A third way in is to ask (2027-01-02): a phone that can reach this Loyd but has no code and isn't
+let in by Tailscale leaves its name and a hash of a secret it made (`ask`). Whoever runs this Loyd
+sees the ask on their phone or in the window and says yes or no. After a yes the asking phone
+pairs with its secret, as a new person who sees nothing until someone adds them to a room: the
+same standing as a friend who came in by an invite link.
 Stdlib only."""
 import base64
 import binascii
@@ -34,6 +39,8 @@ MAX_INVITES = 20                 # open invites on one board
 FILE_PIECE = 192 * 1024 + 28     # one sealed piece of a file: 192 KB, a nonce and a tag (fits a request)
 MAX_FILE = 25 * 1024 * 1024 + 200 * 28     # 25 MB a file, sealed
 INVITE_DAYS = 7
+MAX_ASKS = 20                    # asks waiting for an answer on this Loyd
+ASK_DAYS = 7
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_MINUTES = 15
 
@@ -144,6 +151,8 @@ def pair(body, headers):
     code = "".join(c for c in str(body.get("code") or "").upper() if c.isalnum())
     if body.get("invite"):
         pid = _accept(body)
+    elif body.get("ask"):
+        pid = _asked(body)
     elif code:
         row = _one("SELECT * FROM board_pairings WHERE digest=?", (_digest(code),))
         if row is None or row["expires"] < time.time():
@@ -191,6 +200,112 @@ def _accept(body):
         con.execute("UPDATE board_invites SET person=? WHERE id=?", (pid, iid))
         return pid
     return _tx(go)
+
+
+# ── asking to connect ────────────────────────────────────────────────────────
+
+def _ask_row(body):
+    """The ask this phone made, found by its id and the secret only that phone holds."""
+    aid = _uuid(body.get("ask") or body.get("id"), "ask")
+    auth = str(body.get("auth") or "")
+    if not re.fullmatch(r"[0-9a-f]{64}", auth):
+        raise Refused("that ask is broken: ask again", 403)
+    _q("DELETE FROM board_asks WHERE expires<?", (time.time(),), write=True)
+    row = _one("SELECT * FROM board_asks WHERE id=? AND digest=?", (aid, _digest(auth)))
+    if row is None:
+        raise Refused("that ask is gone: ask again", 404)
+    return row
+
+
+def ask(body, headers):
+    """Someone who can reach this Loyd asks to be let on. Nothing is given here: the answer is the
+    owner's. One ask per Tailscale login, so asking again replaces the first rather than piling up."""
+    aid = _uuid(body.get("id"), "id")
+    digest = str(body.get("digest") or "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise Refused("digest is missing")
+    name = " ".join(str(body.get("name") or "").split())[:60]
+    if not name:
+        raise Refused("say what they should call you", 400)
+    label = " ".join(str(body.get("label") or "").split())[:60]
+    login = (headers.get("Tailscale-User-Login") or "").strip().lower()[:120] if tailscale_on() else ""
+
+    def go(con):
+        con.execute("DELETE FROM board_asks WHERE expires<?", (time.time(),))
+        if login:
+            con.execute("DELETE FROM board_asks WHERE login=? AND state='waiting'", (login,))
+        if con.execute("SELECT 1 FROM board_asks WHERE id=?", (aid,)).fetchone():
+            raise Refused("that ask exists", 409)
+        n = con.execute("SELECT COUNT(*) FROM board_asks WHERE state='waiting'").fetchone()[0]
+        if n >= MAX_ASKS:
+            raise Refused("a lot of people are waiting on this Loyd already: try again later", 429)
+        con.execute("INSERT INTO board_asks (id, digest, name, login, label, created, expires) VALUES (?,?,?,?,?,?,?)",
+                    (aid, digest, name, login, label, time.time(), time.time() + ASK_DAYS * 86400))
+    _tx(go)
+    return {"ok": True, "days": ASK_DAYS}
+
+
+def ask_state(body):
+    """Where the asking phone's ask stands: waiting, in (pair with it now) or no."""
+    return {"state": _ask_row(body)["state"]}
+
+
+def ask_drop(body):
+    """The asking phone takes its ask back. Someone already let in stays a person here."""
+    _q("DELETE FROM board_asks WHERE id=?", (_ask_row(body)["id"],), write=True)
+    return {"ok": True}
+
+
+def _asked(body):
+    """After a yes: the asking phone pairs with its secret. It may do so again until the ask runs out
+    (a phone that lost the answer on the way); the secret never left that phone."""
+    row = _ask_row(body)
+    if row["state"] != "in" or row["person"] is None:
+        raise Refused("nobody on this Loyd has said yes yet" if row["state"] == "waiting"
+                      else "this Loyd's owner said no", 403)
+    return row["person"]
+
+
+def _runs_it(me):
+    if _guest(me):
+        raise Refused("only the people who run this Loyd answer that", 403)
+
+
+def waiting_asks():
+    rows = _q("SELECT * FROM board_asks WHERE state='waiting' AND expires>=? ORDER BY created", (time.time(),))
+    return [{"id": r["id"], "name": r["name"], "login": r["login"], "label": r["label"],
+             "created": _iso(r["created"])} for r in rows]
+
+
+def asks_(me, _body, _q_):
+    """Who is waiting for an answer, for the people who run this Loyd."""
+    _runs_it(me)
+    return {"asks": waiting_asks()}
+
+
+def ask_answer(me, aid, data):
+    """Yes makes them a person on this Loyd, with a guest's standing. No is kept until the ask runs
+    out, so their phone can tell them."""
+    _runs_it(me)
+    aid = _uuid(aid, "ask")
+    let = data.get("let")
+    if type(let) is not bool:
+        raise Refused("let must be true or false")
+
+    def go(con):
+        row = con.execute("SELECT * FROM board_asks WHERE id=? AND expires>=?", (aid, time.time())).fetchone()
+        if row is None or row["state"] != "waiting":
+            raise Refused("that ask is gone or already answered", 404)
+        if not let:
+            con.execute("UPDATE board_asks SET state='no', answered_by=? WHERE id=?", (me, aid))
+            return None
+        con.execute("INSERT INTO board_people (login, name, created) VALUES (?,?,?)",
+                    ("asked:" + aid, row["name"], time.time()))
+        pid = con.execute("SELECT id FROM board_people WHERE login=?", ("asked:" + aid,)).fetchone()[0]
+        con.execute("UPDATE board_asks SET state='in', person=?, answered_by=? WHERE id=?", (pid, me, aid))
+        return pid
+    pid = _tx(go)
+    return {"ok": True, "user": pid}
 
 
 def invites_(me, pk, data, method):
@@ -328,9 +443,10 @@ def key_(me, data, _q_):
 
 
 def _guest(me):
-    """Someone who came in by an invite link, not a person this Loyd's owner signed in or let in by Tailscale."""
+    """Someone who came in by an invite link or by asking, not a person this Loyd's owner signed in or let in
+    by Tailscale."""
     row = _one("SELECT login FROM board_people WHERE id=?", (me,))
-    return bool(row) and row["login"].startswith("invite:")
+    return bool(row) and row["login"].startswith(("invite:", "asked:"))
 
 
 def people_(me, _body, _q_):
@@ -342,6 +458,7 @@ def people_(me, _body, _q_):
         near = {r["person"] for r in _q("SELECT DISTINCT b.person FROM board_members a JOIN board_members b "
                                         "ON a.board=b.board WHERE a.person=?", (me,))}
         near |= {r["inviter"] for r in _q("SELECT inviter FROM board_invites WHERE person=?", (me,))}
+        near |= {r["answered_by"] for r in _q("SELECT answered_by FROM board_asks WHERE person=?", (me,))}
         rows = [p for p in rows if p["id"] in near]
     return {"people": [{"id": p["id"], "name": p["name"], "key": _key(keys.get(p["id"]))}
                        for p in rows if p["id"] != me]}
@@ -656,6 +773,14 @@ def rooms_(me, _body, _q_):
     return {"rooms": rooms.for_person(me)}
 
 
+def nearby_(me, _body, query):
+    """The Loyds this one can see on its owner's Tailscale (nearby.py), for the phone's Add a Loyd page.
+    Only for the people who run this Loyd: a guest never learns what else is on the owner's network."""
+    _runs_it(me)
+    import nearby
+    return nearby.found(fresh=query.get("fresh") == "1")
+
+
 # ── the door ─────────────────────────────────────────────────────────────────
 
 _ID = r"([0-9a-fA-F-]{36})"
@@ -664,6 +789,9 @@ ROUTES = [
     (r"key", ("PUT",), lambda me, m, d, q, how: key_(me, d, q)),
     (r"people", ("GET",), lambda me, m, d, q, how: people_(me, d, q)),
     (r"rooms", ("GET",), lambda me, m, d, q, how: rooms_(me, d, q)),
+    (r"nearby", ("GET",), lambda me, m, d, q, how: nearby_(me, d, q)),
+    (r"asks", ("GET",), lambda me, m, d, q, how: asks_(me, d, q)),
+    (rf"asks/{_ID}", ("POST",), lambda me, m, d, q, how: ask_answer(me, m[0], d)),
     (r"boards", ("GET", "POST"), lambda me, m, d, q, how: boards_(me, d, q, how)),
     (rf"boards/{_ID}", ("DELETE",), lambda me, m, d, q, how: board_(me, m[0], how)),
     (rf"boards/{_ID}/members", ("GET", "POST"), lambda me, m, d, q, how: members_(me, m[0], d, how)),
@@ -681,6 +809,9 @@ ROUTES = [
 ]
 
 
+OPEN = {"pair": pair, "ask": ask, "ask/state": lambda d, h: ask_state(d), "ask/drop": lambda d, h: ask_drop(d)}
+
+
 def handle(method, path, headers, body, query):
     """(status, answer) for /ideas/api/<path>. body is the raw request body."""
     if not localbrain.enabled():
@@ -692,10 +823,10 @@ def handle(method, path, headers, body, query):
     if not isinstance(data, dict):
         return 400, {"error": "not a JSON object"}
     try:
-        if path == "pair":
+        if path in OPEN:                     # before a phone has a token: pairing, and asking to be let on
             if method != "POST":
                 return 405, {"error": "method not allowed"}
-            return 200, pair(data, headers)
+            return 200, OPEN[path](data, headers)
         me = who(headers)
         if me is None:
             return 401, {"error": "sign this phone in again"}

@@ -2277,7 +2277,10 @@ class Handler(BaseHTTPRequestHandler):
     def app_info(self, _q):
         """Which Loyd app this box serves, for a friend's join page before they have signed in to anything.
         Only the file name and version: the file itself is served to anyone who reaches the box already."""
-        self._send({"app": newest_app()})
+        # asks: this Loyd takes "ask to connect" (boards.ask). tailscale: it pairs by Tailscale login.
+        # Both let another Loyd's phone page say what a tap will do (nearby.py).
+        self._send({"app": newest_app(), "asks": localbrain.enabled(),
+                    "tailscale": localbrain.enabled() and boards.tailscale_on()})
 
     def login(self, body):
         if self.server.throttle.blocked():
@@ -3063,6 +3066,24 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"code": boards.code_for(ident["user"]), "minutes": boards.CODE_MINUTES,
                     "tailscale": boards.tailscale_on()})
 
+    def board_asks(self, _q, ident):
+        """Who is asking to connect to this Loyd (boards.ask), for the window of whoever runs it."""
+        self._operator(ident)
+        self._send({"asks": boards.waiting_asks() if localbrain.enabled() else []})
+
+    def board_ask_answer(self, b, ident):
+        """Yes or no to one of them, as the person signed in to this window."""
+        self._operator(ident)
+        if not localbrain.enabled():
+            raise Oops("Rooms need Loyd's own memory (LOYD_BRAIN_DB).", 404)
+        me = boards._person_row("window:" + ident["user"], ident["user"])
+        try:
+            got = boards.ask_answer(me, b.get("id"), {"let": b.get("let")})
+        except boards.Refused as e:
+            raise Oops(str(e)[:1].upper() + str(e)[1:] + ".", e.status)
+        audit.record(f"gui:{ident['user']}", "room_ask_answer", {"ask": b.get("id"), "let": b.get("let")}, "ok", 0, 0, False)
+        self._send(got)
+
     def board_wrap(self, _b, ident):
         """The key a signed-in window seals its room keys with before they go to disk (gui/locked.js save).
         A copy of the window's saved data opens nothing without a sign-in here, and this key opens nothing
@@ -3215,6 +3236,7 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/services/wait": Handler.service_wait, "/api/code": Handler.code, "/api/code/file": Handler.code_file,
         "/api/code/changes": Handler.code_changes, "/api/code/folder": Handler.code_folder,
         "/api/term": Handler.term_read, "/api/notes": Handler.note_list, "/api/note": Handler.note_get, "/api/term/room": Handler.term_room,
+        "/api/boards/asks": Handler.board_asks,
         "/api/work/repos": Handler.work_repos, "/api/work/tie": Handler.work_tie,
         "/api/share": Handler.share_state, "/api/work/run": Handler.work_run, "/api/work/jobs": Handler.work_jobs, "/api/work/diff": Handler.work_diff}
 OAUTH = {"/oauth/google": Handler.oauth_google}
@@ -3226,7 +3248,7 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
          "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/work/tie": Handler.work_tie_set,
          "/api/work/start": Handler.work_start, "/api/work/stop": Handler.work_stop, "/api/work/keep": Handler.work_keep,
          "/api/work/drop": Handler.work_drop, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
-         "/api/phone": Handler.phone, "/api/share": Handler.share_connect, "/api/share/off": Handler.share_off, "/api/boards/code": Handler.board_code, "/api/boards/wrap": Handler.board_wrap, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
+         "/api/phone": Handler.phone, "/api/share": Handler.share_connect, "/api/share/off": Handler.share_off, "/api/boards/code": Handler.board_code, "/api/boards/wrap": Handler.board_wrap, "/api/boards/asks": Handler.board_ask_answer, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
          "/api/weather/set": Handler.weather_set, "/api/room": Handler.room_set,
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,

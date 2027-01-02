@@ -8,11 +8,19 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
-0.35: **A room that is open keeps itself up to date.** New notes, changes and people show up within a few
+0.36: **A room that is open keeps itself up to date.** New notes, changes and people show up within a few
 seconds while you look at the room, without closing the keyboard or losing your place or half-typed
 words. Someone who uses your invite is let in by itself while Rooms is open on this phone (about 15
 minutes otherwise), and on a friend's phone the room opens by itself once they are in. Nothing is asked
 of any Loyd while the app is in the background, apart from the sync every 15 minutes.
+0.35: **Add a Loyd lists them for you.** The page was an address box and a code box. Now it shows the
+Loyds it can find: yours, each added with one tap, then friends' and others', each with Ask. The Loyds
+the phone is already on do the looking (each asks the Tailscale on its own computer which machines are
+yours or shared with you), so there is nothing to type for a Loyd that is switched on. Asking sends
+your name and nothing else; its owner sees "asks to connect" on their phone, under People and codes,
+or in their window, and says yes or no. After a yes its rooms sit beside yours, and they can add you
+to rooms once you have compared codes. Typing an address is still there under Not listed, with a code
+box whose hint fits the screen.
 0.34: **See which kind of room you are in.** A strip at the top of every page of a room says
 "Private room, only you are in it" or "Shared room, you and Dexter", and stays put while the page
 scrolls. Private is your main colour with dots, shared is your second colour with stripes, so they

@@ -501,6 +501,134 @@ final class Locked {
             handOn(id);
             if (board(id).getInt("owner") != me() && key(board(id), board(id).getInt("epoch")) != null) s.remove("let_in");
         }
+        try {
+            s.put("asks", api("GET", "asks", null).getJSONArray("asks"));
+        } catch (Refused e) {
+            if (e.status == 401) throw e;
+            s.remove("asks");                               // I'm a guest here, or this Loyd is from before asks
+        }
+        save();
+    }
+
+    // ---- Loyds near this one, and asking to connect
+    /** A Loyd that a Loyd of mine can see on its owner's Tailscale (nearby.py there). */
+    static final class Near {
+        String address, name, owner = "";
+        boolean mine, here, asks, signin;
+    }
+
+    /**
+     * The Loyds this Loyd can see. Empty from a Loyd I'm a guest on, or one from before it could look.
+     * sees[0] is set when this Loyd could read its Tailscale at all.
+     */
+    List<Near> nearby(boolean fresh, boolean[] sees) throws Exception {
+        List<Near> out = new ArrayList<>();
+        JSONObject got;
+        try {
+            got = api("GET", "nearby" + (fresh ? "?fresh=1" : ""), null);
+        } catch (Refused e) {
+            if (e.status == 403 || e.status == 404) return out;
+            throw e;
+        }
+        if (got.optBoolean("tailscale") && sees != null) sees[0] = true;
+        JSONArray rows = got.optJSONArray("loyds");
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject r = rows.getJSONObject(i);
+            Near n = new Near();
+            n.address = r.optString("address");
+            n.name = r.optString("name");
+            n.owner = r.optString("owner");
+            n.mine = r.optBoolean("mine");
+            n.here = r.optBoolean("here");
+            n.asks = r.optBoolean("asks");
+            n.signin = r.optBoolean("signin");
+            if (n.address.startsWith("https://") && n.address.endsWith("/")) out.add(n);
+        }
+        return out;
+    }
+
+    /** Someone asking to be let on to this Loyd, as last heard in a sync. */
+    static final class Ask {
+        String id, name, login = "", label = "";
+    }
+
+    List<Ask> asking() throws JSONException {
+        List<Ask> out = new ArrayList<>();
+        JSONArray rows = s.optJSONArray("asks");
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject r = rows.getJSONObject(i);
+            Ask a = new Ask();
+            a.id = r.getString("id");
+            a.name = r.optString("name");
+            a.login = r.optString("login");
+            a.label = r.optString("label");
+            out.add(a);
+        }
+        return out;
+    }
+
+    /** Yes makes them a person here, to add to rooms once their code is checked. No tells their phone so. */
+    void answer(String ask, boolean let) throws Exception {
+        api("POST", "asks/" + ask, new JSONObject().put("let", let));
+        JSONArray rows = s.optJSONArray("asks"), left = new JSONArray();
+        for (int i = 0; rows != null && i < rows.length(); i++)
+            if (!rows.getJSONObject(i).getString("id").equals(ask)) left.put(rows.getJSONObject(i));
+        s.put("asks", left);
+        save();
+    }
+
+    private static JSONObject open(Http http, String server, String path, JSONObject body) throws Exception {
+        Reply r = http.call("POST", server + "ideas/api/" + path, null, body.toString());
+        JSONObject out;
+        try {
+            out = new JSONObject(r.body);
+        } catch (JSONException e) {
+            throw new Refused("Nothing like a Loyd answered there (" + r.status + ").", r.status);
+        }
+        if (r.status != 200) throw new Refused(out.optString("error", "refused (" + r.status + ")"), r.status);
+        return out;
+    }
+
+    /** What the asking phone shows instead of its secret: 64 hex characters; the Loyd keeps only their hash. */
+    static String askAuth(byte[] secret) { return Crypto.hex(secret); }
+
+    /**
+     * Asks a Loyd this phone has no way in to yet to let me on, by the name I go by. Nothing comes back but
+     * "asked": whoever runs that Loyd says yes or no. The secret stays on this phone and is the only thing
+     * that can pick the answer up.
+     */
+    static void ask(Http http, String server, String id, byte[] secret, String name, String label) throws Exception {
+        open(http, server, "ask", new JSONObject().put("id", id).put("digest", Crypto.sha256hex(askAuth(secret)))
+                .put("name", name).put("label", label));
+    }
+
+    /** Where my ask stands: "waiting", "in", "no", or "gone" when it ran out or that Loyd forgot it. */
+    static String askState(Http http, String server, String id, byte[] secret) throws Exception {
+        try {
+            return open(http, server, "ask/state", new JSONObject().put("id", id).put("auth", askAuth(secret))).optString("state");
+        } catch (Refused e) {
+            if (e.status == 404) return "gone";
+            throw e;
+        }
+    }
+
+    static void askDrop(Http http, String server, String id, byte[] secret) throws Exception {
+        try {
+            open(http, server, "ask/drop", new JSONObject().put("id", id).put("auth", askAuth(secret)));
+        } catch (Refused e) {
+            if (e.status != 404) throw e;
+        }
+    }
+
+    /** After a yes: trades the ask's secret for this phone's token there. */
+    void pairAsk(String server, String id, byte[] secret, String label) throws Exception {
+        if (!server.equals(server()) && s.has("server")) forget();
+        s.put("server", server);
+        s.remove("token");
+        JSONObject r = api("POST", "pair", new JSONObject().put("ask", id).put("auth", askAuth(secret)).put("label", label));
+        if (s.has("user") && s.getInt("user") != r.getInt("user")) forget();
+        s.put("server", server).put("token", r.getString("token"))
+                .put("user", r.getInt("user")).put("name", r.getString("name"));
         save();
     }
 

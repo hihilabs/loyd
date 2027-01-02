@@ -60,3 +60,7 @@ dialog.locked-dialog > * + * { margin-top: 10px; }
 .locked-help-said .who { color: var(--faint); font-size: 13px; }
 .locked-help-said .who strong { color: var(--pink); }
 .locked-help-said .said { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Someone asks to connect to this Loyd: set apart above the rooms, in the warning colour like the phone's notice. */
+.locked-asks { border-left: 4px solid var(--amber); padding: .2rem 0 .2rem .8rem; margin: 0 0 1rem; }
+.locked-asks h3 { margin: 0 0 .2rem; font-size: 1rem; }
