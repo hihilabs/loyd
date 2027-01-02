@@ -1,0 +1,170 @@
+{
+ "name": "server",
+ "description": "Looking after a Linux server: what it is, its services, system log errors, waiting updates, scheduled jobs, whether backups ran, certificates and Tailscale. Read-only apart from restarting a service, which asks first.",
+ "commands": [
+  {
+   "name": "about",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "timeout": 15,
+   "description": "What this machine is: system and version, kernel, how long it has been up, when it last started, who is logged in, and whether it is waiting for a restart.",
+   "run": "( . /etc/os-release 2>/dev/null; echo \"System: ${PRETTY_NAME:-$(uname -s)}$([ -r /etc/unraid-version ] && sed 's/version=/, Unraid /; s/\"//g' /etc/unraid-version)\" )\necho \"Name: $(hostname)   Kernel: $(uname -r)   Cores: $(nproc 2>/dev/null)\"\necho \"Up: $(uptime -p 2>/dev/null | sed 's/^up //')   since $(uptime -s 2>/dev/null)\"\necho \"Logged in: $(who 2>/dev/null | awk '{print $1}' | sort -u | paste -sd' ' -)\"\nif [ -e /var/run/reboot-required ]; then echo \"Restart: wanted$([ -r /var/run/reboot-required.pkgs ] && echo \" by $(sort -u /var/run/reboot-required.pkgs | paste -sd' ' - | cut -c1-200)\")\"\nelif command -v needs-restarting >/dev/null 2>&1; then needs-restarting -r >/dev/null 2>&1 && echo \"Restart: not needed\" || echo \"Restart: wanted (newer kernel or core libraries installed)\"\nelse echo \"Restart: nothing is asking for one\"; fi"
+  },
+  {
+   "name": "services",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "needs": [
+    "systemctl"
+   ],
+   "timeout": 30,
+   "description": "System services (systemd). With no name: the ones that failed or keep restarting. With a name: whether that service is running, since when, and its last log lines.",
+   "params": {
+    "unit": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9@][A-Za-z0-9@._:-]{0,127}$",
+     "required": false,
+     "description": "service name, e.g. nginx or backup.timer; leave out for what is broken"
+    },
+    "lines": {
+     "type": "integer",
+     "min": 0,
+     "max": 200,
+     "default": 20,
+     "description": "log lines to show for a named service"
+    }
+   },
+   "run": "unit={unit}\nif [ -z \"$unit\" ]; then\n  n=$(systemctl --failed --no-legend --plain 2>/dev/null | grep -c .)\n  echo \"Failed: $n\"; systemctl --failed --no-legend --plain --no-pager 2>/dev/null | awk '{print \"  \" $1 \"  \" $4}'\n  r=$(systemctl list-units --type=service --state=activating,auto-restart --no-legend --plain --no-pager 2>/dev/null)\n  [ -n \"$r\" ] && { echo \"Starting over and over:\"; echo \"$r\" | awk '{print \"  \" $1 \"  \" $3 \"/\" $4}'; }\n  echo \"Running: $(systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null | grep -c .) services\"\nelse\n  systemctl show \"$unit\" --no-pager -p Id -p Description -p LoadState -p ActiveState -p SubState -p UnitFileState -p ActiveEnterTimestamp -p NRestarts -p MemoryCurrent 2>&1 | sed 's/^/  /'\n  echo \"Last lines:\"; journalctl -u \"$unit\" -n {lines} --no-pager -o short 2>&1 | tail -n {lines}\nfi"
+  },
+  {
+   "name": "errors",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "timeout": 30,
+   "description": "Errors in this machine's system log over the last hours (the journal, or syslog where there is none), newest last, repeats counted.",
+   "params": {
+    "hours": {
+     "type": "integer",
+     "min": 1,
+     "max": 168,
+     "default": 24,
+     "description": "how far back to look"
+    },
+    "lines": {
+     "type": "integer",
+     "min": 1,
+     "max": 200,
+     "default": 40,
+     "description": "how many lines at most"
+    }
+   },
+   "run": "if command -v journalctl >/dev/null 2>&1; then\n  journalctl -p err --since \"-{hours}h\" --no-pager -o short 2>/dev/null | grep -v '^-- ' | sed -E 's/^([A-Z][a-z]{2} +[0-9]+ [0-9:]{5})[0-9:]* [^ ]+ /\\1 /' > /tmp/.loyd-errors-$$\n  echo \"$(grep -c . /tmp/.loyd-errors-$$) error lines in {hours} hours. Most repeated:\"\n  sed -E 's/^[A-Z][a-z]{2} +[0-9]+ [0-9:]{5} //; s/\\[[0-9]+\\]//' /tmp/.loyd-errors-$$ | sort | uniq -c | sort -rn | head -5 | cut -c1-220\n  echo \"Newest:\"; tail -n {lines} /tmp/.loyd-errors-$$ | cut -c1-260; rm -f /tmp/.loyd-errors-$$\nelse\n  for f in /var/log/syslog /var/log/messages; do [ -r \"$f\" ] && { echo \"From $f (no time window: the last matching lines):\"; grep -iE 'error|fail|critical|panic|out of memory' \"$f\" | tail -n {lines} | cut -c1-260; exit 0; }; done\n  echo \"No system log found here.\"\nfi"
+  },
+  {
+   "name": "updates",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "timeout": 120,
+   "description": "Software updates waiting on this machine (apt or dnf), how many are security fixes, and whether a restart is wanted. Looks only; installs nothing.",
+   "run": "if command -v apt-get >/dev/null 2>&1; then\n  list=$(apt list --upgradable 2>/dev/null | grep -v '^Listing')\n  echo \"Waiting: $(printf '%s' \"$list\" | grep -c .) updates, $(printf '%s' \"$list\" | grep -c -i security) of them security. Package lists last refreshed: $(r=$(stat -c %y /var/lib/apt/periodic/update-success-stamp 2>/dev/null | cut -c1-16); echo \"${r:-unknown}\").\"\n  printf '%s\\n' \"$list\" | head -40 | awk -F'[/ ]' 'NF {print \"  \" $1 \"  \" $3}'\nelif command -v dnf >/dev/null 2>&1; then\n  list=$(dnf -q check-update 2>/dev/null | awk 'NF==3'); echo \"Waiting: $(printf '%s' \"$list\" | grep -c .) updates.\"\n  printf '%s\\n' \"$list\" | head -40 | awk '{print \"  \" $1 \"  \" $2}'\n  dnf -q updateinfo list --security 2>/dev/null | grep -c . | sed 's/^/Security fixes among them: /'\nelif [ -r /etc/unraid-version ]; then echo \"Unraid $(sed 's/version=//; s/\"//g' /etc/unraid-version): updates come through its own web page (Tools, Update OS), not a package manager.\"\nelse echo \"No apt or dnf here, so nothing to list.\"; fi\n[ -e /var/run/reboot-required ] && echo \"A restart is wanted.\" || true"
+  },
+  {
+   "name": "cron",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "timeout": 20,
+   "description": "What runs on a schedule on this machine: this login's crontab, the system cron folders, and systemd timers with when each last ran and runs next. Anything that looks like a key or password is hidden.",
+   "run": "hide() { sed -E 's/(([A-Za-z_]*(TOKEN|KEY|SECRET|PASSW|PASSWORD|CREDENTIAL)[A-Za-z_]*)[=: ]+)[^ ]+/\\1[hidden]/Ig; s#(://[^:/ ]+:)[^@ ]+@#\\1[hidden]@#g'; }\necho \"Crontab of $(id -un):\"; c=$(crontab -l 2>/dev/null | grep -vE '^\\s*(#|$)'); [ -n \"$c\" ] && printf '%s\\n' \"$c\" | hide | cut -c1-240 | sed 's/^/  /' || echo \"  (none)\"\nfor d in /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly; do [ -d \"$d\" ] && echo \"$d: $(ls \"$d\" 2>/dev/null | grep -v '^\\.' | paste -sd' ' - | cut -c1-300)\"; done\nif command -v systemctl >/dev/null 2>&1; then echo \"Timers (next run, last run, what):\"; systemctl list-timers --all --no-pager --no-legend 2>/dev/null | head -40 | sed 's/^/  /' | cut -c1-200; fi"
+  },
+  {
+   "name": "last_written",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "find"
+   ],
+   "timeout": 90,
+   "description": "When a folder was last written to: its newest files with their age and size. Use it to check that a backup or a scheduled job really ran.",
+   "params": {
+    "path": {
+     "type": "string",
+     "pattern": "^/[A-Za-z0-9._/-]*$",
+     "description": "absolute folder, e.g. /mnt/backups/db"
+    },
+    "count": {
+     "type": "integer",
+     "min": 1,
+     "max": 30,
+     "default": 5,
+     "description": "how many of the newest files to show"
+    }
+   },
+   "run": "p={path}; [ -d \"$p\" ] || { echo \"No such folder: $p\"; exit 1; }\nfind \"$p\" -xdev -maxdepth 4 -type f -printf '%T@\\t%TY-%Tm-%Td %TH:%TM\\t%s\\t%p\\n' 2>/dev/null | sort -rn | head -n {count} > /tmp/.loyd-last-$$\n[ -s /tmp/.loyd-last-$$ ] || { echo \"No files under $p (looked 4 folders deep).\"; rm -f /tmp/.loyd-last-$$; exit 0; }\nawk -F'\\t' -v now=\"$(date +%s)\" 'NR==1 {h=(now-$1)/3600; if (h<48) printf \"Newest file is %.1f hours old.\\n\", h; else printf \"Newest file is %.0f days old.\\n\", h/24} {s=$3; u=\"B\"; if (s>=1073741824) {s/=1073741824; u=\"GB\"} else if (s>=1048576) {s/=1048576; u=\"MB\"} else if (s>=1024) {s/=1024; u=\"KB\"}; printf \"  %s  %.1f %s  %s\\n\", $2, s, u, $4}' /tmp/.loyd-last-$$; rm -f /tmp/.loyd-last-$$"
+  },
+  {
+   "name": "certs",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "needs": [
+    "openssl"
+   ],
+   "timeout": 30,
+   "description": "The web certificates kept on this machine (Let's Encrypt, or a folder you name) and how many days each has left, soonest first.",
+   "params": {
+    "path": {
+     "type": "string",
+     "pattern": "^/[A-Za-z0-9._/-]*$",
+     "required": false,
+     "description": "a folder of .pem or .crt files; leave out for Let's Encrypt's own"
+    }
+   },
+   "run": "p={path}; if [ -n \"$p\" ]; then files=$(find \"$p\" -maxdepth 3 \\( -name '*.pem' -o -name '*.crt' -o -name '*.cer' \\) 2>/dev/null | grep -viE 'privkey|\\.key' | head -200); else files=$(ls /etc/letsencrypt/live/*/cert.pem 2>/dev/null); fi\n[ -n \"$files\" ] || { echo \"No certificates found ${p:+under $p}${p:-in /etc/letsencrypt/live}.\"; exit 0; }\nnow=$(date +%s); for f in $files; do\n  end=$(openssl x509 -in \"$f\" -noout -enddate 2>/dev/null | cut -d= -f2); [ -n \"$end\" ] || continue\n  cn=$(openssl x509 -in \"$f\" -noout -subject 2>/dev/null | sed -E 's/.*CN ?= ?//; s/,.*//')\n  d=$(( ( $(date -d \"$end\" +%s 2>/dev/null || echo \"$now\") - now ) / 86400 ))\n  printf '%s\\t%s\\t%s\\t%s\\n' \"$d\" \"$cn\" \"$(date -d \"$end\" +%Y-%m-%d 2>/dev/null)\" \"$f\"\ndone | sort -n | awk -F'\\t' '{printf \"  %s days left  %s  ends %s  %s%s\\n\", $1, $2, $3, $4, ($1<0 ? \"  EXPIRED\" : ($1<15 ? \"  SOON\" : \"\"))}'"
+  },
+  {
+   "name": "tailscale",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "needs": [
+    "tailscale"
+   ],
+   "timeout": 20,
+   "description": "This machine's Tailscale: its own name and address, which of our devices are reachable right now, and what it serves or shares to them.",
+   "run": "tailscale status 2>&1 | head -60 | cut -c1-160\necho \"Serving:\"; s=$(tailscale serve status 2>&1 | head -20); printf '%s\\n' \"${s:-  (nothing)}\" | sed 's/^/  /'"
+  },
+  {
+   "name": "restart_service",
+   "mode": "write",
+   "verified": false,
+   "host": true,
+   "needs": [
+    "systemctl"
+   ],
+   "timeout": 90,
+   "description": "Restart or reload one system service (systemd), then say whether it came back.",
+   "params": {
+    "unit": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9@][A-Za-z0-9@._:-]{0,127}$",
+     "description": "service name, e.g. nginx"
+    },
+    "how": {
+     "type": "enum",
+     "values": [
+      "restart",
+      "reload"
+     ],
+     "default": "restart",
+     "description": "reload keeps connections where the service supports it"
+    }
+   },
+   "run": "systemctl {how} {unit} 2>&1; sleep 2; echo \"{unit}: $(systemctl is-active {unit} 2>&1) since $(systemctl show {unit} -p ActiveEnterTimestamp --value 2>/dev/null)\""
+  }
+ ]
+}

@@ -1,0 +1,294 @@
+{
+ "name": "forge",
+ "description": "Our own git host (Forgejo): repositories, pull requests, test results, commits and release tags; merging, tagging and the outside sync ask first. Needs forge.conf where Loyd acts (kb/forge-kit.md).",
+ "commands": [
+  {
+   "name": "repos",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "curl",
+    "python3"
+   ],
+   "timeout": 60,
+   "description": "The repositories on our Forge (Forgejo), newest activity first, with how many pull requests are open in each.",
+   "params": {
+    "count": {
+     "type": "integer",
+     "min": 1,
+     "max": 50,
+     "default": 30,
+     "description": "how many to list"
+    }
+   },
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\napi \"$url/api/v1/repos/search?limit={count}&sort=updated&order=desc\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\n\nrows = d.get(\"data\") or []\nif not rows: print(\"No repositories (or this token sees none).\")\nfor r in rows:\n    print(\"%s  branch %s  open pull requests %s  updated %s%s\" % (r.get(\"full_name\"), r.get(\"default_branch\"), r.get(\"open_pr_counter\", 0), (r.get(\"updated_at\") or \"\")[:10], \"  (mirror)\" if r.get(\"mirror\") else \"\"))'"
+  },
+  {
+   "name": "pulls",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "curl",
+    "python3"
+   ],
+   "timeout": 90,
+   "description": "Pull requests in a repository on our Forge: number, title, branches, whether each can merge, and whether its tests passed. Start here for 'what is waiting to merge?'.",
+   "params": {
+    "repo": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+     "required": false,
+     "description": "owner/name, e.g. acme/app; leave out for the default repository in forge.conf"
+    },
+    "state": {
+     "type": "enum",
+     "values": [
+      "open",
+      "closed",
+      "all"
+     ],
+     "default": "open",
+     "description": "which ones"
+    },
+    "count": {
+     "type": "integer",
+     "min": 1,
+     "max": 20,
+     "default": 15,
+     "description": "how many, newest first"
+    }
+   },
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\nrepo={repo}; [ -n \"$repo\" ] || repo=$(get repo)\n[ -n \"$repo\" ] || { echo \"Say which repository (owner/name), or put repo= in forge.conf.\"; exit 2; }\nbase=\"$url/api/v1/repos/$repo\"\napi \"$base/pulls?state={state}&limit={count}&sort=recentupdate\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\n\nif not d: print(\"-\\t-\\tNo pull requests.\")\nfor p in d:\n    h, b = p.get(\"head\") or {}, p.get(\"base\") or {}\n    can = \"merged\" if p.get(\"merged\") else (\"closed\" if p.get(\"state\") == \"closed\" else (\"can merge\" if p.get(\"mergeable\") else \"CONFLICTS\"))\n    print(\"%s\\t%s\\t#%s  %s  [%s -> %s]  %s  by %s  updated %s\" % (\"open\" if p.get(\"state\") == \"open\" else \"-\", h.get(\"sha\") or \"-\", p.get(\"number\"), (p.get(\"title\") or \"\").replace(\"\\t\", \" \")[:90], h.get(\"ref\"), b.get(\"ref\"), can, (p.get(\"user\") or {}).get(\"login\"), (p.get(\"updated_at\") or \"\")[:16]))' | while IFS=$(printf '\\t') read -r st sha line; do\n  if [ \"$st\" = open ] && [ \"$sha\" != - ]; then t=$(api \"$base/commits/$sha/status\" 2>/dev/null | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\nW = {\"success\": \"passed\", \"pending\": \"running\", \"failure\": \"FAILED\", \"error\": \"FAILED\", \"warning\": \"passed with warnings\"}\ns = d.get(\"state\") or \"\"\nprint(W.get(s, s) if (d.get(\"statuses\") or []) else \"none\")' 2>/dev/null); echo \"$line  tests: ${t:-unknown}\"\n  elif [ -n \"$line\" ]; then echo \"$line\"; else echo \"$st\"; fi\ndone"
+  },
+  {
+   "name": "pull",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "curl",
+    "python3"
+   ],
+   "timeout": 60,
+   "description": "One pull request in full: what it says, its branches, whether it can merge, each test result, and the files it changes with lines added and removed.",
+   "params": {
+    "repo": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+     "required": false,
+     "description": "owner/name, e.g. acme/app; leave out for the default repository in forge.conf"
+    },
+    "number": {
+     "type": "integer",
+     "min": 1,
+     "max": 999999,
+     "description": "the pull request's number"
+    }
+   },
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\nrepo={repo}; [ -n \"$repo\" ] || repo=$(get repo)\n[ -n \"$repo\" ] || { echo \"Say which repository (owner/name), or put repo= in forge.conf.\"; exit 2; }\nbase=\"$url/api/v1/repos/$repo\"\npr=$(api \"$base/pulls/{number}\") || exit 1\nprintf '%s' \"$pr\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\n\nh, b = d.get(\"head\") or {}, d.get(\"base\") or {}\ncan = \"merged\" if d.get(\"merged\") else (\"closed\" if d.get(\"state\") == \"closed\" else (\"can merge\" if d.get(\"mergeable\") else \"CONFLICTS with \" + str(b.get(\"ref\"))))\nprint(\"#%s %s\\n%s -> %s  %s  by %s\\n+%s -%s in %s files  updated %s\" % (d.get(\"number\"), d.get(\"title\"), h.get(\"ref\"), b.get(\"ref\"), can, (d.get(\"user\") or {}).get(\"login\"), d.get(\"additions\", \"?\"), d.get(\"deletions\", \"?\"), d.get(\"changed_files\", \"?\"), (d.get(\"updated_at\") or \"\")[:16]))\nbody = (d.get(\"body\") or \"\").strip()\nif body: print(\"\\n%s%s\\n\" % (body[:1200], \" ...\" if len(body) > 1200 else \"\"))' || exit 1\nsha=$(printf '%s' \"$pr\" | python3 -c 'import sys, json\nprint((json.load(sys.stdin).get(\"head\") or {}).get(\"sha\") or \"\")')\n[ -n \"$sha\" ] && api \"$base/commits/$sha/status\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\nW = {\"success\": \"passed\", \"pending\": \"running\", \"failure\": \"FAILED\", \"error\": \"FAILED\", \"warning\": \"passed with warnings\"}\nrows = d.get(\"statuses\") or []\ns = d.get(\"state\") or \"\"\nprint(\"Tests: %s\" % (W.get(s, s) if rows else \"none have run\"))\nfor r in rows:\n    print(\"  %s  %s%s\" % (W.get(r.get(\"status\"), r.get(\"status\")), r.get(\"context\"), (\"  \" + r[\"description\"]) if r.get(\"description\") else \"\"))'\necho \"Files:\"\napi \"$base/pulls/{number}/files?limit=60\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\n\nfor f in d:\n    print(\"  +%s -%s  %s%s\" % (f.get(\"additions\", 0), f.get(\"deletions\", 0), f.get(\"filename\"), \"  (%s)\" % f[\"status\"] if f.get(\"status\") not in (None, \"changed\", \"modified\") else \"\"))'"
+  },
+  {
+   "name": "checks",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "curl",
+    "python3"
+   ],
+   "timeout": 60,
+   "description": "Test results on our Forge for a branch, a tag or a commit: passed, running or failed, one line per test job.",
+   "params": {
+    "repo": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+     "required": false,
+     "description": "owner/name, e.g. acme/app; leave out for the default repository in forge.conf"
+    },
+    "ref": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$",
+     "required": false,
+     "description": "branch, tag or commit id; leave out for the main branch"
+    }
+   },
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\nrepo={repo}; [ -n \"$repo\" ] || repo=$(get repo)\n[ -n \"$repo\" ] || { echo \"Say which repository (owner/name), or put repo= in forge.conf.\"; exit 2; }\nbase=\"$url/api/v1/repos/$repo\"\nref={ref}; [ -n \"$ref\" ] || ref=$(api \"$base\" | python3 -c 'import sys, json\nprint(json.load(sys.stdin).get(\"default_branch\") or \"main\")')\necho \"$repo at $ref\"\napi \"$base/commits/$ref/status\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\nW = {\"success\": \"passed\", \"pending\": \"running\", \"failure\": \"FAILED\", \"error\": \"FAILED\", \"warning\": \"passed with warnings\"}\nrows = d.get(\"statuses\") or []\ns = d.get(\"state\") or \"\"\nprint(\"Tests: %s\" % (W.get(s, s) if rows else \"none have run\"))\nfor r in rows:\n    print(\"  %s  %s%s\" % (W.get(r.get(\"status\"), r.get(\"status\")), r.get(\"context\"), (\"  \" + r[\"description\"]) if r.get(\"description\") else \"\"))'"
+  },
+  {
+   "name": "commits",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "curl",
+    "python3"
+   ],
+   "timeout": 60,
+   "description": "The newest commits on a branch of a repository on our Forge: id, date, who, first line.",
+   "params": {
+    "repo": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+     "required": false,
+     "description": "owner/name, e.g. acme/app; leave out for the default repository in forge.conf"
+    },
+    "branch": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$",
+     "required": false,
+     "description": "branch name; leave out for the main branch"
+    },
+    "count": {
+     "type": "integer",
+     "min": 1,
+     "max": 30,
+     "default": 10,
+     "description": "how many"
+    }
+   },
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\nrepo={repo}; [ -n \"$repo\" ] || repo=$(get repo)\n[ -n \"$repo\" ] || { echo \"Say which repository (owner/name), or put repo= in forge.conf.\"; exit 2; }\nbase=\"$url/api/v1/repos/$repo\"\nbr={branch}\napi \"$base/commits?limit={count}&stat=false&verification=false&files=false${br:+&sha=$br}\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\n\nfor c in d:\n    k = c.get(\"commit\") or {}\n    print(\"%s  %s  %s  %s\" % ((c.get(\"sha\") or \"\")[:8], ((k.get(\"author\") or {}).get(\"date\") or \"\")[:16], (k.get(\"author\") or {}).get(\"name\"), (k.get(\"message\") or \"\").split(\"\\n\")[0][:100]))'"
+  },
+  {
+   "name": "tags",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "curl",
+    "python3"
+   ],
+   "timeout": 60,
+   "description": "The newest release tags of a repository on our Forge, with the commit each one points at.",
+   "params": {
+    "repo": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+     "required": false,
+     "description": "owner/name, e.g. acme/app; leave out for the default repository in forge.conf"
+    },
+    "count": {
+     "type": "integer",
+     "min": 1,
+     "max": 30,
+     "default": 10,
+     "description": "how many"
+    }
+   },
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\nrepo={repo}; [ -n \"$repo\" ] || repo=$(get repo)\n[ -n \"$repo\" ] || { echo \"Say which repository (owner/name), or put repo= in forge.conf.\"; exit 2; }\nbase=\"$url/api/v1/repos/$repo\"\napi \"$base/tags?limit={count}\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\n\nif not d: print(\"No tags.\")\nfor t in d:\n    print(\"%s  %s  %s\" % (t.get(\"name\"), ((t.get(\"commit\") or {}).get(\"sha\") or \"\")[:8], (t.get(\"message\") or \"\").split(\"\\n\")[0][:80]))'"
+  },
+  {
+   "name": "runs",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "curl",
+    "python3"
+   ],
+   "timeout": 60,
+   "description": "What the Forge test runner is doing: the latest test runs of a repository, each with its state (running, waiting, passed, failed) and branch.",
+   "params": {
+    "repo": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+     "required": false,
+     "description": "owner/name, e.g. acme/app; leave out for the default repository in forge.conf"
+    },
+    "count": {
+     "type": "integer",
+     "min": 1,
+     "max": 50,
+     "default": 15,
+     "description": "how many, newest first"
+    }
+   },
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\nrepo={repo}; [ -n \"$repo\" ] || repo=$(get repo)\n[ -n \"$repo\" ] || { echo \"Say which repository (owner/name), or put repo= in forge.conf.\"; exit 2; }\nbase=\"$url/api/v1/repos/$repo\"\napi \"$base/actions/tasks?limit={count}\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\n\nrows = d.get(\"workflow_runs\") or []\nif not rows: print(\"No test runs (Actions may be off for this repository).\")\nfor t in rows:\n    print(\"%s  %s  %s  %s  %s\" % (t.get(\"status\"), t.get(\"head_branch\"), t.get(\"name\"), (t.get(\"head_sha\") or \"\")[:8], (t.get(\"run_started_at\") or t.get(\"created_at\") or \"\")[:16]))'"
+  },
+  {
+   "name": "merge",
+   "mode": "write",
+   "verified": false,
+   "needs": [
+    "curl",
+    "python3"
+   ],
+   "timeout": 90,
+   "description": "Merge a pull request on our Forge. Refuses when it has conflicts, when its tests failed or are still running, or when it changed since it was last looked at.",
+   "params": {
+    "repo": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+     "required": false,
+     "description": "owner/name, e.g. acme/app; leave out for the default repository in forge.conf"
+    },
+    "number": {
+     "type": "integer",
+     "min": 1,
+     "max": 999999,
+     "description": "the pull request's number"
+    },
+    "style": {
+     "type": "enum",
+     "values": [
+      "merge",
+      "squash",
+      "rebase"
+     ],
+     "default": "merge",
+     "description": "how to merge"
+    },
+    "untested": {
+     "type": "enum",
+     "values": [
+      "no",
+      "yes"
+     ],
+     "default": "no",
+     "description": "yes merges a pull request that has no test results at all; never one whose tests failed or are running"
+    }
+   },
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\nrepo={repo}; [ -n \"$repo\" ] || repo=$(get repo)\n[ -n \"$repo\" ] || { echo \"Say which repository (owner/name), or put repo= in forge.conf.\"; exit 2; }\nbase=\"$url/api/v1/repos/$repo\"\npr=$(api \"$base/pulls/{number}\") || exit 1\nset -- $(printf '%s' \"$pr\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\n\nh = d.get(\"head\") or {}\nprint(\"PR %s %s %s %s\" % (d.get(\"state\") or \"-\", \"yes\" if d.get(\"merged\") else \"no\", \"yes\" if d.get(\"mergeable\") else \"no\", h.get(\"sha\") or \"-\"))')\n[ \"$1\" = PR ] && [ \"$#\" = 5 ] || { echo \"$*\"; exit 1; }\nsha=$5\n[ \"$3\" = no ] || { echo \"Pull request {number} is already merged.\"; exit 1; }\n[ \"$2\" = open ] || { echo \"Pull request {number} is closed.\"; exit 1; }\n[ \"$4\" = yes ] || { echo \"Not merged: pull request {number} has conflicts with its base branch.\"; exit 1; }\nt=$(api \"$base/commits/$sha/status\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\nW = {\"success\": \"passed\", \"pending\": \"running\", \"failure\": \"FAILED\", \"error\": \"FAILED\", \"warning\": \"passed with warnings\"}\ns = d.get(\"state\") or \"\"\nprint(W.get(s, s) if (d.get(\"statuses\") or []) else \"none\")')\ncase \"$t\" in passed|\"passed with warnings\") ;; none) [ {untested} = yes ] || { echo \"Not merged: no tests have run on pull request {number}. Pass untested=yes only if this repository has no tests.\"; exit 1; };; *) echo \"Not merged: tests on pull request {number} are $t.\"; exit 1;; esac\nbody=$(python3 -c 'import sys, json\nprint(json.dumps({\"Do\": sys.argv[1], \"head_commit_id\": sys.argv[2]}))' {style} \"$sha\")\ncode=$(api -o /tmp/.loyd-forge-merge-$$ -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d \"$body\" \"$base/pulls/{number}/merge\")\nif [ \"$code\" = 200 ]; then rm -f /tmp/.loyd-forge-merge-$$; api \"$base/pulls/{number}\" | python3 -c 'import sys, json\ntry:\n    d = json.load(sys.stdin)\nexcept Exception:\n    print(\"Forge did not answer (wrong address, or it is down).\"); sys.exit(1)\nif isinstance(d, dict) and d.get(\"message\") and len(d) <= 3 and \"url\" in d:\n    print(\"Forge said: %s\" % d[\"message\"]); sys.exit(1)\n\nprint(\"Merged pull request #%s into %s as %s.\" % (d.get(\"number\"), (d.get(\"base\") or {}).get(\"ref\"), (d.get(\"merge_commit_sha\") or \"?\")[:8]))'\nelse echo \"Not merged (Forge answered $code): $(head -c 300 /tmp/.loyd-forge-merge-$$ 2>/dev/null)\"; rm -f /tmp/.loyd-forge-merge-$$; exit 1; fi"
+  },
+  {
+   "name": "tag",
+   "mode": "write",
+   "verified": false,
+   "needs": [
+    "curl",
+    "python3"
+   ],
+   "timeout": 60,
+   "description": "Make a release tag on our Forge, by default on the newest commit of the main branch. Installs that follow releases pick it up.",
+   "params": {
+    "repo": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+     "required": false,
+     "description": "owner/name, e.g. acme/app; leave out for the default repository in forge.conf"
+    },
+    "tag": {
+     "type": "string",
+     "pattern": "^v?[0-9]{1,4}(\\.[0-9]{1,4}){1,3}(-[A-Za-z0-9.]{1,20})?$",
+     "description": "the tag, e.g. v0.1.19"
+    },
+    "target": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$",
+     "required": false,
+     "description": "branch or commit id to tag; leave out for the newest commit on the main branch"
+    },
+    "message": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9 .,:;_()/#+-]{0,200}$",
+     "required": false,
+     "description": "one line saying what the release is"
+    }
+   },
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\nrepo={repo}; [ -n \"$repo\" ] || repo=$(get repo)\n[ -n \"$repo\" ] || { echo \"Say which repository (owner/name), or put repo= in forge.conf.\"; exit 2; }\nbase=\"$url/api/v1/repos/$repo\"\ntag={tag}; target={target}; msg={message}\n[ -n \"$target\" ] || target=$(api \"$base\" | python3 -c 'import sys, json\nprint(json.load(sys.stdin).get(\"default_branch\") or \"\")')\nsha=$(api \"$base/commits?limit=1&stat=false&verification=false&files=false&sha=$target\" | python3 -c 'import sys, json\nd = json.load(sys.stdin)\nprint(d[0][\"sha\"] if isinstance(d, list) and d else \"\")' 2>/dev/null)\n[ -n \"$sha\" ] || { echo \"Not tagged: no commit found at $target in $repo.\"; exit 1; }\nbody=$(python3 -c 'import sys, json\nprint(json.dumps({\"tag_name\": sys.argv[1], \"target\": sys.argv[2], \"message\": sys.argv[3] or sys.argv[1]}))' \"$tag\" \"$sha\" \"$msg\")\ncode=$(api -o /tmp/.loyd-forge-tag-$$ -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d \"$body\" \"$base/tags\")\nout=$(head -c 300 /tmp/.loyd-forge-tag-$$ 2>/dev/null); rm -f /tmp/.loyd-forge-tag-$$\ncase \"$code\" in 200|201) echo \"Tagged $repo $tag at $(printf '%s' \"$sha\" | cut -c1-8).\";; 409) echo \"Not tagged: $tag already exists in $repo.\"; exit 1;; *) echo \"Not tagged (Forge answered $code): $out\"; exit 1;; esac"
+  },
+  {
+   "name": "sync",
+   "mode": "write",
+   "verified": false,
+   "needs": [],
+   "timeout": 300,
+   "description": "Run the two-way copy between our Forge and the outside host (for example GitHub) now, instead of waiting for its timer. Runs the sync= line of forge.conf.",
+   "run": "conf=\"\"; for f in \"$LOYD_FORGE_CONF\" /boot/config/loyd/forge.conf \"$HOME/.config/loyd/forge.conf\" /etc/loyd/forge.conf; do if [ -n \"$f\" ] && [ -r \"$f\" ]; then conf=$f; break; fi; done\n[ -n \"$conf\" ] || { echo \"Forge is not set up where Loyd acts. Make forge.conf there with url= and token_file= (kb/forge-kit.md).\"; exit 2; }\nget() { sed -n \"s/^$1=//p\" \"$conf\" | head -1; }\nurl=$(get url); url=${url%/}; tf=$(get token_file); rs=$(get resolve)\n[ -n \"$url\" ] && [ -r \"$tf\" ] || { echo \"forge.conf needs url= and a token_file= that can be read.\"; exit 2; }\napi() { printf 'header = \"Authorization: token %s\"\\n' \"$(tr -d '\\r\\n' < \"$tf\")\" | curl -sS -m 20 -K - ${rs:+--resolve \"$rs\"} -H 'Accept: application/json' \"$@\"; }\nline=$(get sync)\n[ -n \"$line\" ] || { echo \"No sync is set up: forge.conf has no sync= line.\"; exit 2; }\nbash -c \"$line\" 2>&1 | tail -n 40"
+  }
+ ]
+}

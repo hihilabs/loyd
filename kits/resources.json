@@ -1,0 +1,143 @@
+{
+ "name": "resources",
+ "description": "What a machine's resources are doing: the heaviest programs and containers, which program is on which graphics card, drive health, temperatures, the storage array, what fills a disk, and whether the box is struggling. Read-only.",
+ "commands": [
+  {
+   "name": "top",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "needs": [
+    "ps"
+   ],
+   "timeout": 20,
+   "description": "What is using this machine right now: the programs taking the most processor or the most memory, with how long each has run. Go here for 'why is it slow?' or 'what is eating the RAM?'.",
+   "params": {
+    "by": {
+     "type": "enum",
+     "values": [
+      "cpu",
+      "memory"
+     ],
+     "default": "cpu",
+     "description": "sort by processor use or by memory"
+    },
+    "count": {
+     "type": "integer",
+     "min": 1,
+     "max": 30,
+     "default": 10,
+     "description": "how many programs"
+    }
+   },
+   "run": "echo \"Load $(cut -d' ' -f1-3 /proc/loadavg) on $(nproc) cores. Memory: $(free -m | awk '/^Mem:/ {printf \"%d of %d MiB used, %d available\", $3, $2, $7}').\"\ncase {by} in memory) k=-rss;; *) k=-pcpu;; esac\nps -eo pid,user:12,pcpu,pmem,rss,etime,comm --sort=$k 2>/dev/null | awk 'NR==1 {printf \"%7s %-12s %5s %5s %9s %12s  %s\\n\", \"PID\", \"USER\", \"CPU%\", \"MEM%\", \"MiB\", \"RUNNING\", \"PROGRAM\"; next} $5>0 {printf \"%7s %-12s %5s %5s %9.0f %12s  %s\\n\", $1, $2, $3, $4, $5/1024, $6, $7}' | head -n $(( {count} + 1 ))"
+  },
+  {
+   "name": "containers",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "docker"
+   ],
+   "timeout": 45,
+   "description": "What each running container is using right now: processor, memory, network and disk traffic, heaviest first.",
+   "params": {
+    "by": {
+     "type": "enum",
+     "values": [
+      "cpu",
+      "memory"
+     ],
+     "default": "cpu",
+     "description": "sort by processor use or by memory"
+    }
+   },
+   "run": "case {by} in memory) k=4;; *) k=2;; esac\nout=$(docker stats --no-stream --format '{{.Name}}\\t{{.CPUPerc}}\\t{{.MemUsage}}\\t{{.MemPerc}}\\t{{.NetIO}}\\t{{.BlockIO}}' 2>&1) || { echo \"Docker did not answer: $(printf '%s' \"$out\" | head -2)\"; exit 1; }\n[ -n \"$out\" ] || { echo \"No containers are running.\"; exit 0; }\nprintf '%s\\n' \"$out\" | sort -t\"$(printf '\\t')\" -k\"$k\" -rn | awk -F'\\t' 'BEGIN {printf \"%-32s %8s %24s %7s %20s %20s\\n\", \"CONTAINER\", \"CPU\", \"MEMORY\", \"MEM%\", \"NETWORK in/out\", \"DISK read/write\"} {printf \"%-32s %8s %24s %7s %20s %20s\\n\", substr($1,1,32), $2, $3, $4, $5, $6}'"
+  },
+  {
+   "name": "gpu_users",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "needs": [
+    "nvidia-smi"
+   ],
+   "timeout": 30,
+   "description": "Which program is on which graphics card: per card its memory and load, then each program holding memory on it, with its container's name when it runs in one.",
+   "run": "nvidia-smi --query-gpu=index,uuid,name,memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader,nounits 2>&1 > /tmp/.loyd-gpu-$$ || { cat /tmp/.loyd-gpu-$$; rm -f /tmp/.loyd-gpu-$$; exit 1; }\napps=$(nvidia-smi --query-compute-apps=gpu_uuid,pid,used_memory,process_name --format=csv,noheader,nounits 2>/dev/null)\nnames=$(command -v docker >/dev/null 2>&1 && docker ps --no-trunc --format '{{.ID}} {{.Names}}' 2>/dev/null)\nwhile IFS=, read -r idx uuid name used total util temp; do\n  uuid=$(echo $uuid); echo \"GPU $(echo $idx): $(echo $name)  $(echo $used) of $(echo $total) MiB  load $(echo $util)%  $(echo $temp) C\"\n  found=0; while IFS=, read -r au pid mem pname; do\n    [ \"$(echo $au)\" = \"$uuid\" ] || continue; found=1; pid=$(echo $pid)\n    cid=$(grep -oE '[0-9a-f]{64}' /proc/$pid/cgroup 2>/dev/null | head -1); cn=\"\"; [ -n \"$cid\" ] && cn=$(printf '%s\\n' \"$names\" | awk -v c=\"$cid\" '$1==c {print $2}')\n    echo \"    $(echo $mem) MiB  $(basename \"$(echo $pname)\")  pid $pid${cn:+  container $cn}\"\n  done <<EOF2\n$apps\nEOF2\n  [ \"$found\" = 1 ] || echo \"    (no program is holding memory on it)\"\ndone < /tmp/.loyd-gpu-$$; rm -f /tmp/.loyd-gpu-$$"
+  },
+  {
+   "name": "disks",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "needs": [
+    "lsblk"
+   ],
+   "timeout": 90,
+   "description": "The drives in this machine and their health: size, model, the drive's own verdict (SMART), temperature, hours of use and bad sectors. Sleeping drives are left asleep.",
+   "run": "command -v smartctl >/dev/null 2>&1 || { lsblk -d -n -o NAME,SIZE,TYPE,TRAN,MODEL 2>/dev/null | awk '$3==\"disk\" && $2!=\"0B\"'; echo \"smartctl is not installed here, so no health readings.\"; exit 0; }\nlsblk -d -n -o NAME,SIZE,ROTA,TRAN,TYPE,MODEL 2>/dev/null | awk '$5==\"disk\"' | while read -r name size rota tran type model; do\n  out=$(smartctl -n standby -H -A /dev/$name 2>&1); rc=$?\n  if printf '%s' \"$out\" | grep -qiE 'STANDBY|SLEEP'; then echo \"$name  $size  $model: asleep (not woken)\"; continue; fi\n  verdict=$(printf '%s\\n' \"$out\" | sed -nE 's/.*(overall-health self-assessment test result|SMART Health Status): *//p' | head -1)\n  temp=$(printf '%s\\n' \"$out\" | awk '/Temperature_Celsius|Airflow_Temperature_Cel/ {print $10; exit} /^Temperature:/ {print $2; exit} /Current Drive Temperature/ {print $4; exit}')\n  hours=$(printf '%s\\n' \"$out\" | awk '/Power_On_Hours/ {print $10; exit} /^Power On Hours:/ {gsub(\",\", \"\", $4); print $4; exit}')\n  bad=$(printf '%s\\n' \"$out\" | awk '/Reallocated_Sector_Ct|Current_Pending_Sector|Offline_Uncorrectable/ {s+=$10} /^Media and Data Integrity Errors:/ {s+=$6} END {print s+0}')\n  used=$(printf '%s\\n' \"$out\" | awk '/^Percentage Used:/ {print $3; exit}')\n  echo \"$name  $size  $([ \"$rota\" = 1 ] && echo spinning || echo solid-state)  $model: ${verdict:-no verdict (may need root)}${temp:+  $temp C}${hours:+  $hours hours}  bad sectors $bad${used:+  worn $used}\"\ndone"
+  },
+  {
+   "name": "temps",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "timeout": 15,
+   "description": "How hot this machine is running: processor, board and drive sensor readings, hottest first.",
+   "run": "n=0; for f in /sys/class/hwmon/hwmon*/temp*_input; do [ -r \"$f\" ] || continue; v=$(cat \"$f\" 2>/dev/null) || continue; [ -n \"$v\" ] || continue\n  d=$(dirname \"$f\"); b=$(basename \"$f\" _input); chip=$(cat \"$d/name\" 2>/dev/null); lab=$(cat \"$d/$b\"_label 2>/dev/null); crit=$(cat \"$d/$b\"_crit 2>/dev/null)\n  printf '%d\\t%s %s\\t%s\\n' \"$(( v / 1000 ))\" \"$chip\" \"${lab:-$b}\" \"${crit:+limit $(( crit / 1000 )) C}\"; n=$((n+1))\ndone | sort -rn | head -25 | awk -F'\\t' '{printf \"  %3d C  %s  %s\\n\", $1, $2, $3}'\nls /sys/class/hwmon/hwmon*/temp*_input >/dev/null 2>&1 || echo \"No temperature sensors are readable here (a virtual machine or a container shows none).\""
+  },
+  {
+   "name": "array",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "timeout": 30,
+   "description": "The state of this machine's storage array: Unraid's array and parity check, Linux software RAID, or ZFS pools. Says whether it is healthy, rebuilding or missing a drive.",
+   "run": "did=0\nif command -v mdcmd >/dev/null 2>&1; then did=1\n  mdcmd status 2>/dev/null | awk -F= '/^(mdState|mdNumDisks|mdNumDisabled|mdNumInvalid|mdNumMissing|mdResync|mdResyncPos|mdResyncSize|mdResyncAction|mdResyncCorr|sbSynced|sbSyncErrs|sbSyncExit)=/ {v[$1]=$2} END {\n    printf \"Unraid array: %s, %s drives, %s disabled, %s invalid, %s missing\\n\", v[\"mdState\"], v[\"mdNumDisks\"], v[\"mdNumDisabled\"]+0, v[\"mdNumInvalid\"]+0, v[\"mdNumMissing\"]+0\n    if (v[\"mdResyncPos\"]+0 > 0 && v[\"mdResyncSize\"]+0 > 0) printf \"Parity work running now (%s): %.1f%% done, %s corrections so far\\n\", v[\"mdResyncAction\"], 100*v[\"mdResyncPos\"]/v[\"mdResyncSize\"], v[\"mdResyncCorr\"]+0\n    else if (v[\"sbSynced\"]+0 > 0) printf \"Last parity check finished %s with %s errors (exit %s)\\n\", strftime(\"%Y-%m-%d %H:%M\", v[\"sbSynced\"]), v[\"sbSyncErrs\"]+0, v[\"sbSyncExit\"]+0 }'\nfi\nif [ -r /proc/mdstat ] && grep -q '^md.* : ' /proc/mdstat 2>/dev/null; then did=1; echo \"Software RAID:\"; grep -A2 '^md.* : ' /proc/mdstat | cut -c1-160 | sed 's/^/  /'; fi\nif command -v zpool >/dev/null 2>&1; then did=1; echo \"ZFS: $(zpool status -x 2>&1 | head -12)\"; fi\nif command -v btrfs >/dev/null 2>&1 && [ \"$did\" = 0 ]; then for m in $(findmnt -n -t btrfs -o TARGET 2>/dev/null | head -4); do did=1; echo \"btrfs $m: $(btrfs device stats \"$m\" 2>/dev/null | awk '{s+=$2} END {print s+0}') device errors\"; done; fi\n[ \"$did\" = 1 ] || echo \"No storage array here: single drives only (see resources_disks for their health).\""
+  },
+  {
+   "name": "big_folders",
+   "mode": "read",
+   "verified": true,
+   "needs": [
+    "du"
+   ],
+   "timeout": 300,
+   "description": "What is taking the space: the biggest folders and files directly inside a folder, largest first. Go here after a disk turns out to be full. Slow on very large folders.",
+   "params": {
+    "path": {
+     "type": "string",
+     "pattern": "^/[A-Za-z0-9._/-]*$",
+     "description": "absolute folder to look inside, e.g. /var"
+    },
+    "count": {
+     "type": "integer",
+     "min": 1,
+     "max": 40,
+     "default": 15,
+     "description": "how many to list"
+    }
+   },
+   "run": "p={path}; [ -d \"$p\" ] || { echo \"No such folder: $p\"; exit 1; }\ndu -x -a -h --max-depth=1 \"$p\" 2>/dev/null | sort -rh | head -n $(( {count} + 1 )) | awk 'NR==1 {print \"Total \" $1 \" in \" $2; next} {print \"  \" $0}'"
+  },
+  {
+   "name": "pressure",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "timeout": 20,
+   "description": "Whether this machine is struggling, and on what: load against its cores, time programs spent waiting for processor, memory or disk, swap in use, and what the disks are doing, sampled over three seconds.",
+   "run": "c=$(nproc); echo \"Load $(cut -d' ' -f1-3 /proc/loadavg) on $c cores ($(awk -v c=\"$c\" '{printf \"%.0f%%\", 100*$1/c}' /proc/loadavg) of what it can do).\"\nfor r in cpu memory io; do [ -r /proc/pressure/$r ] && awk -v r=\"$r\" '/^some/ {split($2,a,\"=\"); split($3,b,\"=\"); printf \"Waiting for %s: %s%% of the last 10 s, %s%% of the last minute\\n\", r, a[2], b[2]}' /proc/pressure/$r; done\nfree -m | awk '/^Swap:/ {if ($2>0) printf \"Swap: %d of %d MiB used\\n\", $3, $2; else print \"Swap: none set up\"}'\nif command -v vmstat >/dev/null 2>&1; then vmstat 1 4 | tail -3 | awk '{si+=$7; so+=$8; bi+=$9; bo+=$10; us+=$13; sy+=$14; id+=$15; wa+=$16} END {printf \"Over 3 s: processor %d%% busy (%d%% waiting on disk), disks reading %d and writing %d KB/s, swapping in %d and out %d KB/s\\n\", (us+sy)/3, wa/3, bi/3, bo/3, si/3, so/3}'; fi"
+  },
+  {
+   "name": "network",
+   "mode": "read",
+   "verified": true,
+   "host": true,
+   "timeout": 20,
+   "description": "How much each network connection of this machine is carrying right now, in and out, measured over three seconds, plus its totals since start.",
+   "run": "snap() { awk -F'[: ]+' 'NR>2 && $2!=\"lo\" {print $2, $3, $11}' /proc/net/dev; }\na=$(snap); sleep 3; b=$(snap)\nprintf '%s\\n' \"$b\" | while read -r n rx tx; do\n  set -- $(printf '%s\\n' \"$a\" | awk -v n=\"$n\" '$1==n {print $2, $3}'); [ -n \"$1\" ] || continue\n  [ \"$rx\" = 0 ] && [ \"$tx\" = 0 ] && continue\n  awk -v n=\"$n\" -v rx=\"$rx\" -v tx=\"$tx\" -v orx=\"$1\" -v otx=\"$2\" 'BEGIN {printf \"  %-16s in %9.1f KB/s  out %9.1f KB/s   total in %.1f GB, out %.1f GB\\n\", n, (rx-orx)/3072, (tx-otx)/3072, rx/1073741824, tx/1073741824}'\ndone | sort -k3 -rn | head -20"
+  }
+ ]
+}
