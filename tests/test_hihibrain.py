@@ -20,7 +20,7 @@ def test_unset_means_no_tools(monkeypatch):
 def test_discover_takes_hihilabs_own_schemas_and_only_allowed_tools():
     got = hihibrain.discover(FAKE)
     assert [t["function"]["name"] for t in got] == ["project_brief", "create_project_memory", "log_handoff", "create_task",
-                                                         "calendar_agenda", "project_admin"]  # arm_paid_api, update_task, set_reminder never offered
+                                                         "calendar_agenda", "project_admin", "give_to_loyd"]  # arm_paid_api, update_task, set_reminder never offered
     f = got[0]["function"]
     assert f["description"].startswith("[hihilabs] ") and f["parameters"]["required"] == ["project_id"]
 
@@ -48,7 +48,7 @@ def test_tools_installs_them_for_read_only_users_too_and_audits(monkeypatch, tmp
     tools = importlib.import_module("tools")
     try:
         assert tools.BRAIN_TOOLS == ["project_brief", "create_project_memory", "log_handoff", "create_task", "calendar_agenda",
-                                     "project_admin"]
+                                     "project_admin", "give_to_loyd"]
         assert not (set(tools.BRAIN_TOOLS) & (tools.WRITE_TOOLS | tools.OPERATOR_TOOLS))   # notes are for everyone
         out = tools.execute_tool("log_handoff", {"project_id": 50, "title": "x"}, actor="mcp:geoff", readonly=True)
         assert json.loads(out)["tool"] == "log_handoff"
@@ -91,3 +91,50 @@ def test_the_mcp_server_sends_the_rules(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(loyd_mcp)
+
+
+def test_the_chat_line_is_its_own_verb_and_never_a_tool(tmp_path):
+    import pytest
+    door = tmp_path / "door.py"
+    door.write_text("import json,os,sys\nd=json.loads(sys.stdin.readline())\nprint('noise')\n"
+                    "if d.get('no'): print(json.dumps({'error':'Project not found'})); sys.exit(0)\n"
+                    "if d.get('old'): print(json.dumps({'error':'unknown verb'})); sys.exit(2)\n"
+                    "print(json.dumps({'argv':sys.argv[1:],'env':os.environ['SSH_ORIGINAL_COMMAND'],'got':d}))\n")
+    cmd = [sys.executable, str(door), "mcp"]
+    assert hihibrain.chats("load", {"project_id": 1}, cmd) == {"argv": ["chat", "load"], "env": "chat load", "got": {"project_id": 1}}
+    with pytest.raises(PermissionError, match="Project not found"):
+        hihibrain.chats("load", {"no": 1}, cmd)
+    with pytest.raises(RuntimeError, match="unknown verb"):
+        hihibrain.chats("load", {"old": 1}, cmd)
+    with pytest.raises(RuntimeError):
+        hihibrain.chats("load", {}, ["/nonexistent/door", "mcp"])
+    assert not [n for n in hihibrain.ALLOWED if "chat" in n]
+
+
+def test_the_local_model_gets_a_short_project_list():
+    rows = [{"id": i, "name": f"P{i}", "url": f"https://x/{i}", "client": "C" if i % 2 else "", "status": st,
+             "parent_id": 50 if i > 1 else None, "hourly_rate": 150.0, "total_hours": 3.5, "unbilled_hours": 3.5,
+             "tasks_total": 9, "tasks_todo": 4, "tasks_doing": 1, "tasks_blocked": 2, "tasks_archived": 2}
+            for i, st in enumerate(["active"] * 30 + ["archived"] * 60 + ["paused"])]
+    full = json.dumps({"projects": rows})
+    short = hihibrain.for_small_model("list_projects", {}, full)
+    assert len(short) < len(full) / 8
+    lines = short.splitlines()
+    assert lines[0].startswith("31 projects (active and paused; 60 done or archived left out")
+    assert lines[1] == "0 | P0 | - | 4, 1, 2 | -" and lines[-1].endswith("| paused")
+    assert "150" not in short and "https" not in short                       # no rates, hours or links
+    asked = hihibrain.for_small_model("list_projects", {"status": "archived"}, json.dumps({"projects": rows[30:90]}))
+    assert asked.startswith("60 projects.")
+    for same in ("ERROR: hihilabs refused the call", "not json", '{"other": 1}'):
+        assert hihibrain.for_small_model("list_projects", {}, same) == same
+    assert hihibrain.for_small_model("project_brief", {}, full) == full
+
+
+def test_moving_a_task_is_for_operators_and_asks_first(monkeypatch):
+    # 2027-01-01 binsky on the Pixel: "No way to complete / alt task on tap". The window's task
+    # buttons move one Hi Hi task's status; update_task itself stays off the door.
+    assert "move_task" in hihibrain.ALLOWED and "update_task" not in hihibrain.ALLOWED
+    assert "move_task" in hihibrain.OPERATOR_ONLY and "move_task" in hihibrain.WRITES
+    monkeypatch.setattr(hihibrain, "call", lambda name, args, cmd=None: "moved")
+    assert hihibrain._guarded("move_task", {"task_id": 1, "status": "done"}, True).startswith("DENIED: move_task changes a task")
+    assert hihibrain._guarded("move_task", {"task_id": 1, "status": "done"}, False) == "moved"
