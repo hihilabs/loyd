@@ -359,7 +359,7 @@ public class BoardsActivity extends Screen {
                 }
             }
             java.util.Collections.sort(rows, (a, b) -> a.b.name.compareToIgnoreCase(b.b.name));
-            return new Object[]{rows, waiting, servers, joining, App.locked(this).server()};
+            return new Object[]{rows, waiting, servers, joining, homes()};
         }, got -> {
             @SuppressWarnings("unchecked") List<Row> rows = (List<Row>) got[0];
             int waiting = (int) got[1];
@@ -409,24 +409,33 @@ public class BoardsActivity extends Screen {
                 }
             }
             // One main thing to do here. Its name box shows once it is asked for.
-            // A room made here lives on the phone's first Loyd; with several, say which.
-            EditText name = field(several ? "New room's name (it lives on " + host((String) got[4]) + ")" : "New room's name",
-                    InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            Button create = main(button("Make the room", () -> {
-                String n = name.getText().toString().trim();
-                if (n.isEmpty()) {
-                    name.setError("Give it a name first.");
-                    return;
-                }
-                App.run(this, () -> locked().createBoard(n), this::open);
-            }));
+            // With several Loyds there is a button for each, your own first: a room lives on one Loyd, and you say which.
+            @SuppressWarnings("unchecked") List<String> homes = (List<String>) got[4];
+            EditText name = field("New room's name", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            List<Button> create = new java.util.ArrayList<>();
+            for (String home : homes) {
+                Button b = button(homes.size() > 1 ? "Make it on " + host(home) : "Make the room", () -> {
+                    String n = name.getText().toString().trim();
+                    if (n.isEmpty()) {
+                        name.setError("Give it a name first.");
+                        return;
+                    }
+                    App.run(this, () -> {
+                        Locked l = App.on(this, home);
+                        if (l == null || !l.ready()) throw new Locked.Refused("This phone isn't on that Loyd any more.", 404);
+                        cur = l;
+                        return l.createBoard(n);
+                    }, this::open);
+                });
+                create.add(create.isEmpty() ? main(b) : b);
+            }
             Button make = main(button("+  New room", () -> { }));
             name.setVisibility(View.GONE);
-            create.setVisibility(View.GONE);
+            for (Button b : create) b.setVisibility(View.GONE);
             make.setOnClickListener(v -> {
                 make.setVisibility(View.GONE);
                 name.setVisibility(View.VISIBLE);
-                create.setVisibility(View.VISIBLE);
+                for (Button b : create) b.setVisibility(View.VISIBLE);
                 name.requestFocus();
                 getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(name, 0);
             });
@@ -479,6 +488,13 @@ public class BoardsActivity extends Screen {
         } catch (RuntimeException e) {
             return at.length() < 10 ? "" : at.substring(0, 10);
         }
+    }
+
+    /** The Loyds a new room can live on: every one this phone has its keys on, your own Loyd first. */
+    private List<String> homes() throws Exception {
+        List<String> ready = new java.util.ArrayList<>();
+        for (Locked l : App.all(this)) if (l.ready()) ready.add(l.server());
+        return Locked.ownFirst(ready, Own.address(this));
     }
 
     /** A Loyd by its short name: tokyo7, not the whole address. */
@@ -937,23 +953,42 @@ public class BoardsActivity extends Screen {
         });
     }
 
+    /** People and codes, from the list: the people on every Loyd this phone is on, not only the first. */
     private void people() {
         at = BOARD;
+        cur = null;
         App.run(this, () -> {
-            Locked l = locked();
-            return new Object[]{l.people(), l.myFingerprint(), l.myName()};
-        }, got -> {
-            @SuppressWarnings("unchecked") List<Locked.Person> everyone = (List<Locked.Person>) got[0];
+            List<Object[]> each = new java.util.ArrayList<>();          // {the Loyd, its people, my code there, my name there, its address}
+            for (Locked l : App.all(this))
+                if (l.ready()) each.add(new Object[]{l, l.people(), l.myFingerprint(), l.myName(), l.server()});
+            return each;
+        }, each -> {
             page("People and codes");
             up("Rooms", this::list);
-            say("Your code (" + got[2] + ")", 14);
-            say(grouped((String) got[1]), 16).setTypeface(android.graphics.Typeface.MONOSPACE);
-            for (Locked.Person p : everyone) {
-                if (p.fingerprint == null) say(p.name + " · no phone set up yet", 14);
-                else if (p.verified) say(p.name + " · checked", 16);
-                else button((p.changed ? "Their key CHANGED: " : "Check ") + p.name, () -> verify(p));
+            boolean several = each.size() > 1, oneCode = true;
+            for (Object[] e : each) oneCode &= e[2].equals(each.get(0)[2]);
+            if (oneCode && !each.isEmpty()) myCode((String) each.get(0)[3], (String) each.get(0)[2]);
+            for (Object[] e : each) {
+                Locked l = (Locked) e[0];
+                @SuppressWarnings("unchecked") List<Locked.Person> everyone = (List<Locked.Person>) e[1];
+                if (several) group("On " + host((String) e[4]), look.accent2, everyone.size());
+                if (!oneCode) myCode((String) e[3], (String) e[2]);
+                if (everyone.isEmpty() && several) say("Nobody else here yet.", 14);
+                for (Locked.Person p : everyone) {
+                    if (p.fingerprint == null) say(p.name + " · no phone set up yet", 14);
+                    else if (p.verified) say(p.name + " · checked", 16);
+                    else button((p.changed ? "Their key CHANGED: " : "Check ") + p.name, () -> {
+                        cur = l;                            // the check is kept on the Loyd this person is on
+                        verify(p);
+                    });
+                }
             }
         });
+    }
+
+    private void myCode(String name, String code) {
+        say("Your code (" + name + ")", 14);
+        say(grouped(code), 16).setTypeface(android.graphics.Typeface.MONOSPACE);
     }
 
     private void verify(Locked.Person p) {

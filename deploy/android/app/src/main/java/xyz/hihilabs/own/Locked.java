@@ -218,6 +218,13 @@ final class Locked {
         return all.get(0);
     }
 
+    /** Loyds in the order a person would pick from: their own Loyd first when it is among them, the rest as they were. */
+    static List<String> ownFirst(List<String> servers, String own) {
+        List<String> out = new ArrayList<>(servers);
+        if (own != null && out.remove(own)) out.add(0, own);
+        return out;
+    }
+
     /**
      * The same person on one more board server: this phone's keys, person id and who was checked, taken
      * from the phone's first server, so friends see one person everywhere and one recovery code opens all.
