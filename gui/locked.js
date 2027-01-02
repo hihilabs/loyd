@@ -1009,6 +1009,17 @@
   const SHARE_KEY = 'hihi-tailscale-share', REACH_KEY = 'hihi-invite-reach';
 
   /** Invite wizard: how the friend reaches this Loyd comes first, since a link they can't open is no invite. */
+  // For a friend in the same room as you: their camera instead of a text. Drawn here (qr.js), since the link is a secret.
+  function scanCodes(link, share) {
+    const code = (url, title, about) => el('figure', {}, window.qr.picture(url, 'QR code: ' + title),
+      el('figcaption', {}, el('strong', {}, title), el('br'), about));
+    return el('details', { class: 'locked-scan' }, el('summary', {}, 'Are they next to you? Show ' + (share ? 'codes' : 'a code') + ' to scan'),
+      el('p', { class: 'locked-hint' }, share ? 'They scan these with their phone’s camera, in this order. Each works once, for them only.'
+        : 'They scan this with their phone’s camera. It works once, for them only.'),
+      el('div', {}, ...[share && code(share, '1. Tailscale', 'Sign in (it is free), accept, then turn Tailscale on in its app.'),
+        code(link, share ? '2. The room' : 'The room', share ? 'Once Tailscale is on. They type their name and they are in.' : 'They type their name and they are in.')].filter(Boolean)));
+  }
+
   async function inviteWizard(board, name) {
     const state = await L.share();
     const d = el('dialog', { class: 'locked-dialog locked-invite' });
@@ -1079,6 +1090,7 @@
         el('p', {}, el('a', { class: 'go button', href: mail }, 'Open the email draft'), ' ',
           copyButton('Copy the text', body), ' ',
           el('button', { type: 'button', onclick: close }, 'Done')),
+        !L.localOnly() && window.qr && scanCodes(link, share),
         share && state.on && el('p', { class: 'locked-hint' }, 'To see whether they took the Tailscale step, press Invite in the room again.')].filter(Boolean));
     }
     document.body.append(d);

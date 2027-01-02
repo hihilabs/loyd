@@ -40,6 +40,11 @@ dialog.locked-invite { width: min(560px, 94vw); }
 .locked-pick span { color: var(--soft); } .locked-pick strong { color: var(--text); }
 .locked-ok { color: var(--mint); }
 .locked-text { width: 100%; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; font: inherit; font-size: 14px; }
+/* Codes a friend scans from this screen. White behind them in every theme: that is what cameras read. */
+.locked-scan summary { cursor: pointer; color: var(--blue); font-weight: 700; }
+.locked-scan > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-top: 8px; }
+.locked-scan figure { margin: 0; } .locked-scan figcaption { color: var(--soft); font-size: 14px; margin-top: 6px; } .locked-scan figcaption strong { color: var(--text); }
+.qr { display: block; width: 100%; max-width: 280px; height: auto; border-radius: 6px; }
 .locked-dialog button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--blue); text-decoration: underline; cursor: pointer; font: inherit; }
 .locked-dialog ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .locked-dialog a:not(.go) { color: var(--blue); }
