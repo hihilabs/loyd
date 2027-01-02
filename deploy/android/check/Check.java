@@ -266,6 +266,14 @@ final class Check {
         b.sync();
         ok(b.items(board).size() == 1 && b.items(board).get(0).text.equals("hello from server two"), "B reads it there");
         ok(a2.holds(board) && !a.holds(board) && a2.boards().get(0).server.equals(url2), "the board stays on its own server");
+        // The Rooms list shows both Loyds' rooms together; a tap has to open the room on the Loyd that holds it.
+        List<Locked> both = List.of(a, a2);
+        ok(refused(() -> a.items(board)).contains("isn't there any more"), "the first Loyd doesn't know a room on the second");
+        ok(Locked.holding(both, board) == a2 && Locked.holding(both, board).items(board).size() == 1,
+                "a room on the second Loyd opens on the second Loyd");
+        String onFirst = a.createBoard("On the first one");
+        ok(Locked.holding(both, onFirst) == a && Locked.holding(both, "no-such-room") == a,
+                "a room on the first Loyd, or one nobody holds, goes to the first");
         Locked b2 = new Locked(new Wire(), new Memory());
         b2.pair(url2, codeB2again, "B's other phone");
         ok(refused(() -> b2.adopt(a)).contains("already has other keys") && !b2.ready(), "someone else's account is never taken over");

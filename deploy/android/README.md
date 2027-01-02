@@ -8,6 +8,9 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.27: **A room on your second Loyd opens.** With rooms on more than one Loyd, a tap on a room that
+lives on any but the first said "That room isn't there any more", from the list, from a project's
+front page and from a notification. Each room now opens on the Loyd that holds it.
 0.26: **Keep as a note.** Share text or a link from any app, or jot from the tile or the New idea
 shortcut, and pick Keep as a note: it lands in the window's Notes as a note in no project, which only
 you see and Loyd doesn't read. Offline, it waits on the phone (sealed in the app's vault) and goes the

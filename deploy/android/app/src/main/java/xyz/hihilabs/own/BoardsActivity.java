@@ -399,7 +399,10 @@ public class BoardsActivity extends Screen {
         board = id;
         at = BOARD;
         App.run(this, () -> {
-            Locked l = locked();
+            // The list shows rooms from every Loyd this phone is on, so open each on the Loyd that holds it.
+            // Everything done inside the room (write, pin, people, files) then goes there too, until the list.
+            cur = App.holding(this, id);
+            Locked l = cur;
             l.seen(id);
             Rooms.clear(this, id);
             Locked.Room room = Locked.room(l.items(id));
