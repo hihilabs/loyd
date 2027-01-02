@@ -206,6 +206,7 @@
   // ── the device ─────────────────────────────────────────────────────────
   const L = {
     base: '',                 // '' = this Loyd; the checks point it at a test server
+    reach: '',                // the address friends open (the window's Phone address); '' = wherever this page is
     store: typeof indexedDB === 'undefined' ? null : idb,
     dev: null,                // {token, user, person, enc: CryptoKey, encPublic, signPublic, verified}
     cache: new Map(),         // board id -> {keys: {epoch: bytes}, items: Map, cursor}
@@ -261,7 +262,7 @@
       if (!code) throw new Refused('A recovery code is 32 letters and numbers.', 400);
       const me = await this.api('GET', 'me');
       if (!me.key || !me.recovery_blob)
-        throw new Refused('Set up rooms in the Loyd app on your phone first: this Loyd has no keys for you yet.', 409);
+        throw new Refused('This Loyd has no room keys for you yet. Choose Start my rooms here, or set up rooms in the Loyd app first.', 409);
       const rk = await hkdf(code, V, 'recovery', 32);
       let secret;
       try {
@@ -367,7 +368,14 @@
 
     origin() {
       if (this.base) return this.base;
+      if (this.reach && /^https:\/\//.test(this.reach)) return this.reach.replace(/\/*$/, '/');
       return location.origin + '/';
+    },
+
+    /** True when an invite link would only open on this computer (a window on 127.0.0.1 with no Phone address yet). */
+    localOnly() {
+      const h = new URL(this.origin(), location.href).hostname;
+      return h === 'localhost' || h === '::1' || h === '[::1]' || /^127\./.test(h);
     },
 
     async invites(board) {
@@ -443,12 +451,35 @@
 
     /** The whole set-up from the window: it asks this Loyd for a pairing code (you are signed in). */
     async connect(recoveryCode) {
+      await this.pairHere();
+      try {
+        await this.restore(recoveryCode);
+      } catch (e) {
+        this.dev = null;
+        throw e;
+      }
+    },
+
+    async pairHere() {
       const r = await fetch(this.base + 'api/boards/code', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: '{}' });
       const got = await r.json().catch(() => ({}));
       if (!r.ok) throw new Refused(got.error || "This Loyd didn't give a pairing code.", r.status);
       await this.pair(got.code, 'Loyd window');
+    },
+
+    /**
+     * Rooms started from the window, for someone who never set them up in the Loyd app: new keys made in
+     * this browser, their recovery copy on this Loyd, and the recovery code returned once. The Loyd app
+     * takes the same keys later with that code (it asks for it when this Loyd already has keys).
+     */
+    async start() {
+      await this.pairHere();
       try {
-        await this.restore(recoveryCode);
+        if ((await this.api('GET', 'me')).key)
+          throw new Refused('You already have rooms on this Loyd. Type your recovery code above instead.', 409);
+        const code = await this.newIdentity();
+        await this.save();
+        return code;
       } catch (e) {
         this.dev = null;
         throw e;
@@ -735,12 +766,14 @@
         const mail = 'mailto:' + encodeURIComponent(to.trim()) + '?subject=' + encodeURIComponent('Join my room: ' + name) +
           '&body=' + encodeURIComponent(body);
         const form = d.querySelector('form');
-        form.replaceChildren(el('h2', {}, 'Invite ready'),
+        form.replaceChildren(...[el('h2', {}, 'Invite ready'),
+          L.localOnly() && el('p', { class: 'err' }, 'This link only opens on this computer. For a friend, this Loyd first needs its Tailscale ' +
+            'address: on this computer run hihi-window phone (the Phone button says the same), then take this invite back and make a new one.'),
           el('p', {}, el('a', { class: 'go button', href: mail }, 'Open the email draft')),
           el('p', { class: 'locked-hint' }, 'Or copy the link and send it another way:'),
           el('input', { readonly: true, value: link, onfocus: e => e.target.select() }),
           el('p', {}, el('button', { type: 'button', onclick: () => navigator.clipboard && navigator.clipboard.writeText(link) }, 'Copy link'), ' ',
-            el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Done')));
+            el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Done'))].filter(Boolean));
         return false;
       });
   }
@@ -786,6 +819,15 @@
     mount(list);
   }
 
+  /** New keys made here: the recovery code, shown once. */
+  function showStarted(d, code, where, done) {
+    d.querySelector('form').replaceChildren(el('h2', {}, 'Your recovery code'),
+      el('p', { class: 'locked-code' }, code),
+      el('p', { class: 'locked-hint' }, 'Write it down somewhere safe. It is the only way to open your rooms on another device: ' +
+        'the Loyd app on your phone asks for it, and so does another browser. It isn’t kept anywhere.'),
+      el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); if (done) done(); else mount(where); } }, 'I have written it down')));
+  }
+
   function setup(where, done = null) {
     const code = el('input', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX', required: true });
     const err = el('p', { class: 'err', role: 'alert' });
@@ -798,10 +840,15 @@
       } catch (x) { err.textContent = x.message; }
     } },
     el('h2', {}, 'Open my rooms here'),
-    el('p', { class: 'locked-hint' }, 'Type the recovery code the Loyd app showed you when you first set up rooms. It opens the copy ' +
+    el('p', { class: 'locked-hint' }, 'Type the recovery code you got when you first set up rooms, in the Loyd app or a Loyd window. It opens the copy ' +
       'of your keys kept on this Loyd. The code isn’t kept; the keys stay in this browser until you forget it.'),
     el('label', {}, 'Recovery code', code), err,
-    el('p', {}, el('button', { class: 'go' }, 'Open'), ' ', el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Cancel'))));
+    el('p', {}, el('button', { class: 'go' }, 'Open'), ' ', el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Cancel')),
+    el('p', { class: 'locked-hint' }, 'Never set up rooms in the Loyd app? ',
+      el('button', { type: 'button', onclick: async () => {
+        err.textContent = '';
+        try { showStarted(d, await L.start(), where, done); } catch (x) { err.textContent = x.message; }
+      } }, 'Start my rooms here'))));
     document.body.append(d);
     d.showModal();
     code.focus();

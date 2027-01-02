@@ -1855,6 +1855,8 @@ class Handler(BaseHTTPRequestHandler):
             "helpers": helpers() if ident["operator"] else [], "prefs": prefs(ident["user"]),
             "keeps": localbrain.enabled(),
             "week": myweek.project_id() if localbrain.enabled() and ident["operator"] else None,
+            # the address friends and phones use (Phone saves it): room invites point there, not at 127.0.0.1
+            "reach": phone_url(self.headers.get("Host"), "https" if self._https() else "http") if ident["operator"] else None,
             "places": [self._place(p) for p in self.server.places.all()]}, extra=extra)
 
     @staticmethod
@@ -2156,7 +2158,7 @@ class Handler(BaseHTTPRequestHandler):
     # the idea board: this box's own, so it needs his own memory
     def _board(self, ident, write=True):
         if not localbrain.enabled():
-            raise Oops("The idea board needs Loyd's own memory (LOYD_BRAIN_DB).", 404)
+            raise Oops("Ideas need Loyd's own memory (LOYD_BRAIN_DB).", 404)
         if write:
             self._operator(ident)
 
@@ -2391,7 +2393,7 @@ class Handler(BaseHTTPRequestHandler):
         """A one-time code that pairs the Loyd app's locked boards with this Loyd."""
         self._operator(ident)
         if not localbrain.enabled():
-            raise Oops("Locked boards need Loyd's own memory (LOYD_BRAIN_DB).", 404)
+            raise Oops("Rooms need Loyd's own memory (LOYD_BRAIN_DB).", 404)
         self._send({"code": boards.code_for(ident["user"]), "minutes": boards.CODE_MINUTES,
                     "tailscale": boards.tailscale_on()})
 

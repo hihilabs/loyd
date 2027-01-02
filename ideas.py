@@ -320,7 +320,10 @@ def check(pk, lock=None):
            write=True)
     except Refused as e:
         problem = str(e)
-    except (RuntimeError, OSError) as e:
+    except OSError as e:                                        # the model server is down or unreachable
+        print(f"idea check: {type(e).__name__}: {e}", flush=True)
+        problem = "Loyd's model isn't answering just now, so nobody could check it. Check it again once it is back."
+    except RuntimeError as e:
         problem = f"No model could check it just now: {e}"
     except Exception as e:                                      # never leave it "checking"
         print(f"idea check: {type(e).__name__}: {e}", flush=True)
