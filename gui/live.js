@@ -2,25 +2,9 @@
 // each room holds its tasks, talk, code and a terminal, combined. On this computer the Shell
 // mode is a real terminal: vim, htop, Ctrl-C and Tab all work, and it keeps running when the
 // window closes. Another machine keeps the one-command shell. Uses app.js's el, api, q, $, me,
-// places, sessions, cur and phone; colours come from the theme (app.css variables).
+// places, sessions, cur and phone; colours come from the theme (app.css variables). The CSP stand-in
+// for xterm's styles, liveTheme and watchBox are in watch.js, shared with the Loyd app's page.
 'use strict';
-
-// xterm.js writes its colours and cell sizes into <style> elements, which this page's CSP
-// (style-src 'self') refuses. The same rules go in through CSSOM instead, which CSP allows, so the
-// policy stays as strict as it was. Nothing else on the page makes <style> elements.
-(() => {
-  const real = Document.prototype.createElement;
-  Document.prototype.createElement = function (tag, ...rest) {
-    if (String(tag).toLowerCase() !== 'style' || !('adoptedStyleSheets' in Document.prototype)) return real.call(this, tag, ...rest);
-    const stand = real.call(this, 'template'), sheet = new CSSStyleSheet();
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    const put = t => { try { sheet.replaceSync(String(t ?? '')); } catch { /* a rule this browser doesn't know */ } };
-    for (const k of ['textContent', 'innerText', 'innerHTML']) Object.defineProperty(stand, k, { get: () => '', set: put });
-    const gone = stand.remove.bind(stand);
-    stand.remove = () => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet); gone(); };
-    return stand;
-  };
-})();
 
 const LIVE = new Map();                 // session key -> { s, box, term, fit, id, at, out, busy, ended }
 // On your computer through the window's helper once you switch it on (deploy/desktop/loyd-work),
@@ -29,17 +13,6 @@ const deskTerm = () => !!(me && me.desk && me.desk.terminal);
 const liveOk = s => !!(s && me && !me.hosted && window.Terminal && (deskTerm() || (me.live && (places.get(s.place) || {}).kind === 'local')));
 const isLive = s => liveOk(s) && s.mode === 'sh';
 
-function liveTheme() {
-  const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
-  return {
-    background: v('--bg'), foreground: v('--text'), cursor: v('--pink'), cursorAccent: v('--bg'),
-    selectionBackground: v('--line'), selectionForeground: v('--text'),
-    black: v('--raise'), red: v('--red'), green: v('--mint'), yellow: v('--amber'), blue: v('--blue'),
-    magenta: v('--pink'), cyan: v('--blue'), white: v('--out'),
-    brightBlack: v('--faint'), brightRed: v('--red'), brightGreen: v('--mint'), brightYellow: v('--amber'),
-    brightBlue: v('--blue'), brightMagenta: v('--pink-hover'), brightCyan: v('--blue'), brightWhite: v('--text'),
-  };
-}
 // A theme picked later repaints every open terminal.
 new MutationObserver(() => { for (const L of LIVE.values()) L.term.options.theme = liveTheme(); })
   .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -205,61 +178,6 @@ async function showInRoom(L) {
   drawLiveBar(L);
 }
 
-function watchBox(board, t, done) {
-  const box = el('div', { class: 'liveterm watching' });
-  const screen = el('div', { class: 'live-screen', role: 'region', 'aria-label': t.yours ? 'Your sandbox' : 'A terminal you watch' });
-  const bar = el('div', { class: 'live-bar' },
-    el('span', { class: t.yours ? 'open-tag' : 'lock-tag' }, t.yours ? 'Your sandbox' : 'Watching'),
-    el('span', { class: 'meta' }, t.yours ? ' only this project\u2019s folder, no network' : ' you see it as it types; you can\u2019t type here'),
-    el('span', { class: 'grow' }), el('button', { type: 'button', onclick: () => { W.gone = true; term.dispose(); box.remove(); done(); } }, 'Close'));
-  box.append(bar, screen);
-  const term = new Terminal({ cursorBlink: t.yours, disableStdin: !t.yours, scrollback: 3000, fontSize: 13, lineHeight: 1.15,
-    fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace', theme: liveTheme() });
-  const fit = new FitAddon.FitAddon();
-  term.loadAddon(fit);
-  const W = { at: 0, gone: false, out: '', sending: false, replay: true };
-  const path = `boards/${board}/terminals/${t.id}`;
-  requestAnimationFrame(() => {
-    term.open(screen);
-    if (t.yours) { try { fit.fit(); } catch { /* */ } locked.api('POST', path + '/size', { cols: term.cols, rows: term.rows }).catch(() => {}); }
-    else term.resize(t.cols || 100, t.rows || 30);             // the owner's size, so lines land where they did
-  });
-  if (t.yours) {
-    term.onData(async d => {
-      if (W.replay) return;
-      W.out += d;
-      if (W.sending) return;
-      W.sending = true;
-      while (W.out && !W.gone) {
-        const data = W.out.slice(0, 8000); W.out = W.out.slice(data.length);
-        try { await locked.api('POST', path + '/write', { data }); } catch (x) { term.write(`\r\n\x1b[31m${x.message}\x1b[0m\r\n`); W.out = ''; }
-      }
-      W.sending = false;
-    });
-    new ResizeObserver(() => { try { fit.fit(); } catch { /* */ } }).observe(screen);
-    term.onResize(({ cols, rows }) => locked.api('POST', path + '/size', { cols, rows }).catch(() => {}));
-  }
-  (async () => {
-    let fails = 0;
-    await new Promise(w => setTimeout(w, 0));          // the caller puts the box on the page first
-    while (!W.gone && box.isConnected) {
-      let r;
-      try { r = await locked.api('GET', path + '?at=' + W.at); fails = 0; } catch (x) {
-        if (W.gone) return;
-        if (x.status === 404) { term.write('\r\n\x1b[2m[it isn\u2019t shown in this room any more]\x1b[0m\r\n'); return; }
-        if (++fails > 3) term.write('\r\n\x1b[33mCan\u2019t reach it. Still trying\u2026\x1b[0m\r\n');
-        await new Promise(w => setTimeout(w, Math.min(15000, 1000 * fails)));
-        continue;
-      }
-      if (!t.yours && r.cols && (r.cols !== term.cols || r.rows !== term.rows)) term.resize(r.cols, r.rows);
-      if (r.data) { const last = r.data.length < 64000; term.write(r.data, () => { if (last) W.replay = false; }); } else W.replay = false;
-      W.at = r.at ?? W.at;
-      if (r.done) { term.write('\r\n\x1b[2m[it ended]\x1b[0m\r\n'); return; }
-    }
-  })();
-  return box;
-}
-
 // The owner's way in, said in one place: is the terminal there, is it on, and the one button that
 // comes next. binsky 2027-01-02: "Not an option to enable terminal in rooms that I can see".
 function roomTermState(mine, err, draw) {
@@ -342,3 +260,9 @@ async function roomTerminals(box, board, owner) {
   const tick = setInterval(async () => { if (!box.isConnected || !await draw()) clearInterval(tick); }, 10000);
 }
 globalThis.roomTerminals = roomTerminals;
+// The Loyd app's Rooms screen: a room's Terminal tab sends its owner straight to the project's terminal.
+window.openTerminal = (place, id, name) => {
+  if (!places.get(place)) return;
+  open(place, { id: Number(id) || id, name });
+  cur.mode = 'sh'; drawMode(); drawStatus(); keep(); show('term');
+};
