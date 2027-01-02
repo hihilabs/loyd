@@ -162,6 +162,25 @@ remote only: no library and no play history.
 phone, turns on a private https address, and shows a QR code. In Chrome, Add to Home screen
 keeps it as an app. Later phones: the window's Phone button.
 
+**Inviting a friend to a room:** Invite, on a room you made, first asks how they reach this Loyd.
+A room link is this machine's Tailscale address, so a friend with a Tailscale of their own (or none
+yet) can't open it until this machine is shared with their account. Sharing adds one machine to the
+Tailscale they already have: they stay signed in to their own. The invite then has two steps, the
+Tailscale one first.
+
+Loyd can make that Tailscale link himself, one per invite, used once. Set it up once from the invite
+("set that up once"): in Tailscale's admin page, Settings, Trust credentials, add an OAuth credential
+with two scopes, Devices Core (Read) and Device Invites (Write), and paste its secret. If Tailscale
+won't let that credential share a machine, an API access token (Settings, Keys) works too; it can do
+everything in your Tailscale and runs out after at most 90 days. The key stays in
+`data/gui-tailscale.json`, readable only by you, and goes only to Tailscale. Invite then shows when
+the friend has accepted. Without a key, paste a share link you made in Tailscale (Machines, this
+machine, Share).
+
+Sharing a machine lets the friend reach it over Tailscale, and **with Tailscale's default access
+rules that is every port on it, not only Loyd.** Invite shows the rule that narrows it
+("How to narrow it"). Loyd never changes Tailscale's rules himself.
+
 What it will and won't do: anything that changes a machine is shown first and waits for your
 yes. On other machines Loyd himself can only look. The shell acts where Loyd's tools act:
 inside his container, unless `LOYD_REMOTE` points him at a machine. Each command runs on its
