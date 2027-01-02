@@ -1,10 +1,11 @@
 /* Loyd window: one terminal, three panes. Colours come from the icon (violet, pink,
    blue); the pink logo stays put and glows while Loyd works, as in the terminal menu.
    Themes (theme.js picks one) only change the colours below. Whatever a theme makes them,
-   --pink is the main accent and --blue the second one (links, code, focus). */
+   --pink is the main accent and --blue the second one (links, code, focus). --read and --read2
+   are the two shades Loyd's answers alternate between: softer than --text, 7:1 or better on --bg. */
 :root, [data-theme] {
   --bg: #120c1f; --pane: #17102a; --raise: #221838; --line: #3a2b5c;
-  --text: #ece6f7; --soft: #b0a3cb; --faint: #8a7ca8; --out: #d5cce8;
+  --text: #ece6f7; --soft: #b0a3cb; --faint: #8a7ca8; --out: #d5cce8; --read: #cdc4e6; --read2: #e8c8d8;
   --pink: #ff5fa8; --blue: #5fd4ff; --mint: #7ee0a1; --amber: #ffc46b; --red: #ff7a7a;
   --on-pink: #22061a; --pink-hover: #ff7fba; --glow-from: #d7005f; --glow-to: #ffafd7; --shade: rgb(8 4 16 / .7);
   --mono: ui-monospace, "JetBrains Mono", "Ubuntu Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
@@ -12,28 +13,28 @@
 }
 [data-theme="teal"] {
   --bg: #050908; --pane: #0b1312; --raise: #13201e; --line: #23403b;
-  --text: #e2f3f0; --soft: #9cc3bc; --faint: #76a098; --out: #cbe3df;
+  --text: #e2f3f0; --soft: #9cc3bc; --faint: #76a098; --out: #cbe3df; --read: #b8d8d2; --read2: #dcd2b4;
   --pink: #2dd4bf; --blue: #8ab4ff; --mint: #b4e66b; --amber: #ffc46b; --red: #ff7a7a;
   --on-pink: #03201c; --pink-hover: #5eead4; --glow-from: #0d9488; --glow-to: #99f6e4; --shade: rgb(0 4 4 / .75);
   color-scheme: dark;
 }
 [data-theme="lilac"] {
   --bg: #fbf8ff; --pane: #f3edfb; --raise: #e8dff6; --line: #d3c6e8;
-  --text: #22173a; --soft: #504273; --faint: #6a5d8a; --out: #2f2448;
+  --text: #22173a; --soft: #504273; --faint: #6a5d8a; --out: #2f2448; --read: #35244f; --read2: #1f3358;
   --pink: #c2185b; --blue: #0b63a0; --mint: #146b40; --amber: #8a5300; --red: #c0262d;
   --on-pink: #ffffff; --pink-hover: #a3134d; --glow-from: #c2185b; --glow-to: #ff6fb0; --shade: rgb(40 24 64 / .35);
   color-scheme: light;
 }
 [data-theme="seaglass"] {
   --bg: #f4fbf9; --pane: #e9f5f2; --raise: #d9eee9; --line: #b9d8d2;
-  --text: #0e2522; --soft: #36605a; --faint: #486d67; --out: #1b3531;
+  --text: #0e2522; --soft: #36605a; --faint: #486d67; --out: #1b3531; --read: #1c3a35; --read2: #21304f;
   --pink: #0f766e; --blue: #1f5bbf; --mint: #326c10; --amber: #8a5300; --red: #b42318;
   --on-pink: #ffffff; --pink-hover: #115e59; --glow-from: #0f766e; --glow-to: #2dd4bf; --shade: rgb(8 40 36 / .35);
   color-scheme: light;
 }
 [data-theme="paper"] {
   --bg: #faf6ee; --pane: #f2ebdf; --raise: #e7dece; --line: #d4c8b2;
-  --text: #2a241c; --soft: #584e42; --faint: #685d50; --out: #3a3228;
+  --text: #2a241c; --soft: #584e42; --faint: #685d50; --out: #3a3228; --read: #3b2f23; --read2: #24324e;
   --pink: #9b2c63; --blue: #2b5aa0; --mint: #316a22; --amber: #8a5300; --red: #b3261e;
   --on-pink: #ffffff; --pink-hover: #7f2251; --glow-from: #9b2c63; --glow-to: #d9669c; --shade: rgb(42 36 28 / .35);
   color-scheme: light;
@@ -121,7 +122,11 @@ input, textarea { background: var(--bg); border: 1px solid var(--line); border-r
 .row.help .gap { height: 2px; } .row.help p { white-space: pre-wrap; margin-top: 4px; }
 @media (max-width: 760px) { .row.help .cmd { grid-template-columns: 1fr; } .row.help .cmd > .c-about { padding-left: 2ch; } }
 .row.bad { color: var(--red); }
-.row.ans { white-space: normal; border-left: 2px solid var(--pink); padding-left: 12px; }
+/* Loyd's answers: a little under full brightness, and every other paragraph a shade apart (--read,
+   then --read2 on a faint band), so a long answer reads as blocks. Bold keeps the full --text. */
+.row.ans { white-space: normal; border-left: 2px solid var(--pink); padding-left: 12px; color: var(--read); }
+.row.ans > .alt { color: var(--read2); background: var(--pane); border-radius: 4px; margin-inline: -8px; padding: 5px 8px; }
+.row.ans b { color: var(--text); }
 .row.ans p, .row.ans ul { margin-bottom: 8px; white-space: pre-wrap; } .row.ans > :last-child { margin-bottom: 0; }
 .row.ans ul { padding-left: 2ch; }
 .row pre { background: var(--pane); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; overflow-x: auto; margin-bottom: 8px; font: inherit; white-space: pre; }
@@ -462,6 +467,8 @@ body.notes-page #notes { position: fixed; inset: 0; margin: 0; width: 100vw; hei
 .room-terms ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .room-terms li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .room-terms select { max-width: 14em; }
+.room-term-state { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; margin: 8px 0; }
+.room-term-state p { margin: 2px 0; } .room-term-state .quick { margin-top: 6px; }
 .liveterm.watching { height: min(52vh, 460px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
 /* editing a file on your computer (gui/code.js editBody) */
 .editing { display: flex; flex-direction: column; gap: 6px; min-height: 0; }

@@ -38,17 +38,37 @@ env_set() {
 running() { dc ps --status running --services 2>/dev/null | grep -qx "$1"; }
 taken() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1\$"; }
 
-# Claude Code and OpenCode for when Loyd fumbles: a small helper on this computer (hihi-helpers).
+# A helper that stays. Where systemd keeps user services it becomes one, so it is back after this
+# computer restarts without anybody opening the window first (binsky 2027-01-02: the room's terminal
+# had no switch on the phone, because the helper was gone and nothing said so). Elsewhere it is
+# started now and lasts until the next restart. To stop one: systemctl --user disable --now <name>
+stay() {   # stay <name> <file> <what it is>
+  local name="$1" file py dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  file="$(readlink -f "$2")"; py="$(command -v python3)"
+  if [ -z "${HIHI_NO_SERVICE:-}" ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    local unit="$dir/$name.service" new path="${PATH//%/%%}"
+    new="$(printf '[Unit]\nDescription=%s\n\n[Service]\nExecStart=%s "%s"\nEnvironment="HIHI_HOME=%s" "PATH=%s" "SHELL=%s" "LANG=%s"\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target' \
+      "$3" "$py" "$file" "${HIHI_HOME//%/%%}" "$path" "${SHELL:-/bin/bash}" "${LANG:-C.UTF-8}")"
+    if [ "$(cat "$unit" 2>/dev/null)" != "$new" ]; then
+      mkdir -p "$dir" && printf '%s\n' "$new" > "$unit" && systemctl --user daemon-reload >/dev/null 2>&1
+    fi
+    # A copy started the old way still holds the socket: this one sees it and leaves, and takes over at the next restart.
+    systemctl --user enable --now "$name.service" >/dev/null 2>&1 && return 0
+  fi
+  HIHI_HOME="$HIHI_HOME" setsid "$py" "$file" >/dev/null 2>&1 </dev/null &
+}
+
+# Two small helpers on this computer, run as you. hihi-helpers: Claude Code and OpenCode for when
+# Loyd fumbles. loyd-work: your code folders, Claude at work in a room, and the room's terminal.
 # The folder must be yours, so make it before Docker would make it as root.
 helpers() {
   mkdir -p "$STACK/bridge" 2>/dev/null
-  local h="$STACK/../desktop/hihi-helpers"
-  [ -f "$h" ] && command -v python3 >/dev/null 2>&1 || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  local d="$STACK/../desktop"
   # A second copy sees the first one on the socket and leaves.
-  HIHI_HOME="$HIHI_HOME" setsid python3 "$h" >/dev/null 2>&1 </dev/null &
-  # Claude at work in a room: jobs on a copy of a repository in your code folders (loyd-work).
-  local w="$STACK/../desktop/loyd-work"
-  [ -f "$w" ] && HIHI_HOME="$HIHI_HOME" setsid python3 "$w" >/dev/null 2>&1 </dev/null &
+  [ -f "$d/hihi-helpers" ] && stay hihi-helpers "$d/hihi-helpers" "Loyd helper: Claude Code and OpenCode for when Loyd fumbles"
+  [ -f "$d/loyd-work" ] && stay loyd-work "$d/loyd-work" "Loyd helper: your code folders and the terminal in a room"
+  return 0
 }
 
 # Loyd plays Lysergic (LOYD_SYNTH=on in .env): the relay that holds the synth's token (hihi-synth).

@@ -543,6 +543,14 @@
       }
     },
 
+    /** Loyd looks at one link or file from a room: only what the person pressed Ask Loyd on is sent (lookat.py). */
+    async askLoyd(body) {
+      const r = await fetch(this.base + 'api/inspect', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: JSON.stringify(body) });
+      const got = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Refused(r.status === 401 ? 'Sign in to this Loyd first, then ask again.' : got.error || "Loyd couldn't look at it.", r.status);
+      return got;
+    },
+
     async pairHere() {
       const r = await fetch(this.base + 'api/boards/code', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: '{}' });
       const got = await r.json().catch(() => ({}));
@@ -656,12 +664,13 @@
       const out = [];
       for (const row of [...c.items.values()].sort((a, b) => a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0)) {
         const it = { id: row.id, board, author: row.author, at: row.created_at, kind: 'talk', text: '', url: '', title: '',
-          replyTo: null, act: '', value: '', file: null, unreadable: false };
+          replyTo: null, act: '', value: '', file: null, unreadable: false, edited: '', plain: null };
         const k = c.keys[row.epoch];
         try {
           if (!k) throw new Error('no key');
-          fill(it, JSON.parse(dec.decode(await open(k, unb64(row.data),
-            V + '|item|' + board + '|' + row.id + '|' + row.epoch + '|' + row.author_person))));
+          it.plain = JSON.parse(dec.decode(await open(k, unb64(row.data),
+            V + '|item|' + board + '|' + row.id + '|' + row.epoch + '|' + row.author_person)));
+          fill(it, it.plain);
         } catch { it.unreadable = true; it.text = "A note this browser can't open yet."; }
         out.push(it);
       }
@@ -686,6 +695,31 @@
 
     write(board, text, replyTo) {
       return this.post(board, { v: 1, text, url: firstLink(text), title: '', reply_to: replyTo || null, at: new Date().toISOString() });
+    },
+
+    /** Changes one of my own notes: sealed again under the same id, so it keeps its place and its replies. */
+    async change(board, it, more) {
+      if (it.author !== this.dev.user || !it.plain) throw new Refused('Only the person who wrote a note can change it.', 403);
+      const key = this.writable(board), epoch = this.room(board).card.epoch;
+      const plain = { ...it.plain, ...more, edited: new Date().toISOString() };
+      if (utf8(JSON.stringify(plain)).length > 150000) throw new Refused('That is too long for one note.', 413);
+      const data = await seal(key, utf8(JSON.stringify(plain)), V + '|item|' + board + '|' + it.id + '|' + epoch + '|' + this.dev.person);
+      const row = await this.api('PUT', 'boards/' + board + '/items/' + it.id, { epoch, data: b64(data) });
+      this.room(board).items.set(it.id, row);
+    },
+
+    edit(board, it, text) {
+      text = String(text || '').trim();
+      if (!text) throw new Refused('A note needs some words. To take it away, delete it.', 400);
+      if (it.kind !== 'talk') throw new Refused('Only a written note can be changed here.', 400);
+      return this.change(board, it, { text, url: firstLink(text) });
+    },
+
+    editPin(board, it, name, url) {
+      const link = firstLink(String(url || '').trim()), title = String(name || '').trim();
+      if (it.kind !== 'pin') throw new Refused("That isn't a hot link.", 400);
+      if (!link) throw new Refused('That needs to be a web link, starting https://', 400);
+      return this.change(board, it, { title, text: title, url: link });
     },
 
     async remove(board, it) {
@@ -737,6 +771,7 @@
     it.text = String(p.text || ''); it.url = String(p.url || ''); it.title = String(p.title || '');
     it.replyTo = typeof p.reply_to === 'string' ? p.reply_to : null;
     if (p.at) it.at = String(p.at);
+    it.edited = typeof p.edited === 'string' ? p.edited : '';
     it.act = String(p.do || ''); it.value = String(p.value || '');
     const f = p.file;
     const fileOk = f && /^[0-9a-f-]{36}$/.test(f.id) && typeof f.key === 'string' && Number.isInteger(f.size) && f.size >= 0
@@ -747,6 +782,44 @@
     if (it.kind === 'file') it.file = f;
     if (!['pin', 'button', 'file'].includes(it.kind)) it.kind = 'talk';
     if (!/^https?:\/\//.test(it.url)) it.url = '';
+  }
+
+  // Tags on a link that only tell the site who shared it (the same list as lookat.py and the phone).
+  const TRACKING = new Set(['si', 'fbclid', 'gclid', 'dclid', 'gbraid', 'wbraid', 'msclkid', 'igshid', 'igsh', 'mc_cid', 'mc_eid',
+    'ref_src', 'ref_url', 'feature', 'pp', 'share_id', 'mibextid', 'twclid', 'yclid', '_hsenc', '_hsmi', 'vero_id',
+    'oly_enc_id', 'oly_anon_id', 's_cid', 'spm']);
+
+  /** {clean, tags}: the link without its tracking tags, and the tags found. */
+  function cleanLink(url) {
+    const q = url.indexOf('?'), hash = url.indexOf('#');
+    if (q < 0 || (hash >= 0 && hash < q)) return { clean: url, tags: [] };
+    const kept = [], tags = [];
+    for (const pair of url.slice(q + 1, hash < 0 ? url.length : hash).split('&')) {
+      if (!pair) continue;
+      const k = pair.replace(/=.*/, ''), low = k.toLowerCase();
+      if (TRACKING.has(low) || low.startsWith('utm_')) tags.push(k); else kept.push(pair);
+    }
+    if (!tags.length) return { clean: url, tags };
+    return { clean: url.slice(0, q) + (kept.length ? '?' + kept.join('&') : '') + (hash < 0 ? '' : url.slice(hash)), tags };
+  }
+
+  /** What a file is by its first bytes: {kind: picture|text|other, what, mime}. */
+  function sniff(bytes) {
+    const at = (i, ...b) => b.every((x, n) => bytes[i + n] === x);
+    if (at(0, 0x89, 0x50, 0x4e, 0x47)) return { kind: 'picture', what: 'PNG picture', mime: 'image/png' };
+    if (at(0, 0xff, 0xd8, 0xff)) return { kind: 'picture', what: 'JPEG photo', mime: 'image/jpeg' };
+    if (at(0, 0x47, 0x49, 0x46, 0x38)) return { kind: 'picture', what: 'GIF picture', mime: 'image/gif' };
+    if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return { kind: 'picture', what: 'WebP picture', mime: 'image/webp' };
+    const head = bytes.subarray(0, 4096);
+    if (head.length) {
+      let text = null;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(head); } catch {
+        if (head.length === 4096) try { text = new TextDecoder('utf-8', { fatal: true }).decode(head.subarray(0, 4092)); } catch { /* not words */ }
+      }
+      // eslint-disable-next-line no-control-regex
+      if (text !== null && !/[\u0000-\u0008\u000e-\u001f]/.test(text)) return { kind: 'text', what: 'Text', mime: 'text/plain' };
+    }
+    return { kind: 'other', what: 'File', mime: '' };
   }
 
   /** As on the phone: hot links and buttons apart, replies one level under the note that started it. */
@@ -1086,8 +1159,8 @@
     }
     if (into && !into.isConnected) return;                  // the tab was left while it opened
     const r = arrange(items);
-    let replyTo = null;
-    const when = it => (it.at || '').slice(0, 10);
+    let replyTo = null, editing = null;
+    const when = it => (it.at || '').slice(0, 10) + (it.edited ? ' · edited' : '');
     const err = el('p', { class: 'err', role: 'alert' });
     const act = fn => async (...args) => { err.textContent = ''; try { await fn(...args); } catch (e) { err.textContent = e.message; } };
     const reload = () => openRoom(board, name, into);
@@ -1101,10 +1174,17 @@
       el('div', { class: 'who' }, el('strong', {}, L.name(it.author)), ' · ' + when(it)),
       el('div', { class: it.unreadable ? 'said faint' : 'said' }, words(it)),
       el('div', { class: 'acts' },
+        !it.unreadable && (it.kind === 'file' || it.url) ? el('button', { type: 'button', onclick: act(() => inspect(board, it, reload)) }, 'Inspect') : null,
         it.kind === 'file' ? el('button', { type: 'button', onclick: act(() => download(it)) }, 'Download (' + sizeOf(it.file.size) + ')') : null,
-        it.unreadable ? null : el('button', { type: 'button', onclick: () => { replyTo = it; replying.textContent = 'Replying to ' + L.name(it.author) + ': ' + it.text.slice(0, 60); box.focus(); } }, 'Reply'),
+        it.unreadable ? null : el('button', { type: 'button', onclick: () => { editing = null; replyTo = it; sendButton.textContent = 'Send'; replying.replaceChildren('Replying to ' + L.name(it.author) + ': ' + it.text.slice(0, 60)); box.focus(); } }, 'Reply'),
+        !it.unreadable && it.kind === 'talk' && it.author === L.dev.user ? el('button', { type: 'button', onclick: () => {
+          editing = it; replyTo = null; box.value = it.text; sendButton.textContent = 'Save';
+          replying.replaceChildren('Editing your note. ', el('button', { type: 'button', onclick: () => { editing = null; box.value = ''; sendButton.textContent = 'Send'; replying.replaceChildren(); } }, "Don't edit"));
+          box.focus();
+        } }, 'Edit') : null,
         mine(it) ? el('button', { type: 'button', onclick: act(async () => { if (confirm('Delete this note for everyone?')) { await L.remove(board, it); reload(); } }) }, 'Delete') : null))));
     const replying = el('p', { class: 'locked-hint' });
+    const sendButton = el('button', { class: 'go' }, 'Send');
     const box = el('textarea', { rows: 3, placeholder: 'Write a message or paste a link' });
     const file = el('input', { type: 'file', hidden: true, onchange: act(async () => {
       const f = file.files[0];
@@ -1119,12 +1199,12 @@
     const send = act(async () => {
       const text = box.value.trim();
       if (!text) return;
-      await L.write(board, text, replyTo && replyTo.id);
+      if (editing) { if (text !== editing.text.trim()) await L.edit(board, editing, text); } else await L.write(board, text, replyTo && replyTo.id);
       reload();
     });
     const terms = el('section', {});            // terminals shown in this room (gui/live.js)
     if (globalThis.roomTerminals) globalThis.roomTerminals(terms, board, owner);
-    d.replaceChildren(...[head, links, terms, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, el('button', { class: 'go' }, 'Send'), ' ',
+    d.replaceChildren(...[head, links, terms, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, sendButton, ' ',
       el('button', { type: 'button', onclick: () => file.click() }, 'Add a file'), file)) : null, err].filter(Boolean));
     talk.scrollTop = talk.scrollHeight;
     const help = el('section', { class: 'locked-help' });      // Allow help: under the talk, above the message box
@@ -1201,6 +1281,95 @@
       title: p.value }, what + p.title, el('small', {}, ' ' + p.value));
   }
 
+  /** Inspect: a link or a file looked at here, before it is opened or saved. Nothing leaves until a button is pressed. */
+  async function inspect(board, it, reload) {
+    const err = el('p', { class: 'err', role: 'alert' });
+    const d = el('dialog', { class: 'locked-dialog locked-inspect', onclose: () => d.remove() });
+    const close = el('button', { type: 'button', onclick: () => d.close() }, 'Close');
+    const from = L.name(it.author) + ' · ' + (it.at || '').slice(0, 10) + (it.edited ? ' · edited' : '');
+    const body = [];
+    let forLoyd = null;                                    // what Ask Loyd would send
+    if (it.kind !== 'file') {
+      const { clean, tags } = cleanLink(it.url);
+      let site = it.url, secure = false;
+      try { const u = new URL(it.url); site = u.hostname.replace(/^(www|m)\./, ''); secure = u.protocol === 'https:'; } catch { /* shown as written */ }
+      const go = href => ({ class: 'go', href, target: '_blank', rel: 'noopener noreferrer' });
+      body.push(el('h3', {}, site), el('p', { class: 'locked-address' }, it.url),
+        el('p', { class: 'locked-hint' }, (secure ? 'Secure link' : 'Not a secure link') + ' · ' + from),
+        tags.length ? el('p', { class: 'locked-warn' }, 'It carries ' + (tags.length > 1 ? 'tags' : 'a tag') + ' (' + tags.join(', ') +
+          ') that only ' + (tags.length > 1 ? 'tell' : 'tells') + ' the site who shared it. You can open it without.') : null,
+        el('p', {}, el('a', go(clean), tags.length ? 'Open without the tag' : 'Open'), ' ',
+          tags.length ? el('a', { href: it.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open as it was shared') : null, ' ',
+          el('button', { type: 'button', onclick: () => navigator.clipboard.writeText(clean).catch(() => { err.textContent = 'Copying is not allowed here.'; }) }, 'Copy link')));
+      forLoyd = async () => ({ link: it.url });
+    } else {
+      d.append(el('p', { class: 'locked-hint' }, 'Opening it here…'));
+      document.body.append(d);
+      d.showModal();
+      let bytes;
+      try { bytes = await L.getFile(it); } catch (e) { d.replaceChildren(el('p', { class: 'err' }, e.message), close); return; }
+      const is = sniff(bytes);
+      const facts = el('p', { class: 'locked-hint' }, is.what + ' · ' + sizeOf(bytes.length) + ' · ' + from);
+      body.push(el('h3', {}, it.title || 'file'), facts, el('p', { class: 'locked-good' }, 'Checked: exactly what was sent.'));
+      let img = null;
+      if (is.kind === 'picture' && bytes.length <= 12 * 1024 * 1024) {
+        img = el('img', { class: 'locked-see', alt: 'The picture ' + (it.title || ''), src: 'data:' + is.mime + ';base64,' + b64(bytes) });
+        img.addEventListener('load', () => { facts.textContent = is.what + ' · ' + img.naturalWidth + ' by ' + img.naturalHeight + ' · ' + sizeOf(bytes.length) + ' · ' + from; });
+        body.push(img);
+      } else if (is.kind === 'picture') body.push(el('p', { class: 'locked-hint' }, 'This picture is too big to show here. Download it to open it.'));
+      else if (is.kind === 'text') {
+        const all = dec.decode(bytes.subarray(0, 60000));
+        body.push(el('pre', { class: 'locked-read' }, all.slice(0, 20000)));
+        if (all.length > 20000 || bytes.length > 60000) body.push(el('p', { class: 'locked-hint' }, 'That is the start of it. Download the file to read the rest.'));
+      } else body.push(el('p', { class: 'locked-hint' }, "This kind of file can't be shown here. Download it to open it with another app."));
+      body.push(el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => download(it).catch(e => { err.textContent = e.message; }) }, 'Download')));
+      forLoyd = async () => {
+        const out = { name: it.title || 'file', size: bytes.length };
+        if (img && img.naturalWidth) {
+          let data = '';
+          for (let side = 1024; side >= 256 && (!data || data.length > 200000); side /= 2) {
+            const by = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+            const c = el('canvas', { width: Math.max(1, Math.round(img.naturalWidth * by)), height: Math.max(1, Math.round(img.naturalHeight * by)) });
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            for (const q of [0.8, 0.6, 0.4]) { data = c.toDataURL('image/jpeg', q).split(',')[1]; if (data.length <= 200000) break; }
+          }
+          return { ...out, small: true, of: { width: img.naturalWidth, height: img.naturalHeight, what: is.what }, data };
+        }
+        return { ...out, data: b64(bytes.subarray(0, is.kind === 'text' ? 150000 : 4096)) };
+      };
+    }
+    // Loyd looks too, when asked. Only someone signed in to this Loyd can ask: a guest has no Loyd here.
+    if (!L.dev.guest) {
+      const what = it.kind === 'file' ? 'file' : 'link';
+      const answer = el('div', {});
+      const ask = el('button', { type: 'button', onclick: async () => {
+        err.textContent = '';
+        ask.disabled = true; ask.textContent = 'Loyd is looking…';
+        try {
+          const got = await L.askLoyd(await forLoyd());
+          const says = String(got.says || '').trim();
+          let canPost = true;
+          try { L.writable(board); } catch { canPost = false; }
+          answer.replaceChildren(el('section', { class: 'locked-says' },
+            el('strong', {}, got.by ? 'Loyd says' : 'What it says about itself'), el('p', {}, says),
+            got.note || got.by ? el('p', { class: 'locked-hint' }, got.note || got.by) : null,
+            canPost && says ? el('button', { type: 'button', onclick: async e => {
+              e.target.disabled = true;
+              try {
+                await L.post(board, { v: 1, text: (got.by ? 'Loyd looked at this: ' : 'Inspected: ') + says, url: '', title: '', reply_to: it.id, at: new Date().toISOString() });
+                d.close(); reload();
+              } catch (x) { err.textContent = x.message; e.target.disabled = false; }
+            } }, 'Post it in the room') : null));
+        } catch (e) { err.textContent = e.message; }
+        ask.disabled = false; ask.textContent = 'Ask Loyd again';
+      } }, 'Ask Loyd to look');
+      body.push(el('h3', {}, 'Loyd'), el('p', { class: 'locked-hint' }, 'Ask Loyd sends this one ' + what +
+        ' to this Loyd so it can look. Nothing else leaves the room, and Loyd keeps no copy.'), el('p', {}, ask), answer);
+    }
+    d.replaceChildren(el('h2', {}, 'Inspect'), ...body.filter(Boolean), err, el('p', {}, close));
+    if (!d.isConnected) { document.body.append(d); d.showModal(); }
+  }
+
   async function download(it) {
     const bytes = await L.getFile(it);
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
@@ -1226,7 +1395,7 @@
     openRoom(b.id, b.name, into);
     return true;
   });
-  L._test = { inviteText, hpkeSeal, base32, inviteProof, inviteAuth, hpkeOpen, open, seal, verify, hkdf, unbase32, fingerprint, encMatches, privateKey, arrange, fill, b64, unb64, utf8, join };
+  L._test = { cleanLink, sniff, inviteText, hpkeSeal, base32, inviteProof, inviteAuth, hpkeOpen, open, seal, verify, hkdf, unbase32, fingerprint, encMatches, privateKey, arrange, fill, b64, unb64, utf8, join };
   globalThis.locked = L;
   if (typeof module !== 'undefined') module.exports = L;
 })();

@@ -441,15 +441,17 @@ function inline(text) {
   return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map(t =>
     /^`.+`$/.test(t) ? el('code', {}, t.slice(1, -1)) : /^\*\*.+\*\*$/.test(t) ? el('b', {}, t.slice(2, -2)) : t);
 }
+// Every other paragraph or list is marked "alt": the theme gives it the second reading shade.
 function prose(text) {
   const kids = [];
+  const shade = () => (kids.filter(k => k.tagName !== 'PRE').length % 2 ? { class: 'alt' } : {});
   text.split(/```[^\n]*\n?/).forEach((part, i) => {
     if (i % 2) { kids.push(el('pre', {}, part.replace(/\n$/, ''))); return; }
     for (const block of part.split(/\n{2,}/)) {
       const lines = block.split('\n').filter(l => l.trim());
       if (!lines.length) continue;
-      if (lines.every(l => /^\s*[-*] /.test(l))) kids.push(el('ul', {}, ...lines.map(l => el('li', {}, ...inline(l.replace(/^\s*[-*] /, ''))))));
-      else kids.push(el('p', {}, ...inline(lines.join('\n').replace(/^#+ /gm, ''))));
+      if (lines.every(l => /^\s*[-*] /.test(l))) kids.push(el('ul', shade(), ...lines.map(l => el('li', {}, ...inline(l.replace(/^\s*[-*] /, ''))))));
+      else kids.push(el('p', shade(), ...inline(lines.join('\n').replace(/^#+ /gm, ''))));
     }
   });
   return kids;
