@@ -61,7 +61,7 @@
      "description": "how many lines at most"
     }
    },
-   "run": "if command -v journalctl >/dev/null 2>&1; then\n  journalctl -p err --since \"-{hours}h\" --no-pager -o short 2>/dev/null | grep -v '^-- ' | sed -E 's/^([A-Z][a-z]{2} +[0-9]+ [0-9:]{5})[0-9:]* [^ ]+ /\\1 /' > /tmp/.loyd-errors-$$\n  echo \"$(grep -c . /tmp/.loyd-errors-$$) error lines in {hours} hours. Most repeated:\"\n  sed -E 's/^[A-Z][a-z]{2} +[0-9]+ [0-9:]{5} //; s/\\[[0-9]+\\]//' /tmp/.loyd-errors-$$ | sort | uniq -c | sort -rn | head -5 | cut -c1-220\n  echo \"Newest:\"; tail -n {lines} /tmp/.loyd-errors-$$ | cut -c1-260; rm -f /tmp/.loyd-errors-$$\nelse\n  for f in /var/log/syslog /var/log/messages; do [ -r \"$f\" ] && { echo \"From $f (no time window: the last matching lines):\"; grep -iE 'error|fail|critical|panic|out of memory' \"$f\" | tail -n {lines} | cut -c1-260; exit 0; }; done\n  echo \"No system log found here.\"\nfi"
+   "run": "if command -v journalctl >/dev/null 2>&1; then\n  all=$(journalctl -p err --since \"-{hours}h\" --no-pager -o short 2>/dev/null | grep -v '^-- ' | sed -E 's/^([A-Z][a-z]{2} +[0-9]+ [0-9:]{5})[0-9:]* [^ ]+ /\\1 /')\n  n=$(printf '%s' \"$all\" | grep -c .); echo \"$n error lines in {hours} hours.\"\n  [ \"$n\" = 0 ] && exit 0\n  echo \"Most repeated:\"; printf '%s\\n' \"$all\" | sed -E 's/^[A-Z][a-z]{2} +[0-9]+ [0-9:]{5} //; s/\\[[0-9]+\\]//' | sort | uniq -c | sort -rn | head -5 | cut -c1-220\n  echo \"Newest:\"; printf '%s\\n' \"$all\" | tail -n {lines} | cut -c1-260\nelse\n  for f in /var/log/syslog /var/log/messages; do [ -r \"$f\" ] || continue\n    m=$(grep -iE 'error|fail|critical|panic|out of memory' \"$f\" | tail -n {lines} | cut -c1-260)\n    echo \"From $f (no time window: its last matching lines):\"; printf '%s\\n' \"${m:-  (none)}\"; exit 0; done\n  echo \"No system log found here.\"\nfi"
   },
   {
    "name": "updates",
@@ -104,7 +104,7 @@
      "description": "how many of the newest files to show"
     }
    },
-   "run": "p={path}; [ -d \"$p\" ] || { echo \"No such folder: $p\"; exit 1; }\nfind \"$p\" -xdev -maxdepth 4 -type f -printf '%T@\\t%TY-%Tm-%Td %TH:%TM\\t%s\\t%p\\n' 2>/dev/null | sort -rn | head -n {count} > /tmp/.loyd-last-$$\n[ -s /tmp/.loyd-last-$$ ] || { echo \"No files under $p (looked 4 folders deep).\"; rm -f /tmp/.loyd-last-$$; exit 0; }\nawk -F'\\t' -v now=\"$(date +%s)\" 'NR==1 {h=(now-$1)/3600; if (h<48) printf \"Newest file is %.1f hours old.\\n\", h; else printf \"Newest file is %.0f days old.\\n\", h/24} {s=$3; u=\"B\"; if (s>=1073741824) {s/=1073741824; u=\"GB\"} else if (s>=1048576) {s/=1048576; u=\"MB\"} else if (s>=1024) {s/=1024; u=\"KB\"}; printf \"  %s  %.1f %s  %s\\n\", $2, s, u, $4}' /tmp/.loyd-last-$$; rm -f /tmp/.loyd-last-$$"
+   "run": "p={path}; [ -d \"$p\" ] || { echo \"No such folder: $p\"; exit 1; }\nrows=$(find \"$p\" -xdev -maxdepth 4 -type f -printf '%T@\\t%TY-%Tm-%Td %TH:%TM\\t%s\\t%p\\n' 2>/dev/null | sort -rn | head -n {count})\n[ -n \"$rows\" ] || { echo \"No files under $p (looked 4 folders deep).\"; exit 0; }\nprintf '%s\\n' \"$rows\" | awk -F'\\t' -v now=\"$(date +%s)\" 'NR==1 {h=(now-$1)/3600; if (h<48) printf \"Newest file is %.1f hours old.\\n\", h; else printf \"Newest file is %.0f days old.\\n\", h/24} {s=$3; u=\"B\"; if (s>=1073741824) {s/=1073741824; u=\"GB\"} else if (s>=1048576) {s/=1048576; u=\"MB\"} else if (s>=1024) {s/=1024; u=\"KB\"}; printf \"  %s  %.1f %s  %s\\n\", $2, s, u, $4}'"
   },
   {
    "name": "certs",

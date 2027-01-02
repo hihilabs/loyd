@@ -98,6 +98,9 @@ def forge(tmp_path):
                 ref = rest[len("/commits/"):-len("/status")]
                 return self._send(200, box.status(SHA if ref in ("main", "v0.1.0") else ref))
             if rest == "/commits":
+                at = dict(p.split("=") for p in query.split("&")).get("sha", "main")
+                if len(at) == 40:                            # a commit id is its own newest commit
+                    return self._send(200, [{"sha": at, "commit": {"message": "x", "author": {"name": "Sam", "date": "2027-01-02T08:00:00Z"}}}])
                 return self._send(200, [{"sha": SHA, "commit": {"message": "Fix the thing\n\nbody", "author": {"name": "Sam", "date": "2027-01-02T08:00:00Z"}}}])
             if rest == "/tags" and method == "GET":
                 return self._send(200, box.tags)
@@ -151,14 +154,16 @@ def test_reading_pull_requests_tests_commits_and_tags(forge):
     assert "Tests: passed" in out and "passed  tests / pytest (3.12)" in out
     assert "+10 -3  app/views.py" in out and "+2 -0  app/new.py  (added)" in out
     code, out = forge.run("checks")
-    assert code == 0 and "acme/app at main" in out and "Tests: passed" in out
+    assert code == 0 and "acme/app at main (aaaaaaaa)" in out and "Tests: passed" in out
+    assert "at v0.1.0 (aaaaaaaa)" in forge.run("checks", ref="v0.1.0")[1]      # a tag is looked up to its commit
     assert "Tests: FAILED" in forge.run("checks", ref="b" * 40)[1]
     assert "Tests: none have run" in forge.run("checks", ref="e" * 40)[1]
     assert "aaaaaaaa  2027-01-02T08:00  Sam  Fix the thing" in forge.run("commits", count=1)[1]
     assert forge.run("commits", branch="release-1")[0] == 0
     assert "sha=release-1" in [p for m, p, b in forge.seen if "/commits?" in p][-1]
     assert "v0.1.0  cccccccc  first" in forge.run("tags")[1]
-    assert "running  feature-7  pytest (3.12)  aaaaaaaa" in forge.run("runs")[1]
+    out = forge.run("runs")[1]
+    assert "1 of the newest 1 runs are running or waiting." in out and "running  feature-7  pytest (3.12)  aaaaaaaa" in out
 
 
 def test_a_named_repository_wins_over_the_default_and_a_missing_one_says_so(forge):

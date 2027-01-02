@@ -13,15 +13,17 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 import eval_tools as ev  # noqa: E402
 
+KITS = ["ops", "netdiag", "forge", "server", "resources"]     # every kit with an eval set of its own
+
 
 @pytest.fixture(scope="module")
 def menu():
-    return ev.kit_schemas(["ops", "netdiag"]) + ev.core_schemas()
+    return ev.kit_schemas(KITS) + ev.core_schemas()
 
 
 def test_every_kit_with_an_eval_set_validates(menu):
-    assert ev.available_kits() == ["hard", "netdiag", "ops"]
-    for kit in ("netdiag", "ops"):
+    assert ev.available_kits() == ["forge", "hard", "netdiag", "ops", "resources", "server"]
+    for kit in KITS:
         cases = ev.load_evals(os.path.join(ev.EVAL_DIR, f"{kit}.jsonl"), menu)
         assert len(cases) >= 15
         assert all(c["tool"].startswith(kit + "_") for c in cases)
@@ -29,7 +31,7 @@ def test_every_kit_with_an_eval_set_validates(menu):
 
 
 def test_every_verified_kit_command_has_at_least_one_case(menu):
-    for kit in ("ops", "netdiag"):
+    for kit in KITS:
         cases = ev.load_evals(os.path.join(ev.EVAL_DIR, f"{kit}.jsonl"), menu)
         covered = {c["tool"] for c in cases}
         for s in ev.kit_schemas([kit]):

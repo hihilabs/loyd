@@ -1,0 +1,18 @@
+{"id": "forge-01", "task": "What is waiting to be merged in acme/app?", "tool": "forge_pulls", "args": {"repo": "acme/app"}}
+{"id": "forge-02", "task": "Any open pull requests?", "tool": "forge_pulls"}
+{"id": "forge-03", "task": "Show me the pull requests that were already closed in acme/site.", "tool": "forge_pulls", "args": {"repo": "acme/site", "state": "closed"}}
+{"id": "forge-04", "task": "Did the tests pass on pull request 41?", "tool": "forge_pull", "args": {"number": 41}, "accept": ["forge_pulls", "forge_checks"]}
+{"id": "forge-05", "task": "What does pull request 12 in acme/app change?", "tool": "forge_pull", "args": {"repo": "acme/app", "number": 12}}
+{"id": "forge-06", "task": "Which files does PR 7 touch?", "tool": "forge_pull", "args": {"number": 7}}
+{"id": "forge-07", "task": "Can pull request 58 merge, or does it have conflicts?", "tool": "forge_pull", "args": {"number": 58}, "accept": ["forge_pulls"]}
+{"id": "forge-08", "task": "Are the tests green on the main branch?", "tool": "forge_checks", "accept": ["forge_runs"]}
+{"id": "forge-09", "task": "Did the tests pass on the release-2 branch of acme/app?", "tool": "forge_checks", "args": {"repo": "acme/app", "ref": "release-2"}}
+{"id": "forge-10", "task": "Check the test results for tag v1.4.0.", "tool": "forge_checks", "args": {"ref": "v1.4.0"}}
+{"id": "forge-11", "task": "What were the last five commits on our git server's main branch?", "tool": "forge_commits", "args": {"count": 5}}
+{"id": "forge-12", "task": "Who committed to the staging branch of acme/site most recently?", "tool": "forge_commits", "args": {"repo": "acme/site", "branch": "staging"}}
+{"id": "forge-13", "task": "What is the newest release tag?", "tool": "forge_tags"}
+{"id": "forge-14", "task": "List the last three tags of acme/app.", "tool": "forge_tags", "args": {"repo": "acme/app", "count": 3}}
+{"id": "forge-15", "task": "Is the test runner busy right now?", "tool": "forge_runs"}
+{"id": "forge-16", "task": "My pull request has been waiting on tests for an hour. What is the runner doing in acme/app?", "tool": "forge_runs", "args": {"repo": "acme/app"}}
+{"id": "forge-17", "task": "Which repositories do we have on our own git server?", "tool": "forge_repos"}
+{"id": "forge-18", "task": "Which of our repositories have pull requests open?", "tool": "forge_repos"}

@@ -13,6 +13,9 @@ ships, add a row here in the same change.
 | use it from the Claude apps / VS Code | connect the MCP server | `MCP.md` |
 | check a host: disk, memory, GPUs, containers, logs | just ask; the `ops` kit answers | `kits/ops.json` |
 | find out why the network is down | "the internet is out": `netdiag_triage` walks the layers | `kits/netdiag.json` |
+| see what is waiting to merge, whether tests passed, or cut a release | ask; the `forge` kit talks to our own git host (`forge_pulls`, `forge_pull`, `forge_checks`; merging and tagging ask first) | `kits/forge.json`, `MCP.md` (Kits) |
+| look after a server: services, log errors, updates, cron, certificates, "did the backup run?" | ask; the `server` kit answers | `kits/server.json` |
+| find what is eating a machine: CPU, memory, a graphics card, a full disk, a failing drive | ask; the `resources` kit answers | `kits/resources.json` |
 | look something up in our notes | ask, or `/run search_kb query=...` | `kb/`, `kb.py` |
 | run a long job and come back later | ask for it "in the background" (`run_in_tmux`, `job_output`) | `MCP.md` "Long jobs and tmux" |
 | see what Loyd did | `/audit`, or the `audit_tail` tool (operators) | `audit.py` |

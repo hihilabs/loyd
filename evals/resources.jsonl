@@ -1,0 +1,19 @@
+{"id": "res-01", "task": "Why is this machine so slow? What is using the processor?", "tool": "resources_top", "accept": ["resources_pressure"]}
+{"id": "res-02", "task": "What is eating all the RAM?", "tool": "resources_top", "args": {"by": "memory"}}
+{"id": "res-03", "task": "Show the 5 heaviest programs by memory.", "tool": "resources_top", "args": {"by": "memory", "count": 5}}
+{"id": "res-04", "task": "Which container is using the most CPU?", "tool": "resources_containers"}
+{"id": "res-05", "task": "How much memory is each container taking?", "tool": "resources_containers", "args": {"by": "memory"}}
+{"id": "res-06", "task": "Which program is on which graphics card?", "tool": "resources_gpu_users", "accept": ["ops_gpu_status"]}
+{"id": "res-07", "task": "What is holding memory on GPU 1?", "tool": "resources_gpu_users", "accept": ["ops_gpu_status"]}
+{"id": "res-08", "task": "Are any of the drives failing?", "tool": "resources_disks"}
+{"id": "res-09", "task": "How many hours has the main disk been running?", "tool": "resources_disks"}
+{"id": "res-10", "task": "How hot is the CPU?", "tool": "resources_temps"}
+{"id": "res-11", "task": "Is anything overheating?", "tool": "resources_temps", "accept": ["resources_disks", "ops_gpu_status"]}
+{"id": "res-12", "task": "Is the storage array healthy?", "tool": "resources_array"}
+{"id": "res-13", "task": "Is a parity check running, and how far along is it?", "tool": "resources_array"}
+{"id": "res-14", "task": "The disk is full. What is taking the space under /var?", "tool": "resources_big_folders", "args": {"path": "/var"}}
+{"id": "res-15", "task": "Show the 10 biggest folders in /srv/media.", "tool": "resources_big_folders", "args": {"path": "/srv/media", "count": 10}}
+{"id": "res-16", "task": "Is the box struggling right now?", "tool": "resources_pressure", "accept": ["resources_top", "ops_memory"]}
+{"id": "res-17", "task": "Is it waiting on disk, or short of memory?", "tool": "resources_pressure", "accept": ["ops_memory"]}
+{"id": "res-18", "task": "How much traffic is the network card carrying right now?", "tool": "resources_network"}
+{"id": "res-19", "task": "Is something uploading a lot at the moment?", "tool": "resources_network", "accept": ["resources_containers"]}

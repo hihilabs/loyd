@@ -214,6 +214,43 @@ the dates (see `audits/README.md`); targets outside it are refused before any pa
 is sent. Scans are write-class (operator-only, approved per call). Discovery and
 assessment only: no exploitation, credential guessing or interception.
 
+### Three more kits: forge, server, resources
+
+None of them is on unless its name is in `LOYD_KITS`, and each command leaves the menu by
+itself where its program isn't installed (`LOYD_HIDE_MISSING=on`). They add about 25 tools,
+which is a lot for a small local model: load only the ones a box needs, or trim with
+`LOYD_TOOLS`, and rerun `scripts/eval_tools.py` (sets `forge`, `server`, `resources`).
+
+- `forge`: our own git host (Forgejo). Reads: `forge_repos`, `forge_pulls` (with each one's
+  test result), `forge_pull` (one in full, with its files), `forge_checks`, `forge_commits`,
+  `forge_tags`, `forge_runs`. Writes, each asking first: `forge_merge` (refuses on conflicts
+  and on tests that failed or are still running), `forge_tag`, `forge_sync`.
+- `server`: `server_about`, `server_services` (what failed, or one service with its log),
+  `server_errors`, `server_updates`, `server_cron`, `server_last_written` (did the backup
+  run?), `server_certs`, `server_tailscale`. One write: `server_restart_service`.
+- `resources`: `resources_top`, `resources_containers`, `resources_gpu_users` (which
+  program is on which card), `resources_disks` (SMART, without waking sleeping drives),
+  `resources_temps`, `resources_array` (Unraid parity, Linux RAID, ZFS),
+  `resources_big_folders`, `resources_pressure`, `resources_network`. All read-only.
+
+The write commands ship `"verified": false`, like every kit write: each is switched on
+after one supervised run against the real system.
+
+The forge kit reads a small file on the machine Loyd acts on. It looks for `$LOYD_FORGE_CONF`,
+then `/boot/config/loyd/forge.conf`, `~/.config/loyd/forge.conf`, `/etc/loyd/forge.conf`:
+
+```
+url=https://forge.example.net
+token_file=/path/to/a/file/holding/only/the/token
+repo=owner/name                       # optional: the repository meant when none is named
+resolve=forge.example.net:443:10.0.0.5   # optional: for a name this machine can't look up
+sync=flock -w 120 /tmp/sync.lock python3 /path/to/twoway_sync.py --apply   # optional: what forge_sync runs
+```
+
+The token stays in its own file and is handed to curl on standard input, so it is never
+on a command line or in what Loyd reads back. Give it only the rights Loyd should have:
+a read-only token makes the whole kit look-only, whatever the menu says.
+
 ## Deploying updates
 
 On the MCP host: `deploy/deploy.sh <branch-or-commit>` (`--dry-run` to preview). It tests a

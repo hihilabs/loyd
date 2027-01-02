@@ -1,0 +1,19 @@
+{"id": "server-01", "task": "How long has this server been up?", "tool": "server_about", "accept": ["ops_memory"]}
+{"id": "server-02", "task": "Which version of Linux is this box running?", "tool": "server_about"}
+{"id": "server-03", "task": "Does the server want a reboot?", "tool": "server_about", "accept": ["server_updates"]}
+{"id": "server-04", "task": "Are any services failing?", "tool": "server_services"}
+{"id": "server-05", "task": "Is nginx running?", "tool": "server_services", "args": {"unit": "nginx"}}
+{"id": "server-06", "task": "Show me the last 50 log lines of the postgresql service.", "tool": "server_services", "args": {"unit": "postgresql", "lines": 50}}
+{"id": "server-07", "task": "Since when has the backup.timer unit been active?", "tool": "server_services", "args": {"unit": "backup.timer"}, "accept": ["server_cron"]}
+{"id": "server-08", "task": "Any errors in the system log today?", "tool": "server_errors"}
+{"id": "server-09", "task": "What went wrong on this machine over the last 3 days?", "tool": "server_errors", "args": {"hours": 72}}
+{"id": "server-10", "task": "Are there updates waiting to be installed?", "tool": "server_updates"}
+{"id": "server-11", "task": "How many security updates are pending?", "tool": "server_updates"}
+{"id": "server-12", "task": "What runs on a schedule on this server?", "tool": "server_cron"}
+{"id": "server-13", "task": "Is there a cron job for the nightly export?", "tool": "server_cron"}
+{"id": "server-14", "task": "Did last night's backup run? Look in /mnt/backups/db.", "tool": "server_last_written", "args": {"path": "/mnt/backups/db"}}
+{"id": "server-15", "task": "When was anything last written under /var/exports?", "tool": "server_last_written", "args": {"path": "/var/exports"}}
+{"id": "server-16", "task": "Which of our certificates run out soon?", "tool": "server_certs"}
+{"id": "server-17", "task": "How many days are left on the certificates in /etc/ssl/site?", "tool": "server_certs", "args": {"path": "/etc/ssl/site"}}
+{"id": "server-18", "task": "Which of our devices are online on Tailscale?", "tool": "server_tailscale"}
+{"id": "server-19", "task": "What is this machine sharing over Tailscale?", "tool": "server_tailscale"}
