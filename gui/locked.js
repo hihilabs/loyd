@@ -862,7 +862,9 @@
       await L.write(board, text, replyTo && replyTo.id);
       reload();
     });
-    d.replaceChildren(...[head, links, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, el('button', { class: 'go' }, 'Send'), ' ',
+    const terms = el('section', {});            // terminals shown in this room (gui/live.js)
+    if (globalThis.roomTerminals) globalThis.roomTerminals(terms, board, owner);
+    d.replaceChildren(...[head, links, terms, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, el('button', { class: 'go' }, 'Send'), ' ',
       el('button', { type: 'button', onclick: () => file.click() }, 'Add a file'), file)) : null, err].filter(Boolean));
     talk.scrollTop = talk.scrollHeight;
   }

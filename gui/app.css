@@ -400,3 +400,11 @@ pre.src.diff { display: block; padding: 8px 12px; margin-top: 6px; } #codeview .
 .claude-steps { margin: 6px 0; padding-left: 1.4em; font-size: 12.5px; color: var(--soft); max-height: 220px; overflow-y: auto; }
 .claude-steps code { color: var(--blue); }
 .claude-job summary { cursor: pointer; } .claude-job .said, .claude-run .said { white-space: pre-wrap; }
+/* terminals shown in a room (gui/live.js roomTerminals) */
+.room-terms { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.room-terms[hidden] { display: none; }
+.room-terms h3 { margin: 0 0 4px; font-size: 0.95em; }
+.room-terms ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.room-terms li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.room-terms select { max-width: 14em; }
+.liveterm.watching { height: min(52vh, 460px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
