@@ -7,7 +7,10 @@ const MARKS = { new: 'new', changed: 'changed', gone: 'deleted', moved: 'moved',
 let code = null;                        // {s, box, on, path, tab, list, tie}; null: closed
 // Where it draws: a project's Code tab in its room (box), or the wide dialog (/code, a machine).
 const codeBox = (c = code) => (c && c.box) || $('codeview');
-const openBoxes = () => [...places.values()].filter(p => p.shell);
+// Your own folders on this computer, through the window's helper (loyd-work): "desk".
+const DESK = { id: 'desk', name: 'Your computer', acts: 'your code folders', shell: true };
+const openBoxes = () => [...(me && me.desk ? [DESK] : []), ...[...places.values()].filter(p => p.shell)];
+const boxOf = id => id === 'desk' ? (me && me.desk ? DESK : null) : places.get(id);
 const canCode = () => !!(me && me.operator && !me.hosted && openBoxes().length);
 const upTo = path => path.replace(/\/[^/]+\/?$/, '') || '/';
 const inside = (path, name) => path.replace(/\/$/, '') + '/' + name;
@@ -15,7 +18,7 @@ const inside = (path, name) => path.replace(/\/$/, '') + '/' + name;
 async function openCode(s, box = null) {
   const p = places.get(s.place) || {};
   if (!box && $('codeview').open) $('codeview').close();
-  const c = code = { s, box, on: p.shell ? p.id : openBoxes()[0].id, path: s.cwd || '', tab: 'files', list: null, tie: null, n: 0 };
+  const c = code = { s, box, on: me && me.desk ? 'desk' : p.shell ? p.id : openBoxes()[0].id, path: s.cwd || '', tab: 'files', list: null, tie: null, n: 0 };
   if (!box) $('codeview').showModal();
   drawCode('Opening…');
   if (s.project) {
@@ -27,7 +30,7 @@ async function openCode(s, box = null) {
       if (r.gone) c.note = `This project's folder was on ${r.gone}, which isn't connected any more.`;
     } catch (x) { if (code === c) c.note = x.message; }
   }
-  if (s.codeAt && places.has(s.codeAt.on)) { c.on = s.codeAt.on; c.path = s.codeAt.path; }     // where you were last
+  if (s.codeAt && boxOf(s.codeAt.on)) { c.on = s.codeAt.on; c.path = s.codeAt.path; }     // where you were last
   if (code === c) goTo(c.path);
 }
 
@@ -80,7 +83,7 @@ function changeBody(r) {
 }
 
 function drawCode(wait, ...body) {
-  const c = code, l = c.list, box = places.get(c.on) || {}, s = c.s;
+  const c = code, l = c.list, box = boxOf(c.on) || {}, s = c.s;
   const here = l && l.path === c.path;
   const tied = c.tie && here && c.tie.on === c.on && c.tie.path === c.path;
   const tab = (id, text, go) => el('button', { type: 'button', 'aria-pressed': String(c.tab === id), disabled: !here || (id === 'changes' && !l.root), onclick: go }, text);
@@ -105,6 +108,7 @@ function drawCode(wait, ...body) {
       here && s.project && !tied && el('button', { type: 'button', onclick: keepFolder }, c.tie ? `Move ${s.title} to this folder` : `Use this folder for ${s.title}`),
       tied && el('span', { class: 'meta' }, `${s.title}'s folder`),
       here && el('button', { type: 'button', onclick: shellHere }, 'Shell here'),
+      c.on === 'desk' && deskSwitch(),
       c.box && el('button', { type: 'button', onclick: () => openCode(s), title: 'The same, in a bigger window' }, 'Wider')),
     ...(c.note ? [el('p', { class: 'err' }, c.note)] : []),
     el('div', { class: 'code-main' }, files, el('div', { class: 'reader', 'aria-live': 'polite' }, ...(wait ? [el('p', { class: 'meta' }, wait)] : body.filter(Boolean))))].filter(Boolean));
@@ -119,14 +123,28 @@ async function keepFolder() {
   } catch (x) { c.note = x.message; }
   if (code === c) drawCode('', hello());
 }
+// The terminal on your computer stays off until you switch it on here; the helper keeps the switch.
+function deskSwitch() {
+  const on = deskTerm();
+  return el('button', { type: 'button', 'aria-pressed': String(on),
+    title: on ? 'A real shell as you, in your code folders. Only your own sign-in gets it.' : 'Open the room\u2019s terminal on this computer, as you, in your code folders',
+    onclick: async () => {
+      const c = code;
+      if (!on && !confirm('Switch on a terminal on this computer? It runs as you, in your code folders, and only your own sign-in to this window can use it. Friends never get it.')) return;
+      try { me.desk = { ...me.desk, ...await api('desk', { terminal: !on }) }; c.note = ''; } catch (x) { c.note = x.message; }
+      if (code === c) drawCode('', hello());
+      drawMode();
+    } }, on ? 'Terminal here: on' : 'Terminal here: off');
+}
 function shellHere() {
   const { s, on, path, box } = code;
+  if (on === 'desk' && !deskTerm()) { code.note = 'Switch on the terminal here first (Terminal here: off).'; return drawCode('', hello()); }
   if (!box) $('codeview').close();
-  if (s.place === on) open(s.place, s.project ? { id: s.project, name: s.title } : null); else open(on);
+  if (on === 'desk' || s.place === on) open(s.place, s.project ? { id: s.project, name: s.title } : null); else open(on);
   cur.cwd = path; cur.mode = 'sh';
   drawMode(); drawStatus(); keep(); show('term');
   const L = isLive(cur) && LIVE.get(cur.key);
-  if (L && L.id) type(L, `cd '${path.replace(/'/g, "'\\''")}'\r`);      // the live shell goes there too
+  if (L && L.id && (L.on === 'desk') === (on === 'desk')) type(L, `cd '${path.replace(/'/g, "'\\''")}'\r`);      // the live shell goes there too
   else if (!isLive(cur) && !phone.matches) $('input').focus();
 }
 $('codeview').addEventListener('close', () => {

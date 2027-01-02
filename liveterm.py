@@ -14,6 +14,13 @@ environment, so a shared screen never shows a token. Watching and sandboxes for 
 build on this later (binsky 2027-01-01: friends watch; a friend types only in a sandbox the owner
 opens, with that project's folder and nothing else).
 
+On a standard install Loyd's own machine is his container, so a terminal there sees none of your
+folders. With the Loyd window's helper on your computer (deploy/desktop/loyd-work) switched on, a
+room's terminal opens there instead: a shell as you, in one of your code folders. The helper
+starts it and hands this server the pseudo-terminal (a file descriptor over its socket), so
+everything below works the same; ending it goes back through the helper. That one isn't Loyd's
+shell, so LOYD_MODE doesn't switch it: your own operator sign-in and the helper's switch do.
+
 A terminal lives until its shell exits, someone ends it, or nobody has looked at it for IDLE_S.
 Closing the window doesn't end it; restarting Loyd does. Stdlib only.
 """
@@ -44,6 +51,15 @@ WRITE_MOST = 16_000             # characters in one write: a paste, not a file
 
 class Refused(Exception):
     """Said to the person as it is."""
+
+
+def may_desk(operator):
+    """None when this person may open a terminal on their computer through the helper."""
+    if tools.HOSTED:
+        return "A hosted copy has no computer of yours to open a terminal on."
+    if not operator:
+        return "You are signed in read-only, so there is no terminal for you here."
+    return None
 
 
 def may(operator):
@@ -90,7 +106,7 @@ class Term:
     all = {}
     lock = threading.Lock()
 
-    def __init__(self, user, tab, cwd, cols, rows, title=""):
+    def __init__(self, user, tab, cwd, cols, rows, title="", desk=None):
         self.id = secrets.token_urlsafe(12)
         self.user, self.tab, self.title = user, str(tab or "")[:200], str(title or "")[:200]
         self.cols, self.rows = _fit(cols, rows)
@@ -98,6 +114,13 @@ class Term:
         self.text, self.cut, self.code, self.ended = "", 0, None, False
         self.fresh = True                                   # False once a page picks it up again
         self.news = threading.Condition()
+        self.desk, self.rid = desk, None
+        if desk:                                            # on your computer, through its helper
+            self.fd, self.rid, self.cwd = desk.open(cwd, self.cols, self.rows)
+            self.pid = None
+            threading.Thread(target=self._read, daemon=True).start()
+            audit.record(f"gui:{user}", "terminal_open", {"cwd": self.cwd, "tab": self.tab, "on": "desk"}, "ok", 0, 0, False)
+            return
         home = os.path.expanduser("~")
         start = cwd if cwd and not getattr(tools, "_REMOTE", "") and os.path.isdir(cwd) else home
         self.cwd = cwd or ""
@@ -142,11 +165,14 @@ class Term:
                 self.news.notify_all()
             if not raw:
                 break
-        try:
-            _, status = os.waitpid(self.pid, 0)
-            code = os.waitstatus_to_exitcode(status)
-        except ChildProcessError:
-            code = -1
+        if self.desk:
+            code = self.desk.code(self.rid)
+        else:
+            try:
+                _, status = os.waitpid(self.pid, 0)
+                code = os.waitstatus_to_exitcode(status)
+            except ChildProcessError:
+                code = -1
         try:
             os.close(self.fd)
         except OSError:
@@ -188,8 +214,9 @@ class Term:
         self.cols, self.rows = _fit(cols, rows)
         if self.code is None:
             try:
-                _size(self.fd, self.cols, self.rows)
-                os.killpg(os.getpgid(self.pid), signal.SIGWINCH)
+                _size(self.fd, self.cols, self.rows)      # the kernel tells the shell (SIGWINCH)
+                if self.pid:
+                    os.killpg(os.getpgid(self.pid), signal.SIGWINCH)
             except OSError:
                 pass
 
@@ -197,6 +224,9 @@ class Term:
         if self.code is not None:
             return
         self.ended = True
+        if self.desk:
+            threading.Thread(target=self.desk.end, args=(self.rid,), daemon=True).start()
+            return
         for sig in (signal.SIGHUP, signal.SIGTERM):
             try:
                 os.killpg(os.getpgid(self.pid), sig)
@@ -215,7 +245,8 @@ class Term:
 
     def about(self):
         return {"id": self.id, "tab": self.tab, "title": self.title, "cwd": self.cwd, "since": round(self.t0),
-                "cols": self.cols, "rows": self.rows, "done": self.code is not None, "new": self.fresh}
+                "cols": self.cols, "rows": self.rows, "done": self.code is not None, "new": self.fresh,
+                "on": "desk" if self.desk else "here"}
 
 
 # ── the box's terminals ──────────────────────────────────────────────────────
@@ -230,21 +261,22 @@ def _tidy():
                 del Term.all[t.id]
 
 
-def open_term(user, operator, tab, cwd="", cols=100, rows=30, title=""):
-    """This person's terminal for this tab: the one already running, or a new one."""
-    why = may(operator)
+def open_term(user, operator, tab, cwd="", cols=100, rows=30, title="", desk=None):
+    """This person's terminal for this tab: the one already running, or a new one.
+    desk: open it on the person's computer through the window's helper (see the top)."""
+    why = may_desk(operator) if desk else may(operator)
     if why:
         raise Refused(why)
     _tidy()
     with Term.lock:
         for t in Term.all.values():
-            if t.user == user and t.tab == tab and t.code is None:
+            if t.user == user and t.tab == tab and t.code is None and bool(t.desk) == bool(desk):
                 t.seen = time.time()
                 t.fresh = False
                 return t
         if sum(t.code is None for t in Term.all.values()) >= MOST:
             raise Refused(f"{MOST} terminals are open on this box already. End one first.")
-    t = Term(user, tab, cwd, cols, rows, title)
+    t = Term(user, tab, cwd, cols, rows, title, desk)
     with Term.lock:
         Term.all[t.id] = t
     return t
