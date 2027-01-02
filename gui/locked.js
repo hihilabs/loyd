@@ -666,16 +666,18 @@
     return e;
   }
 
-  /** Draws the rooms list into el, or the set-up button when this browser isn't a device yet. */
-  async function mount(where) {
+  /** Draws the rooms list into el, or the set-up button when this browser isn't a device yet.
+   *  With done, a browser that already holds the keys (or gets them here) calls done() instead of listing. */
+  async function mount(where, done = null) {
     where.replaceChildren(el('p', { class: 'locked-hint' }, 'Opening your rooms…'));
     if (!await L.ready()) {
       where.replaceChildren(
         el('p', { class: 'locked-hint' }, 'Rooms are sealed end to end: only the devices of the people in a room can read it. Set this ' +
           'browser up as one more device of yours to read and write your rooms here.'),
-        el('button', { type: 'button', class: 'go', onclick: () => setup(where) }, 'Open my rooms here'));
+        el('button', { type: 'button', class: 'go', onclick: () => setup(where, done) }, 'Open my rooms here'));
       return;
     }
+    if (done) return done();
     let list;
     try { list = await L.boards(); } catch (e) { where.replaceChildren(el('p', { class: 'err' }, e.message)); return; }
     const make = el('button', { type: 'button', onclick: () => makeRoom(where) }, 'Make a room');
@@ -784,7 +786,7 @@
     mount(list);
   }
 
-  function setup(where) {
+  function setup(where, done = null) {
     const code = el('input', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX', required: true });
     const err = el('p', { class: 'err', role: 'alert' });
     const d = el('dialog', { class: 'locked-dialog' }, el('form', { method: 'dialog', onsubmit: async e => {
@@ -792,7 +794,7 @@
       err.textContent = '';
       try {
         await L.connect(code.value);
-        d.close(); d.remove(); mount(where);
+        d.close(); d.remove(); done ? done() : mount(where);
       } catch (x) { err.textContent = x.message; }
     } },
     el('h2', {}, 'Open my rooms here'),
