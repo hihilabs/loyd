@@ -28,6 +28,7 @@ hihibrain._guarded).
 """
 import json
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -156,7 +157,11 @@ def list_projects(status=""):
     for p in _q(sql + " ORDER BY updated DESC", args):
         n_open = _q("SELECT COUNT(*) c FROM tasks WHERE project_id=? AND status!='done'", (p["id"],))[0]["c"]
         out.append({"id": p["id"], "name": p["name"], "status": p["status"], "open_tasks": n_open})
-    return {"projects": out}
+    if not status:
+        return {"projects": out}
+    # asked for the active ones, he used to say an archived project did not exist
+    rest = _q("SELECT id, name, status FROM projects WHERE status!=? ORDER BY updated DESC LIMIT 20", (status,))
+    return {"projects": out, **({"not_listed": rest} if rest else {})}
 
 
 def create_project(name, description=""):
@@ -726,6 +731,97 @@ def call(name, args, readonly=False):
         return f"ERROR: bad arguments for {name}: {e}"
     except (ValueError, RuntimeError, OSError, sqlite3.Error) as e:
         return f"ERROR: {e}"
+
+
+# ── is this the one they named? (2027-01-02) ────────────────────────────────
+# Seen on Binsky-Box with the real model: asked from another project's tab to delete one
+# project, he guessed an id and deleted a different one, then said he had deleted the one
+# named. Ids mean nothing to a small model, so code looks at what the id really is and at the
+# person's own words, before anything is renamed, put away or removed.
+_AIM_SKIP = set("""a an and the my this that it its one ones of for to in on from with at by as is be please now just can
+    you could would delete remove archive rename call called named name put away move cancel drop clear bring back project
+    projects task tasks note notes memory memories handoff gap event idea item thing loyd all every both make mark set
+    status title change new under over about his her their our your will want need get rid""".split())
+
+
+def _words(text):
+    return re.findall(r"[^\W_]+", str(text or "").casefold())
+
+
+def _stem(w):
+    return w[:-1] if len(w) > 3 and w.endswith("s") else w
+
+
+def _of_kind(name, args):
+    """(what it is called, its id, every row of that kind as {id, label, project_id}) for a call that changes one."""
+    if name in ("delete_project", "update_project"):
+        return "project", args.get("project_id"), _q("SELECT id, name AS label, id AS project_id FROM projects")
+    if name in ("delete_task", "update_task"):
+        return "task", args.get("task_id"), _q("SELECT id, title AS label, project_id FROM tasks")
+    kind = args.get("kind")
+    table, label = _KINDS[kind]
+    where = " WHERE trashed IS NULL AND project_id != 0" if kind == "note" else ""
+    pid = "NULL" if kind == "event" else "project_id"
+    return kind, args.get("id"), _q(f"SELECT id, {label} AS label, {pid} AS project_id FROM {table}{where}")
+
+
+def aimed(name, args, said, project=None):
+    """(verdict, words) for a call that renames, puts away or removes something, `said` being
+    the person's own message and `project` the one they have open. "go": it is what they named.
+    "wrong": they named something else, and the words say what. "ask": their words don't settle
+    it, and the words say what would be changed."""
+    moves = name == "update_task" and any(args.get(k) for k in ("title", "project_id"))
+    if name not in OWNER_ONLY and not moves:
+        return "go", ""
+    try:
+        kind, rid, rows = _of_kind(name, args)
+        it = next(r for r in rows if r["id"] == int(rid))
+    except (KeyError, TypeError, ValueError, StopIteration):
+        return "go", ""                                 # no such thing: the tool itself says so
+    project = int(project) if str(project or "").isdigit() else None
+
+    def show(r):
+        where = ""
+        if kind != "project" and r["project_id"]:
+            p = _q("SELECT name FROM projects WHERE id=?", (r["project_id"],))
+            where = f" in {p[0]['name']}" if p else ""
+        return f"{kind} {r['id']} “{' '.join(str(r['label'] or '').split())[:80]}”{where}"
+
+    text = " " + " ".join(_words(said)) + " "
+    new = " ".join(_words(args.get("name") or args.get("title")))      # the new name is not what it is called now
+    if new and new != " ".join(_words(it["label"])):
+        text = text.replace(f" to {new} ", " | ", 1) if f" to {new} " in text else text.replace(f" {new} ", " | ", 1)
+    # Whole names first, the longest first, so "Shed Door" is not also a hit for "Shed".
+    full, rest = set(), text
+    for label in sorted({" ".join(_words(r["label"])) for r in rows} - {""}, key=len, reverse=True):
+        if f" {label} " in rest:
+            full.add(label)
+            rest = rest.replace(f" {label} ", " | ")
+    mine = " ".join(_words(it["label"]))
+    spoken = {_stem(w) for w in _words(rest) if w not in _AIM_SKIP}
+
+    def part(r):
+        have = {_stem(w) for w in _words(r["label"]) if w not in _AIM_SKIP}
+        return len(have & spoken) / len(have) if have else 0
+    if full:
+        if mine in full:
+            hits = [r for r in rows if " ".join(_words(r["label"])) == mine]
+        elif part(it):
+            return "ask", show(it)
+        else:
+            hits = [r for r in rows if " ".join(_words(r["label"])) in full]
+    else:
+        best = max(map(part, rows))
+        hits = [r for r in rows if best and part(r) == best]
+    if it in hits:
+        near = [r for r in hits if r["project_id"] == project]
+        return ("go", "") if hits == [it] or (kind != "project" and near == [it]) else ("ask", show(it))
+    if hits:
+        return "wrong", (f"Nothing was changed: that id is {show(it)}, and they asked about "
+                         + " or ".join(show(r) for r in hits[:5]) + ". Use the id of the one they named.")
+    if kind == "project" and it["id"] == project and re.search(r"\b(this|it)\b", text):
+        return "go", ""                                 # "archive this project", with it open
+    return "ask", show(it)
 
 
 def install(tool_schemas, impl):

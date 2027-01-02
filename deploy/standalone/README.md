@@ -291,8 +291,12 @@ do before deciding what he shouldn't:
 - **On another machine** you connected in the window (Connect a machine) he gets its whole
   tool menu, shell included. The tools that only look run freely; before any command or
   change there he shows it to you and waits for a yes.
-- **Records** (tasks, notes, memories, handoffs), here, in Hi Hi or on another Loyd, never
-  ask: that is what they are for.
+- **Records** (tasks, notes, memories, handoffs), here, in Hi Hi or on another Loyd, don't
+  ask: that is what they are for. Renaming, archiving or removing one on another Loyd does.
+- **Only what you named.** Before a rename, archive or delete in his own memory, code checks
+  the item he picked against your words. If you named something else, nothing happens and he is
+  told which one you meant. If your words don't settle it ("delete it", or a name that isn't
+  there), you see the item's real name and a yes or no.
 
 What stays, whatever you set, so he can't run away with it: 8 steps to a question, a
 repeated call ends the turn, model and command timeouts, 8 commands at once, the commands he

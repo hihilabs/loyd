@@ -33,14 +33,49 @@ bad()  { printf '%s %s\n' "$(c 31 '✗')" "$*"; }
 ask()  { local a=""; read -r -p "$(c 33 "? $1 [y/N] ")" a </dev/tty; [[ "$a" =~ ^[Yy] ]]; }
 pause(){ read -r -p "$(c 2 'Press Enter to go on…')" _ </dev/tty; }
 
-LOGO_LINES=7      # the art below plus one blank line
+LOGO_LINES=8      # the six rows of art plus two lines under it
 PINNED=0
-ART_TEXT='   _   _ _   _   _ _
-  | | | (_) | | | (_)
-  | |_| |_  | |_| |_
-  |  _  | | |  _  | |
-  |_| |_|_| |_| |_|_|   Loyd, on your own box'
-logo() { printf '\033[35m%s\033[0m\n\n' "$ART_TEXT"; }
+# The logo, as on the app and the window: l, y and d in the window's pink, the o in its blue
+# with a white eye in the middle. One array per letter (no cutting strings, so a C locale
+# can't split a block character); the o comes as its left side, middle and right side.
+ART_L=('██' '██' '██' '██' '██' '  ')
+ART_OL=('   ' ' ▄█' '██ ' '██ ' ' ▀█' '   ')
+ART_OM=('  ' '██' '▄▄' '▀▀' '██' '  ')       # rows 2 and 3 are the eye
+ART_OR=('   ' '█▄ ' ' ██' ' ██' '█▀ ' '   ')
+ART_Y=('        ' '██    ██' '██    ██' '▀█▄  ▄█▀' '  ▀██▀  ' '▄▄█▀    ')
+ART_D=('      ██' ' ▄██████' '██    ██' '██    ██' ' ▀██████' '        ')
+PINK=205 BLUE=81 EYE=231
+# art [pink shade] [letters shown, 0-4] [eye: 1 open, 0 shut]: the logo, no newline at the end
+art() {
+  local p="${1:-$PINK}" n="${2:-4}" e="${3:-1}" i l o y d m
+  for i in 0 1 2 3 4 5; do
+    l="${ART_L[i]}"; y="${ART_Y[i]}"; d="${ART_D[i]}"; m="${ART_OM[i]}"
+    o="\033[38;5;${BLUE}m${ART_OL[i]}"
+    if [ "$i" = 2 ] || [ "$i" = 3 ]; then
+      [ "$e" = 1 ] && o+="\033[38;5;${EYE}m$m" || o+="  "
+    else o+="$m"; fi
+    o+="\033[38;5;${BLUE}m${ART_OR[i]}"
+    [ "$n" -ge 1 ] || l="  "
+    [ "$n" -ge 2 ] || o="        "
+    [ "$n" -ge 3 ] || y="        "
+    [ "$n" -ge 4 ] || d="        "
+    printf '%b' "\033[38;5;${p}m$l  $o  \033[38;5;${p}m$y  $d\033[0m"
+    if [ "$i" = 5 ]; then printf '   \033[2mon your own box\033[0m'; else printf '\n'; fi
+  done
+}
+logo() { art; printf '\n\n'; }
+# Once, when the menu opens: the letters land one by one, then the eye opens.
+INTRO=0
+intro() {
+  [ "$INTRO" = 0 ] && [ -t 1 ] || return 0
+  INTRO=1
+  local n
+  for n in 1 2 3 4; do printf '\033[H'; art "$PINK" "$n" 0; sleep 0.09; done
+  for n in 218 212 211; do printf '\033[H'; art "$n" 4 0; sleep 0.05; done
+  printf '\033[H'; art "$PINK" 4 1; sleep 0.12
+  printf '\033[H'; art "$PINK" 4 0; sleep 0.08          # a blink
+  printf '\033[H'
+}
 
 # While Loyd waits on Docker, the logo glows (pinned logo) or a spinner turns (small
 # terminal). One small background loop, stopped as soon as the answer is in.
@@ -55,7 +90,7 @@ glow_start() {
     i=0
     while :; do
       if [ "$PINNED" = 1 ]; then
-        printf '\0337\033[1;1H\033[38;5;%sm%s\033[0m\0338' "${shades[i % ${#shades[@]}]}" "$ART_TEXT"
+        printf '\0337\033[1;1H%s\0338' "$(art "${shades[i % ${#shades[@]}]}")"
       else
         printf '\r%s %s' "$(c 2 'Checking on Loyd…')" "${spin:i % 4:1}"
       fi
@@ -67,7 +102,7 @@ glow_start() {
 glow_stop() {
   if [ -n "$GLOW_PID" ]; then
     kill "$GLOW_PID" 2>/dev/null; wait "$GLOW_PID" 2>/dev/null; GLOW_PID=""
-    [ "$PINNED" = 1 ] && printf '\0337\033[1;1H\033[35m%s\033[0m\0338' "$ART_TEXT"   # back to its steady colour
+    [ "$PINNED" = 1 ] && printf '\0337\033[1;1H%s\0338' "$(art)"   # back to its steady colour
   fi
   printf '\r\033[K'
 }
@@ -80,13 +115,13 @@ banner() {
   if [ -t 1 ] && [ "$rows" -ge 30 ]; then
     if [ "$PINNED" = 0 ]; then
       clear 2>/dev/null || printf '\033[2J'
-      printf '\033[H'; logo
+      printf '\033[H'; intro; logo
       printf '\033[%d;%dr' "$((LOGO_LINES + 1))" "$rows"
       PINNED=1
     fi
     printf '\033[%d;1H\033[J' "$((LOGO_LINES + 1))"     # clear only under the logo
   else
-    unpin; clear 2>/dev/null || true; logo
+    unpin; clear 2>/dev/null || true; intro; logo
   fi
 }
 trap 'glow_stop >/dev/null; unpin' EXIT
