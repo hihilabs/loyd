@@ -8,7 +8,13 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
-Settings says which Loyd app this is ("Loyd app 0.29") under its title, from the next build on.
+Settings says which Loyd app this is ("Loyd app 0.32") under its title, from the next build on.
+0.31: **Invite a friend who has their own Tailscale.** Invite by text first asks how they reach your
+Loyd. Someone with a Tailscale of their own, or none yet, gets two steps, the Tailscale one first: a
+link that adds your Loyd's machine to their Tailscale while they stay on their own account. When your
+Loyd holds a Tailscale key (set up once in the Loyd window) it makes that link itself, one per invite,
+and Open invites says when they have accepted it. With no link at all the app says why the room link
+wouldn't open for them, and makes no invite.
 0.29: **Rooms on every Loyd, not only the first.** With rooms on more than one Loyd, a new room asks
 where it lives, with a button for each Loyd and your own one first, and People and codes lists the
 people on each Loyd, so someone who is only on your second Loyd can be checked from there. On the
