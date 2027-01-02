@@ -21,6 +21,9 @@ bridge folder as hihi-helpers), and does a few fixed things, nothing else:
             folders. Off until you switch it on in the window (HIHI_DESK_TERMINAL=on in
             helpers.env). The shell's pseudo-terminal is handed to the window over this socket,
             so what you type goes straight to it; this helper keeps the shell and ends it.
+  sandbox   the same for one friend in a room: a shell in a bubblewrap jail that holds only
+            that project's folder (read and write), with no network, no GPU, no other files
+            and none of your variables. Needs the terminal switched on and bwrap installed.
 
 hihi-helpers stays look-only; changing code lives here, where it can be read on its own.
 
@@ -440,8 +443,43 @@ def _reap(tid, pid):
     TERMS.get(tid, {})["code"] = code
 
 
-def open_term(cwd, cols, rows):
-    """A login shell on a new pseudo-terminal; -> (id, the terminal's master end)."""
+SANDBOX_ETC = ["alternatives", "bash.bashrc", "inputrc", "localtime", "terminfo", "ssl", "ca-certificates",
+               "nsswitch.conf", "ld.so.cache", "ld.so.conf", "ld.so.conf.d", "vim", "nanorc", "gitconfig",
+               "mime.types", "magic", "profile.d", "environment"]
+
+
+def bwrap():
+    return shutil.which("bwrap") or ""
+
+
+def sandbox_argv(folder):
+    """A jail with only `folder`, mounted at /home/friend/<its name>. No network, a bare /dev (no GPU),
+    no /run (no desktop, no sockets), nothing of /home or /root, a fresh /tmp, and no inherited environment."""
+    name = re.sub(r"[^\w.-]", "_", os.path.basename(folder)) or "project"
+    inside_ = f"/home/friend/{name}"
+    # No --new-session: the jail keeps this pseudo-terminal as its own, so Ctrl-C works. Nothing outside
+    # reads that terminal (the window holds its other end), so typing pushed into it reaches only the jail.
+    argv = [bwrap(), "--die-with-parent", "--unshare-all", "--cap-drop", "ALL", "--clearenv",
+            "--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--tmpfs", "/home", "--dir", "/home/friend", "--bind", folder, inside_, "--chdir", inside_]
+    for top in ("bin", "sbin", "lib", "lib32", "lib64", "libx32"):
+        p = "/" + top
+        if os.path.islink(p):
+            argv += ["--symlink", os.readlink(p), p]
+        elif os.path.isdir(p):
+            argv += ["--ro-bind", p, p]
+    for e in SANDBOX_ETC:
+        argv += ["--ro-bind-try", "/etc/" + e, "/etc/" + e]
+    argv += ["--setenv", "HOME", "/home/friend", "--setenv", "USER", "friend", "--setenv", "TERM", "xterm-256color",
+             "--setenv", "COLORTERM", "truecolor", "--setenv", "LANG", "C.UTF-8",
+             "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "PS1", "sandbox:\\w$ ",
+             "--hostname", "sandbox", "--", "/bin/bash", "--noprofile", "--norc", "-i"]
+    return argv
+
+
+def open_term(cwd, cols, rows, sandbox=False):
+    """A login shell on a new pseudo-terminal; -> (id, the terminal's master end).
+    sandbox: the friend's jail instead (see sandbox_argv)."""
     if not terminal_on():
         raise Cant("The terminal on this computer is off. Switch it on in the room first.")
     live = [t for t in TERMS.values() if t.get("code") is None]
@@ -450,10 +488,19 @@ def open_term(cwd, cols, rows):
     start = inside(cwd or (roots()[0] if roots() else ""))
     if not os.path.isdir(start):
         raise Cant("That folder isn't there any more.")
-    shell = os.environ.get("SHELL") or "/bin/bash"
-    if not os.access(shell, os.X_OK):
-        shell = "/bin/sh"
-    argv = [shell, "-l"] if os.path.basename(shell) in ("bash", "zsh", "sh", "fish", "dash") else [shell]
+    if sandbox:
+        if start in roots():
+            raise Cant("A sandbox holds one project's folder, not all of your code folders. Pick the project's folder first.")
+        if protected(start):
+            raise Cant("This is hihilabs' own code. It is changed only from an editor session, so it gets no sandbox.")
+        if not bwrap():
+            raise Cant("Sandboxes need bubblewrap on this computer (sudo apt install bubblewrap).")
+        argv = sandbox_argv(start)
+    else:
+        shell = os.environ.get("SHELL") or "/bin/bash"
+        if not os.access(shell, os.X_OK):
+            shell = "/bin/sh"
+        argv = [shell, "-l"] if os.path.basename(shell) in ("bash", "zsh", "sh", "fish", "dash") else [shell]
     env = helpers.clean_env()                             # no metered keys, as for Claude
     for k in list(env):                                   # nor Loyd's or this helper's settings, nor
         if k.startswith(("HIHI_", "LOYD_")) or SECRET_NAME.search(k):     # anything named like a secret
@@ -480,7 +527,7 @@ def open_term(cwd, cols, rows):
     except (OSError, ValueError, TypeError):
         pass
     tid = secrets.token_urlsafe(9)
-    TERMS[tid] = {"pid": pid, "code": None, "cwd": start, "at": time.time()}
+    TERMS[tid] = {"pid": pid, "code": None, "cwd": start, "at": time.time(), "sandbox": sandbox}
     threading.Thread(target=_reap, args=(tid, pid), daemon=True).start()
     return tid, fd
 
@@ -541,8 +588,8 @@ class Handler(socketserver.StreamRequestHandler):
                 return emit({"roots": roots(), "terminal": terminal_on()})
             if op == "desk_set":
                 return emit({"roots": roots(), "terminal": set_terminal(req.get("terminal") is True)})
-            if op == "term":
-                tid, fd = open_term(req.get("cwd"), req.get("cols"), req.get("rows"))
+            if op in ("term", "sandbox"):
+                tid, fd = open_term(req.get("cwd"), req.get("cols"), req.get("rows"), sandbox=op == "sandbox")
                 try:
                     socket.send_fds(self.connection, [json.dumps({"kind": "term", "id": tid, "cwd": TERMS[tid]["cwd"]}).encode() + b"\n"], [fd])
                 finally:
