@@ -1201,7 +1201,7 @@ public class BoardsActivity extends Screen {
         });
     }
 
-    /** People and codes, from the list: the people on every Loyd this phone is on, not only the first. */
+    /** My answer to someone who asks to be let on a Loyd of mine; the page comes back either way. */
     private void answer(Locked l, Locked.Ask a, boolean let) {
         App.run(this, () -> {
             l.answer(a.id, let);
@@ -1210,6 +1210,7 @@ public class BoardsActivity extends Screen {
         }, ok -> people(), this::people);
     }
 
+    /** People and codes, from the list: the people on every Loyd this phone is on, not only the first. */
     private void people() {
         at = BOARD;
         cur = null;
