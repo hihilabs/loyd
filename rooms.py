@@ -84,6 +84,12 @@ def listing():
     return [{**_about(r["board"]), "place": r["place"], "project": r["project"], "name": r["name"]} for r in rows]
 
 
+def of(board):
+    """The project a board is the room of: {"place", "project", "name"}, or None."""
+    rows = _q("SELECT place, project, name FROM project_rooms WHERE board=?", (str(board or "").lower(),))
+    return {"place": rows[0]["place"], "project": rows[0]["project"], "name": rows[0]["name"]} if rows else None
+
+
 def for_person(person):
     """Rooms on the boards this phone's person is on: board id to its project, for "Open the project"."""
     rows = _q("SELECT r.board, r.place, r.project, r.name FROM project_rooms r JOIN board_members m "

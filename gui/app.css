@@ -462,6 +462,8 @@ body.notes-page #notes { position: fixed; inset: 0; margin: 0; width: 100vw; hei
 .room-terms ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .room-terms li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .room-terms select { max-width: 14em; }
+.room-term-state { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; margin: 8px 0; }
+.room-term-state p { margin: 2px 0; } .room-term-state .quick { margin-top: 6px; }
 .liveterm.watching { height: min(52vh, 460px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
 /* editing a file on your computer (gui/code.js editBody) */
 .editing { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
