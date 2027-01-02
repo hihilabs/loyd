@@ -8,6 +8,13 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.28: **Rooms you can read at a glance.** The list is cards in two groups, Yours and Shared with you,
+each with its own colour on the edge (amber when a room can't open until you compare codes). A card
+shows the room's name, then tags for who it is from, which Loyd holds it and whether it is a
+project's room, a count of new notes, and who wrote last. Search sits at the top and narrows the
+rooms as you type; New room is the one filled button. Inside a room, Talk, Links, Files and People
+are tabs, each note is a card, and the box to write in stays at the bottom with Send and + File.
+Back goes from a tab to the talk, then to the list. Same theme colours as the window.
 0.27: **A room on your second Loyd opens.** With rooms on more than one Loyd, a tap on a room that
 lives on any but the first said "That room isn't there any more", from the list, from a project's
 front page and from a notification. Each room now opens on the Loyd that holds it.
