@@ -8,6 +8,11 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.33: **A room's terminal, from the Rooms screen.** Every room has a Terminal tab. It lists the
+terminals shown in the room: tap one to watch it, or to type in the sandbox its owner opened for you
+(the whole screen, with Esc, Tab, Ctrl and arrow keys above the keyboard). For a room of your own it
+also says where the terminal on your computer stands, Not connected, Off or On, with the next step
+as a button: Turn it on, Open the terminal, Open a sandbox for a friend, Take it back.
 0.29: **Rooms on every Loyd, not only the first.** With rooms on more than one Loyd, a new room asks
 where it lives, with a button for each Loyd and your own one first, and People and codes lists the
 people on each Loyd, so someone who is only on your second Loyd can be checked from there. On the

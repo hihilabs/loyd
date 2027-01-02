@@ -14,6 +14,7 @@ import java.util.List;
  *   Check files <server> <codeA>
  *   Check desktop <server> <codeA>   (the window's side runs in tests/locked_window.js)
  *   Check two <server1> <server2> <codeA@1> <codeA@2> <codeB@2> <codeB@2 again>
+ *   Check term <server> <codeA>      (prints the room; waits for the owner's window to show a terminal in it)
  *   Check vectors <locked-vectors.json>
  *   Check server <http://host:port/> <codeA> <codeB> <codeA2> <codeB2>
  */
@@ -50,6 +51,7 @@ final class Check {
         else if (args[0].equals("desktop")) desktop(args[1], args[2]);
         else if (args[0].equals("two")) two(args[1], args[2], args[3], args[4], args[5], args[6]);
         else if (args[0].equals("vectors")) vectors(args[1]);
+        else if (args[0].equals("term")) term(args[1], args[2]);
         else server(args[1], args[2], args[3], args[4], args[5]);
         System.out.println(passed + " passed");
     }
@@ -92,6 +94,47 @@ final class Check {
         ok(room.talk.size() == 7, "a loop of replies loses nothing");
         ok(Locked.firstLink("look https://x.com/a?b=1, nice").equals("https://x.com/a?b=1"), "a pasted link is found");
         ok(Locked.firstLink("no link here").isEmpty(), "no link, no link");
+        // a room's Terminal tab: what each row is called, and which rows are the owner's to end
+        JSONObject own = new JSONObject("{\"terminals\":[{\"id\":\"t1\",\"sandbox\":null},{\"id\":\"t2\",\"sandbox\":7}],"
+                + "\"people\":[{\"id\":7,\"name\":\"Dexter\"}]}");
+        ok(Locked.termName(new JSONObject("{\"id\":\"t1\",\"sandbox\":false,\"yours\":false}"), own).equals("A live terminal"),
+                "a shown terminal is a live terminal");
+        ok(Locked.termName(new JSONObject("{\"id\":\"t2\",\"sandbox\":true,\"yours\":false}"), own).equals("Dexter\u2019s sandbox"),
+                "the owner sees whose sandbox it is");
+        ok(Locked.termName(new JSONObject("{\"id\":\"t2\",\"sandbox\":true,\"yours\":false}"), null).equals("A sandbox"),
+                "a friend sees only that it is a sandbox");
+        ok(Locked.termName(new JSONObject("{\"id\":\"t2\",\"sandbox\":true,\"yours\":true}"), null).equals("Your sandbox"),
+                "the one it is for sees it as theirs");
+        ok(Locked.termOf(own, "t2").optInt("sandbox") == 7 && Locked.termOf(own, "nope") == null && Locked.termOf(null, "t1") == null,
+                "only the owner's own terminals get Take it back or Stop showing");
+        ok(Locked.body("id", "t1", "board", JSONObject.NULL).toString().equals("{\"id\":\"t1\",\"board\":null}")
+                || Locked.body("id", "t1", "board", JSONObject.NULL).toString().equals("{\"board\":null,\"id\":\"t1\"}"),
+                "Stop showing sends the room as null");
+    }
+
+    /**
+     * A room's Terminal tab, against a real Loyd: the room starts with none; once its owner's window
+     * shows a terminal there (this waits up to a minute for that), the phone lists it to watch.
+     */
+    static void term(String url, String codeA) throws Exception {
+        Locked a = new Locked(new Wire(), new Memory());
+        a.pair(url, codeA, "A");
+        a.newKeys(false);
+        String board = a.createBoard("Garden talk");
+        ok(a.terminals(board).length() == 0, "a new room shows no terminals");
+        ok(!a.token().isEmpty() && a.server().equals(url), "the terminal page gets this room's sign-in and its Loyd");
+        System.out.println("BOARD " + board);
+        org.json.JSONArray shown = a.terminals(board);
+        for (int i = 0; i < 120 && shown.length() == 0; i++) {
+            Thread.sleep(500);
+            shown = a.terminals(board);
+        }
+        ok(shown.length() == 1, "the terminal its owner showed is listed");
+        JSONObject t = shown.getJSONObject(0);
+        ok(!t.optBoolean("yours") && !t.optBoolean("sandbox") && !t.optBoolean("done") && !t.has("cwd"),
+                "it is one to watch, with nothing of the owner's folders");
+        ok(Locked.termName(t, null).equals("A live terminal"), "and it reads as a live terminal");
+        System.out.println("TERM " + t.getString("id"));
     }
 
     /**
