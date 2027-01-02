@@ -446,3 +446,12 @@ body.notes-page #notes { position: fixed; inset: 0; margin: 0; width: 100vw; hei
 .note-body ul.boxes input { appearance: none; width: 16px; height: 16px; border: 1.5px solid var(--faint); border-radius: 3px; background: var(--bg); display: grid; place-content: center; flex: none; }
 .note-body ul.boxes input:checked { background: var(--pink); border-color: var(--pink); }
 .note-body ul.boxes input:checked::after { content: ""; width: 4px; height: 8px; border: solid var(--on-pink); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+/* ── Claude at work in a room (work.js) ── */
+.room-claude { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; background: var(--bg); }
+.room-claude h3 { margin: 0 0 6px !important; } .room-claude h3 .open-tag { margin-left: 4px; }
+.room-claude select { font: inherit; color: var(--text); background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
+.claude-ask textarea { width: 100%; resize: vertical; color: var(--text); }
+.claude-ask .quick { align-items: center; } .claude-ask .meta { font-size: 12px; }
+.claude-steps { margin: 6px 0; padding-left: 1.4em; font-size: 12.5px; color: var(--soft); max-height: 220px; overflow-y: auto; }
+.claude-steps code { color: var(--blue); }
+.claude-job summary { cursor: pointer; } .claude-job .said, .claude-run .said { white-space: pre-wrap; }
