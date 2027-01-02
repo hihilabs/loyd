@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import socket
+import shutil
 import subprocess
 import sys
 import threading
@@ -173,3 +174,69 @@ def test_the_window_runs_a_job_and_keeps_it(box, tmp_path, monkeypatch):
         assert "goodbye" in open(os.path.join(box["repo"], "app.py")).read()
     finally:
         srv.shutdown()
+
+
+PI = """#!/usr/bin/python3
+import json, os, sys
+given = sys.stdin.read()
+saw = {"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": given, "env": sorted(os.environ),
+       "home": sorted(os.listdir(os.environ["HOME"])),
+       "sees": [p for p in given.split() if p.startswith("/") and os.path.exists(p)]}
+try:
+    open(os.path.join(os.environ["HOME"], "escaped.txt"), "w").write("out")
+    saw["escaped"] = True
+except OSError:
+    saw["escaped"] = False
+say = lambda m: print(json.dumps(m), flush=True)
+say({"type": "agent_start"})
+say({"type": "tool_execution_start", "toolCallId": "c1", "toolName": "edit", "args": {"path": "app.py"}})
+open("app.py", "a").write("def goodbye():\\n    return 'bye'\\n")
+say({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": json.dumps(saw)}]}})
+say({"type": "agent_end", "messages": [], "willRetry": False})
+"""
+
+
+def _pi(box, tmp_path, monkeypatch, model):
+    (tmp_path / "pibin").mkdir(exist_ok=True)
+    fake = tmp_path / "pibin" / "pi"
+    fake.write_text(PI)
+    fake.chmod(0o755)
+    monkeypatch.setenv("HIHI_PI", str(fake))
+    if model:
+        monkeypatch.setenv("HIHI_PI_MODEL", model)
+    else:
+        monkeypatch.delenv("HIHI_PI_MODEL", raising=False)
+    monkeypatch.delenv("HIHI_PI_SUBSCRIPTION", raising=False)
+
+
+def test_pi_takes_a_job_on_a_local_model_only(box, tmp_path, monkeypatch):
+    _pi(box, tmp_path, monkeypatch, "anthropic/claude-sonnet-5")
+    pi = [e for e in ask(box, {"op": "repos"})[0]["engines"] if e["id"] == "pi"][0]
+    assert "could bill an API" in pi["off"]
+    said = ask(box, {"op": "work", "repo": box["repo"], "ask": "x", "engine": "pi"})[0]
+    assert said["kind"] == "error" and "could bill an API" in said["text"]
+    monkeypatch.setenv("HIHI_PI_MODEL", "ollama/qwen3.5:4b")
+    assert [e for e in ask(box, {"op": "repos"})[0]["engines"] if e["id"] == "pi"][0]["plan"] == "ollama/qwen3.5:4b"
+    if not shutil.which("bwrap"):
+        said = ask(box, {"op": "work", "repo": box["repo"], "ask": "x", "engine": "pi"})[-1]
+        assert "bubblewrap" in json.dumps(said), said
+        pytest.skip("bwrap isn't installed here: Pi needs its jail")
+    out = ask(box, {"op": "work", "repo": box["repo"], "engine": "pi",
+                    "ask": f"Add goodbye() {box['repo']}/app.py /etc/passwd {box['code']}"})
+    assert [e["kind"] for e in out] == ["started", "tool", "done"], out
+    assert out[1]["name"] == "Edit" and out[1]["args"] == {"path": "app.py"}
+    assert out[-1]["end"]["kind"] == "answer" and out[-1]["job"]["engine"] == "pi"
+    saw = json.loads(out[-1]["end"]["text"])
+    argv = saw["argv"]
+    assert saw["cwd"] == out[-1]["job"]["copy"] and "ANTHROPIC_API_KEY" not in saw["env"] and "SAW" not in saw["env"]
+    # the jail: its home and /tmp are empty and thrown away; nothing it writes there reaches yours
+    assert saw["sees"] == [] and saw["home"] in ([], [".pi"])
+    assert not os.path.exists(os.path.join(work.HOME, "escaped.txt"))
+    assert argv[argv.index("--tools") + 1] == "read,edit,write,grep,find,ls" and "bash" not in argv[argv.index("--tools") + 1]
+    for flag in ("--no-session", "--no-extensions", "--no-skills", "--no-mcp", "--no-context-files"):
+        assert flag in argv
+    assert argv[argv.index("--model") + 1] == "ollama/qwen3.5:4b" and "Add goodbye()" in saw["stdin"]
+    assert "goodbye" not in open(os.path.join(box["repo"], "app.py")).read()        # on the copy until Keep
+    monkeypatch.setenv("HIHI_PI_MODEL", "anthropic/claude-sonnet-5")
+    monkeypatch.setenv("HIHI_PI_SUBSCRIPTION", "on")                               # signed in with a plan
+    assert "off" not in [e for e in ask(box, {"op": "repos"})[0]["engines"] if e["id"] == "pi"][0]
