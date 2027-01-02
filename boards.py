@@ -356,6 +356,8 @@ def boards_(me, data, _q_, method="GET"):
     if method == "GET":
         return {"boards": [_card(b) for b in _my_boards(me)]}
     pk = _uuid(data.get("id"), "id")
+    if _guest(me):          # a friend in by a link uses the rooms they were asked into, not this Loyd's disk
+        raise Refused("rooms on this Loyd are made by the person who runs it: ask them for one", 403)
     _person_id(me)
     if _one("SELECT COUNT(*) n FROM locked_boards WHERE owner=?", (me,))["n"] >= MAX_BOARDS:
         raise Refused("too many rooms")
