@@ -15,8 +15,17 @@ bridge folder as hihi-helpers), and does a few fixed things, nothing else:
             Only when your checkout has nothing uncommitted, so nothing of yours is mixed in.
   drop      throw the copy and its branch away
   jobs      what is open
+            A job can go to Pi instead of Claude Code (the Pi coding agent, `pi`), when it is
+            installed and HIHI_PI_MODEL names a local model (ollama/..., lmstudio/..., llamacpp/...)
+            or HIHI_PI_SUBSCRIPTION=on says you signed Pi in with a plan, not an API key. Pi gets
+            the same fence: read, edit, write, grep, find and ls, no shell, no extensions,
+            skills, MCP or context files, nothing saved, API key variables removed. Pi's file tools
+            take any path, so Pi runs in a bubblewrap jail that holds the copy (and Pi itself,
+            Node and ~/.pi) and nothing else of yours; no bwrap, no Pi.
   look      the room's code view on your real folders: a folder, a file, or what changed
             (the window's own codeview.py, run here, only inside your code folders)
+  save      editing in the room: writes one text file back, only inside your code folders,
+            only when it hasn't changed since you opened it, never a key file or hihilabs' code
   term      the room's live terminal on this computer, as you, starting in one of your code
             folders. Off until you switch it on in the window (HIHI_DESK_TERMINAL=on in
             helpers.env). The shell's pseudo-terminal is handed to the window over this socket,
@@ -71,7 +80,7 @@ sys.dont_write_bytecode = _was
 
 HOME = helpers.HOME
 HIHI_HOME = helpers.HIHI_HOME
-MAX_REQUEST = 200_000
+MAX_REQUEST = 600_000            # a saved file (EDIT_MOST) with its JSON escapes
 SHOW = 200_000                 # characters of one job's changes
 GIT = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "core.hooksPath=/dev/null"]
 NEVER = re.compile(r"hihilabs/hihi\.labs(\.git)?$|github-hihi-labs:|/hihi\.labs(\.git)?$", re.I)
@@ -193,7 +202,7 @@ def _job(jid):
     return j
 
 
-def start_copy(path, ask):
+def start_copy(path, ask, engine="claude"):
     """A worktree on a new branch from what the checkout has now."""
     if protected(path):
         raise Cant("This is hihilabs' own code. It is changed only from an editor session, never from the app.")
@@ -203,8 +212,129 @@ def start_copy(path, ask):
     base = git(["rev-parse", "HEAD"], path).strip()
     on = git(["rev-parse", "--abbrev-ref", "HEAD"], path).strip()
     git(["worktree", "add", "-q", "-b", branch, copy, base], path)
-    return _set(jid, id=jid, repo=path, copy=copy, branch=branch, base=base, on=on, ask=ask[:2000],
+    return _set(jid, id=jid, repo=path, copy=copy, branch=branch, base=base, on=on, ask=ask[:2000], engine=engine,
                 state="working", started=time.time())
+
+
+PI_LOCAL = re.compile(r"^(ollama|lmstudio|llamacpp|llama\.cpp|vllm|local)/[\w./:@-]+$", re.I)
+PI_TOOLS = "read,edit,write,grep,find,ls"
+
+
+def pi_program():
+    return helpers._program("HIHI_PI", "pi", "~/.local/bin/pi", "~/.npm-global/bin/pi", "~/.bun/bin/pi")
+
+
+def pi_model():
+    """The model Pi may use, or Cant: a local one, or whatever you signed Pi in with on a plan."""
+    model = (settings().get("HIHI_PI_MODEL") or "").strip()
+    if not model:
+        raise Cant("Pi needs a model first: set HIHI_PI_MODEL (for example ollama/qwen3.5:4b) in helpers.env.")
+    if not PI_LOCAL.match(model) and settings().get("HIHI_PI_SUBSCRIPTION", "").lower() not in ("on", "1", "yes", "true"):
+        raise Cant(f"{model} could bill an API. Use a local model (ollama/...), or set HIHI_PI_SUBSCRIPTION=on "
+                   "once Pi is signed in with a plan (pi auth login).")
+    return model
+
+
+def engines():
+    """Who can take a job on this computer."""
+    out = []
+    if helpers.claude_program():
+        out.append({"id": "claude", "name": "Claude Code", "plan": "your claude.ai plan"})
+    if pi_program():
+        try:
+            model = pi_model()
+            out.append({"id": "pi", "name": "Pi", "plan": model if PI_LOCAL.match(model) else f"{model}, on your plan"})
+        except Cant as e:
+            out.append({"id": "pi", "name": "Pi", "off": str(e)})
+    return out
+
+
+def _pi_parts():
+    """What Pi needs to run in its jail: (the program, folders to show it read-only, PATH)."""
+    prog = os.path.realpath(pi_program())
+    ro, path = [], ["/usr/local/bin", "/usr/bin", "/bin"]
+    top = prog
+    while top not in ("/", "") and os.path.basename(top) != "node_modules":
+        top = os.path.dirname(top)
+    ro.append(os.path.dirname(top) if os.path.basename(top) == "node_modules" else os.path.dirname(prog))
+    try:
+        with open(prog, "rb") as f:
+            node_script = b"node" in f.readline(200)
+    except OSError:
+        node_script = False
+    node = shutil.which("node") if node_script else None
+    if node:
+        real = os.path.realpath(node)
+        ro.append(os.path.dirname(os.path.dirname(real)))
+        path.insert(0, os.path.dirname(real))
+    return prog, [r for r in ro if not r.startswith("/usr/")], ":".join(path)
+
+
+def pi_jail(cmd, copy):
+    """Pi's argv inside bubblewrap: the job's copy read and write, Pi, Node and ~/.pi, the network
+    (for the model), and nothing else of yours: no other files, no /run, no GPU."""
+    if not bwrap():
+        raise Cant("Pi runs in a bubblewrap jail here, so it needs bubblewrap (sudo apt install bubblewrap).")
+    prog, ro, path = _pi_parts()
+    home = os.path.realpath(HOME)
+    argv = [bwrap(), "--die-with-parent", "--unshare-all", "--share-net", "--cap-drop", "ALL", "--clearenv",
+            "--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/home"]
+    argv += ["--dir", home]                               # empty: the jail starts from nothing but what is bound
+    for top in ("bin", "sbin", "lib", "lib32", "lib64", "libx32"):
+        p = "/" + top
+        if os.path.islink(p):
+            argv += ["--symlink", os.readlink(p), p]
+        elif os.path.isdir(p):
+            argv += ["--ro-bind", p, p]
+    for e in SANDBOX_ETC + ["resolv.conf", "hosts", "host.conf", "gai.conf"]:
+        argv += ["--ro-bind-try", "/etc/" + e, "/etc/" + e]
+    for r in ro:
+        argv += ["--ro-bind", r, r]
+    argv += ["--bind-try", os.path.join(home, ".pi"), os.path.join(home, ".pi"),   # its sign-in and models
+             "--bind", copy, copy, "--chdir", copy,
+             "--setenv", "HOME", home, "--setenv", "PATH", path, "--setenv", "LANG", "C.UTF-8", "--setenv", "TERM", "dumb",
+             "--", prog] + cmd[1:]
+    return argv
+
+
+def pi_cmd():
+    return [pi_program(), "--mode", "json", "--no-session", "--tools", PI_TOOLS, "--no-extensions", "--no-skills",
+            "--no-mcp", "--no-context-files", "--no-prompt-templates", "--no-themes", "--model", pi_model(),
+            "--", "Do the job written above, in this folder."], helpers.clean_env()
+
+
+def pi_read(line, seen):
+    """One line of Pi's --mode json stream -> the same events as claude_read."""
+    try:
+        m = json.loads(line)
+    except ValueError:
+        return
+    kind = m.get("type")
+    if kind == "tool_execution_start":
+        yield {"kind": "tool", "name": str(m.get("toolName") or "tool").capitalize(), "args": m.get("args") or {}}
+    elif kind == "message_end":
+        msg = m.get("message") or {}
+        if msg.get("role") == "assistant":
+            parts = msg.get("content") or []
+            text = "".join(c.get("text", "") for c in parts if isinstance(c, dict) and c.get("type") == "text") if isinstance(parts, list) else str(parts)
+            if text.strip():
+                seen["said"] = text.strip()
+            if msg.get("stopReason") == "error" or msg.get("errorMessage"):
+                seen["failed"] = str(msg.get("errorMessage") or "it stopped with an error")
+    elif kind == "auto_retry_end" and m.get("success") is False:
+        seen["failed"] = str(m.get("finalError") or "it gave up")
+    elif kind == "message_update":
+        ev = m.get("assistantMessageEvent") or {}
+        if ev.get("type") == "error":
+            seen["failed"] = str(ev.get("error") or ev.get("reason") or "error")
+    elif kind in ("agent_end", "agent_settled") and not seen.get("done"):
+        if kind == "agent_end" and m.get("willRetry"):          # it tries again; wait for that
+            return
+        seen["done"] = True
+        if seen.get("failed") and not seen.get("said"):
+            yield {"kind": "error", "text": f"Pi: {seen['failed']}"[:2000]}
+        else:
+            yield {"kind": "answer", "text": seen.get("said") or "Pi finished without saying what it did."}
 
 
 def claude_cmd():
@@ -228,11 +358,16 @@ PROMPT = ("You are working on a copy of the person's project, on a branch of its
 
 
 def run_claude(j, emit, gone, most):
-    cmd, env = claude_cmd()
+    pi = j.get("engine") == "pi"
+    cmd, env = pi_cmd() if pi else claude_cmd()
     if not cmd[0]:
-        raise Cant("Claude Code isn't installed on this computer.")
+        raise Cant("Pi isn't installed on this computer." if pi else "Claude Code isn't installed on this computer.")
+    if pi:
+        cmd = pi_jail(cmd, j["copy"])
+    read = pi_read if pi else helpers.claude_read
+    who = "Pi" if pi else "Claude"
     with tempfile.TemporaryFile() as given:              # the job goes in on stdin, not in `ps`
-        given.write((PROMPT + j["ask"]).encode())
+        given.write((PROMPT + j["ask"] + "\n\n").encode())      # Pi puts its own line right after it
         given.seek(0)
         try:
             proc = subprocess.Popen(cmd, cwd=j["copy"], env=env, stdin=given, stdout=subprocess.PIPE,
@@ -248,7 +383,7 @@ def run_claude(j, emit, gone, most):
             if gone():
                 return {"kind": "error", "text": "Stopped."}
             if time.time() - t0 > most:
-                return {"kind": "error", "text": f"Claude took over {most // 60:.0f} minutes, so it was stopped."}
+                return {"kind": "error", "text": f"{who} took over {most // 60:.0f} minutes, so it was stopped."}
             for key, _ in sel.select(timeout=0.5):
                 chunk = os.read(key.fileobj.fileno(), 65536)
                 if not chunk:
@@ -262,13 +397,13 @@ def run_claude(j, emit, gone, most):
                     if key.data == "err":
                         last = (last + [helpers.COLOUR.sub("", line)])[-5:]
                         continue
-                    for ev in helpers.claude_read(line, seen):
+                    for ev in read(line, seen):
                         if ev["kind"] == "tool":
                             emit(ev)
                         else:
                             seen["end"] = ev
         proc.wait(timeout=30)
-        return seen.get("end") or {"kind": "error", "text": "Claude: " + (" ".join(last) or f"ended with code {proc.returncode}")}
+        return seen.get("end") or {"kind": "error", "text": f"{who}: " + (" ".join(last) or f"ended with code {proc.returncode}")}
     finally:
         sel.close()
         helpers.stop(proc)
@@ -400,8 +535,73 @@ def look(what, path):
         raise Cant(str(e))
     if what != "file":
         inside(got["path"])                               # where it ended up, links followed
+    else:
+        got.update(_editable(path, got))
     got["roots"] = roots()
     return got
+
+
+EDIT_MOST = 180_000                                       # bytes: fits one request to the window (256 KB)
+
+
+def _editable(path, got):
+    """Whether the room may edit this file, and the fingerprint a save must match."""
+    real = inside(path)
+    why = None
+    if got.get("text") is None or got.get("cut"):
+        why = "Only whole text files are edited here."
+    elif protected(os.path.dirname(real)):
+        why = "This is hihilabs' own code. It is changed only from an editor session."
+    if why:
+        return {"editable": False, "why": why}
+    try:
+        with open(real, "rb") as f:
+            raw = f.read(EDIT_MOST + 1)
+        raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {"editable": False, "why": "Only plain UTF-8 text files are edited here."}
+    if len(raw) > EDIT_MOST:
+        return {"editable": False, "why": "That file is too big to edit here."}
+    import hashlib
+    return {"editable": True, "sha": hashlib.sha256(raw).hexdigest()}
+
+
+def save(path, text, was):
+    """Writes text to a file that is still what you opened (was: its fingerprint then)."""
+    import hashlib
+    global _cv
+    if _cv is None:
+        _cv = _codeview()
+    if not isinstance(text, str) or not isinstance(was, str):
+        raise Cant("Nothing to save.")
+    real = inside(path)
+    if _cv.closed(real) or _cv.closed(str(path)):
+        raise Cant("Kept closed: this kind of file usually holds keys or passwords.")
+    if protected(os.path.dirname(real)):
+        raise Cant("This is hihilabs' own code. It is changed only from an editor session, never from the app.")
+    if not os.path.isfile(real) or os.path.islink(path):
+        raise Cant("Only a file that is already there is edited here.")
+    body = text.encode("utf-8")
+    if len(body) > EDIT_MOST:
+        raise Cant("That is too big to save here.")
+    with open(real, "rb") as f:
+        now = f.read(EDIT_MOST + 1)
+    if hashlib.sha256(now).hexdigest() != was:
+        raise Cant("The file changed since you opened it, so nothing was saved. Open it again to see what's there now.")
+    mode = os.stat(real).st_mode & 0o7777
+    tmp = os.path.join(os.path.dirname(real), f".{os.path.basename(real)}.loyd-{secrets.token_hex(3)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(body)
+        os.replace(tmp, real)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return {"path": str(path), "size": len(body), "sha": hashlib.sha256(body).hexdigest(), "saved": True}
 
 
 # ── the live terminal on this computer ───────────────────────────────────────
@@ -582,6 +782,8 @@ class Handler(socketserver.StreamRequestHandler):
                 return True
 
         try:
+            if op == "save":
+                return emit(save(req.get("path"), req.get("text"), req.get("was")))
             if op == "look":
                 return emit(look(str(req.get("what") or ""), req.get("path")))
             if op == "desk":
@@ -602,7 +804,7 @@ class Handler(socketserver.StreamRequestHandler):
                 t = TERMS.get(str(req.get("id") or ""))
                 return emit({"code": t.get("code") if t else -1, "known": bool(t)})
             if op == "repos":
-                return emit({"repos": find_repos(), "roots": roots(), "claude": bool(helpers.claude_program())})
+                return emit({"repos": find_repos(), "roots": roots(), "claude": bool(helpers.claude_program()), "engines": engines()})
             if op == "jobs":
                 want = str(req.get("repo") or "")
                 return emit({"jobs": [j for j in jobs().values() if not want or j.get("repo") == want]})
@@ -617,12 +819,17 @@ class Handler(socketserver.StreamRequestHandler):
                 if not isinstance(ask, str) or not ask.strip():
                     raise Cant("What should Claude do?")
                 path = repo(req.get("repo"))
-                if not helpers.claude_program():
+                engine = "pi" if req.get("engine") == "pi" else "claude"
+                if engine == "pi":
+                    if not pi_program():
+                        raise Cant("Pi isn't installed on this computer.")
+                    pi_model()                                   # allowances only, or Cant
+                elif not helpers.claude_program():
                     raise Cant("Claude Code isn't installed on this computer.")
                 if not _one_at_a_time.acquire(blocking=False):
                     raise Cant("Claude is already on a job. Try again when it's done.")
                 try:
-                    j = start_copy(path, ask.strip())
+                    j = start_copy(path, ask.strip(), engine)
                     emit({"kind": "started", "job": j})
                     end = run_claude(j, emit, gone, int(settings().get("HIHI_WORK_TIMEOUT") or 1200))
                     d = changes(j)

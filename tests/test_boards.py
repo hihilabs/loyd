@@ -205,3 +205,26 @@ def test_a_guest_sees_only_the_people_they_share_a_room_with(server, owner):
     boards._q("INSERT INTO board_members (board, person, created) VALUES (?,?,?)", (BOARD, friend["user"], time.time()),
               write=True)
     assert sorted(names(fa)) == sorted([me["name"], "Geoff"])          # now they share a room
+
+
+def test_a_guest_cannot_make_rooms_on_the_owners_loyd(server, owner):
+    maker, auth, digest = _maker(server, owner)
+    call(server, "POST", f"boards/{BOARD}/invites", {"id": INVITE, "digest": digest}, maker)
+    friend = call(server, "POST", "pair", {"invite": INVITE, "auth": auth, "name": "Dexter"})[1]
+    fa = {"Authorization": "Bearer " + friend["token"]}
+    st, said = call(server, "POST", "boards", {"id": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f60", "name_data": "AAAA"}, fa)
+    assert st == 403 and "person who runs it" in said["error"]
+    assert boards._one("SELECT COUNT(*) n FROM locked_boards")["n"] == 1
+
+
+def test_the_window_gets_a_sealing_key_for_its_saved_room_keys(server, owner, tmp_path):
+    import base64
+    st, got = owner.post("/api/boards/wrap")
+    assert st == 200 and len(base64.b64decode(got["key"])) == 32
+    assert owner.post("/api/boards/wrap")[1] == got                             # the same key every time
+    viewer = Window(server.server_port)
+    viewer.post("/api/login", token="viewtoken")
+    assert viewer.post("/api/boards/wrap")[0] == 403                           # read-only: no rooms device
+    nobody = Window(server.server_port)
+    assert nobody.post("/api/boards/wrap")[0] == 401
+    assert call(server, "POST", "../api/boards/wrap")[0] != 200                # a room token is not a sign-in

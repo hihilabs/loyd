@@ -1676,8 +1676,9 @@ class WorkRun:
     all = {}
     lock = threading.Lock()
 
-    def __init__(self, user, place, pid, repo, ask):
+    def __init__(self, user, place, pid, repo, ask, engine="claude"):
         self.id, self.user, self.place, self.pid, self.repo, self.ask = secrets.token_urlsafe(9), user, place, pid, repo, ask
+        self.engine = "pi" if engine == "pi" else "claude"
         self.events, self.done, self.news, self.t0 = [], False, threading.Condition(), time.time()
         self.stop = threading.Event()
         with WorkRun.lock:
@@ -1695,7 +1696,7 @@ class WorkRun:
         actor, outcome = f"gui:{self.user}", "error"
         try:
             with work_socket(30) as s:
-                s.sendall(json.dumps({"op": "work", "repo": self.repo, "ask": self.ask}).encode() + b"\n")
+                s.sendall(json.dumps({"op": "work", "repo": self.repo, "ask": self.ask, "engine": self.engine}).encode() + b"\n")
                 s.settimeout(0.5)
                 buf = b""
                 while not self.stop.is_set():
@@ -1847,6 +1848,19 @@ def save_url(url):
     if u.scheme != "https" or not u.hostname or u.query or u.fragment:
         raise Oops("The address for phones must start with https://")
     _save("gui-url.json", {"url": f"https://{u.netloc}{u.path.rstrip('/')}"})
+
+
+_WRAP_LOCK = threading.Lock()
+
+
+def room_wrap_key(user):
+    """32 bytes for one person's window to seal its saved room keys with (Handler.board_wrap)."""
+    with _WRAP_LOCK:                                    # two windows at once must not make two secrets
+        secret = _load("gui-rooms-wrap.json", {}).get("secret", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", secret):
+            secret = secrets.token_hex(32)
+            _save("gui-rooms-wrap.json", {"secret": secret})
+    return hmac.new(bytes.fromhex(secret), f"room-keys|{user}".encode(), hashlib.sha256).digest()
 
 
 def qr_image(text):
@@ -2328,6 +2342,17 @@ class Handler(BaseHTTPRequestHandler):
     def code_changes(self, q, ident):
         self._look(q, ident, codeview.changes, "changes")
 
+    def code_save(self, b, ident):
+        """Editing in the room: one text file on your computer, through the helper (it checks the rest)."""
+        self._operator(ident)
+        if tools.HOSTED:
+            raise Oops("A hosted copy has no computer of yours.", 403)
+        if b.get("on") != DESK:
+            raise Oops("Files are edited on your computer only (Your computer, in the Code tab).")
+        got = work_ask({"op": "save", "path": str(b.get("path") or ""), "text": b.get("text"), "was": b.get("was")}, 30)
+        audit.record(f"gui:{ident['user']}", "code_save", {"path": str(b.get("path") or ""), "on": DESK}, "ok", got.get("size", 0), 0, False)
+        self._send(got)
+
     def code_folder(self, q, ident):
         """Which machine and folder a project's code is in, if someone said."""
         self._operator(ident)
@@ -2499,7 +2524,7 @@ class Handler(BaseHTTPRequestHandler):
         with WorkRun.lock:
             if any(not r.done for r in WorkRun.all.values()):
                 raise Oops("Claude is already on a job. Wait for it, or stop it.", 429)
-        run = WorkRun(ident["user"], place.id, pid, tie["repo"], ask)
+        run = WorkRun(ident["user"], place.id, pid, tie["repo"], ask, str(b.get("engine") or "claude"))
         self._send({"run": run.id})
 
     def _run(self, v, ident):
@@ -2855,6 +2880,16 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"code": boards.code_for(ident["user"]), "minutes": boards.CODE_MINUTES,
                     "tailscale": boards.tailscale_on()})
 
+    def board_wrap(self, _b, ident):
+        """The key a signed-in window seals its room keys with before they go to disk (gui/locked.js save).
+        A copy of the window's saved data opens nothing without a sign-in here, and this key opens nothing
+        without that copy: the room keys themselves never reach this Loyd. One per person, from a secret kept
+        beside the memory; delete gui-rooms-wrap.json and every window asks for its recovery code again."""
+        self._operator(ident)
+        if not localbrain.enabled():
+            raise Oops("Rooms need Loyd's own memory (LOYD_BRAIN_DB).", 404)
+        self._send({"key": base64.b64encode(room_wrap_key(ident["user"])).decode()})
+
     def phone(self, _b, ident):
         self._operator(ident)
         url = phone_url(self.headers.get("Host"), "https" if self._https() else "http")
@@ -2977,11 +3012,11 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
          "/api/code/folder": Handler.code_folder_set, "/api/term/open": Handler.term_open, "/api/desk": Handler.desk_set,
-         "/api/term/show": Handler.term_show, "/api/term/sandbox": Handler.term_sandbox, "/api/term/write": Handler.term_write,
+         "/api/term/show": Handler.term_show, "/api/code/save": Handler.code_save, "/api/term/sandbox": Handler.term_sandbox, "/api/term/write": Handler.term_write,
          "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/work/tie": Handler.work_tie_set,
          "/api/work/start": Handler.work_start, "/api/work/stop": Handler.work_stop, "/api/work/keep": Handler.work_keep,
          "/api/work/drop": Handler.work_drop, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
-         "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
+         "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/boards/wrap": Handler.board_wrap, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
          "/api/weather/set": Handler.weather_set, "/api/room": Handler.room_set,
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,

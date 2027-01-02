@@ -18,7 +18,8 @@ only shows when there is a player, and Ctrl+M hides it. It is a remote and nothi
 library, no history (music in hihi stops at the remote bar; more belongs in iChunez).
 
 The address comes in the environment, not as an argument, so the code in it stays out of
-`ps`. The Loyd, Ideas and Notes tabs write nothing to disk and signing in there lasts until you close it. The
+`ps`. Signing in to the Loyd, Ideas and Notes tabs lasts until you close the window; their pages keep
+only your rooms on disk, sealed (see loyd_context), in ~/.local/share/hihi-window-loyd. The
 Schedule tab keeps you signed in (to Hi Hi, or the calendar you picked), as the phone app does,
 in ~/.local/share/hihi-window. Only the window's size and your schedule pick are saved
 besides. HIHI_SERVER names another Loyd. Needs python3-gi, gir1.2-gtk-3.0 and gir1.2-webkit2-4.1. GTK 3 on purpose: Ubuntu 26.04 on
@@ -42,6 +43,7 @@ except (ImportError, ValueError) as e:
 APP_ID = "xyz.hihilabs.Window"                      # hihi-window.desktop's StartupWMClass
 STATE = os.path.join(GLib.get_user_state_dir(), "hihi-window.json")
 SIGNED_IN = os.path.join(GLib.get_user_data_dir(), "hihi-window")     # the Schedule tab's cookies
+ROOM_KEYS = os.path.join(GLib.get_user_data_dir(), "hihi-window-loyd")  # the Loyd tabs' page data: sealed room keys
 HIHI = "https://hihilabs.xyz"
 IDEAS = "#ideas"                                    # on this Loyd's own page (gui/app.js ideasPage)
 NOTES = "#notes"                                    # the same, for notes (gui/notes.js notesPage)
@@ -400,7 +402,7 @@ class App(Gtk.Application):
                                          default_width=size["w"], default_height=size["h"])
         if size["max"]:
             self.win.maximize()
-        self.view = self.make_view(WebKit.WebContext.new_ephemeral())
+        self.view = self.make_view(self.loyd_context())
         self.ideas = self.make_view(self.view.get_context())    # Loyd's own page: the Loyd tab's sign-in
         self.notes = self.make_view(self.view.get_context())    # the same sign-in
         self.sched = self.make_view(self.kept_context())
@@ -469,6 +471,18 @@ class App(Gtk.Application):
         view.connect("permission-request", lambda _v, r: r.deny() or True)
         view.connect("context-menu", self.on_menu)
         return view
+
+    @staticmethod
+    def loyd_context():
+        """Loyd's own pages. The sign-in (a cookie) stays in memory and ends when the window closes, as it
+        always has; the page's stored data stays on disk, so your rooms open again at the next sign-in
+        without the recovery code. gui/locked.js seals what it keeps there with a key Loyd gives only to
+        a signed-in window, so a copy of this folder alone opens no room. Yours alone to read."""
+        os.makedirs(ROOM_KEYS, mode=0o700, exist_ok=True)
+        os.chmod(ROOM_KEYS, 0o700)
+        data = WebKit.WebsiteDataManager(base_data_directory=ROOM_KEYS,
+                                         base_cache_directory=os.path.join(GLib.get_user_cache_dir(), "hihi-window-loyd"))
+        return WebKit.WebContext.new_with_website_data_manager(data)    # no persistent cookie storage: in memory
 
     def kept_context(self):
         """Cookies that stay, so signing in to Hi Hi is asked once. Yours alone to read."""
