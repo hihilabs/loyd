@@ -459,7 +459,10 @@ final class Locked {
      * phone; the server keeps a hash of the part that lets a phone pair once. My fingerprint rides along,
      * so the invited phone knows me without a code read out in person.
      */
-    String invite(String board) throws Exception {
+    String invite(String board) throws Exception { return inviteWith(board)[1]; }
+
+    /** {id, link}: the id is what a Tailscale share link is tied to (shareLink). */
+    String[] inviteWith(String board) throws Exception {
         if (board(board).getInt("owner") != me()) throw new Refused("Only the person who made the room invites people.", 403);
         byte[] secret = Crypto.random(32);
         String id = UUID.randomUUID().toString();
@@ -467,7 +470,47 @@ final class Locked {
                 .put("digest", Crypto.sha256hex(Crypto.inviteAuth(secret))));
         s.getJSONObject("invites").put(id, new JSONObject().put("board", board).put("secret", Crypto.b64(secret)));
         save();
-        return inviteLink(server(), id, secret, myFingerprint());
+        return new String[]{id, inviteLink(server(), id, secret, myFingerprint())};
+    }
+
+    // ---- the Tailscale handshake (tailshare.py on the Loyd): it makes the link that shares its machine
+    /** {on, device}: whether this Loyd holds a Tailscale key. An older Loyd has no such door: off. */
+    JSONObject share() throws Exception {
+        try {
+            return api("GET", "share", null);
+        } catch (Refused e) {
+            return new JSONObject().put("on", false);
+        }
+    }
+
+    /** The one-time Tailscale link that goes out with one invite. */
+    String shareLink(String board, String invite) throws Exception {
+        return api("POST", "boards/" + board + "/invites/" + invite + "/share", new JSONObject()).getString("url");
+    }
+
+    /** {invite id: {state: waiting | accepted, by}} for the invites that went out with a share link. */
+    JSONObject shares(String board) throws Exception {
+        try {
+            return api("GET", "boards/" + board + "/shares", null).getJSONObject("shares");
+        } catch (Refused e) {
+            return new JSONObject();
+        }
+    }
+
+    /**
+     * What the friend reads. With a share link it is two steps, the Tailscale one first: the room link is
+     * this Loyd's Tailscale address, which doesn't exist for them until step 1 is done. The same words as
+     * the window's (gui/locked.js inviteText).
+     */
+    static String inviteText(String name, String link, String share) {
+        String head = "Join my room \"" + name + "\" on Loyd. It is sealed, so only the people in it can read it.\n\n";
+        if (share == null || share.isEmpty()) return head + "Open this link: " + link + "\n\nThe link works once, for a week.";
+        return head
+                + "1. Tap this first. It adds my Loyd to your Tailscale. You stay signed in to your own account and nothing "
+                + "else of yours changes. No Tailscale yet? It walks you through a free one.\n" + share + "\n\n"
+                + "2. Then open the room:\n" + link + "\n\n"
+                + "If step 2 shows an error page, step 1 has not finished: check Tailscale is on, then tap step 2 again. "
+                + "The room link works once, for a week.";
     }
 
     static String inviteLink(String server, String id, byte[] secret, String fingerprint) {
