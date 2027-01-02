@@ -9,6 +9,7 @@ environment variable Loyd already reads, so a variable set by hand still wins:
     kits           LOYD_KITS           list of kits to load
     brain_policy   LOYD_BRAIN_POLICY   claude-first | local-first | auto | local-only
     mode           LOYD_MODE           readonly | operator
+    ask            LOYD_ASK            when Loyd asks first in the window: elsewhere | never | changes
     model          OLLAMA_AI_MODEL     local model name
     ollama_url     OLLAMA_URL          where the local model is served
     llm_api        LOYD_LLM_API        ollama | openai (llama.cpp, Basalt, vLLM, LM Studio)
@@ -27,7 +28,7 @@ import json
 import os
 import re
 
-KEYS = {"kits": "LOYD_KITS", "brain_policy": "LOYD_BRAIN_POLICY", "mode": "LOYD_MODE",
+KEYS = {"kits": "LOYD_KITS", "brain_policy": "LOYD_BRAIN_POLICY", "mode": "LOYD_MODE", "ask": "LOYD_ASK",
         "model": "OLLAMA_AI_MODEL", "ollama_url": "OLLAMA_URL",
         "llm_api": "LOYD_LLM_API", "think": "LOYD_LLM_THINK",
         "num_ctx": "LOYD_NUM_CTX", "hide_missing": "LOYD_HIDE_MISSING",
