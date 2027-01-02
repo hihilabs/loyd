@@ -29,6 +29,10 @@ Env (also read from $HIHI_HOME/helpers.env):
   HIHI_OLLAMA_URL         http://127.0.0.1:11434, for ollama/ models
   HIHI_THREE_TIMEOUT      seconds each of the three may take, its fallback included (150)
 
+It also tells the window which machines are on this computer's Tailscale ({"op":"tailnet"}), so
+the phone's Add a Loyd page can list your Loyds (nearby.py). Names and addresses only, read with
+`tailscale status --json`; nothing in Tailscale is changed.
+
 Protocol: one JSON line in, JSON lines out. {"op":"list"} or
 {"op":"ask","who":"claude|opencode|three","prompt":"..."}. Hanging up stops the run.
 "three" sends one {"kind":"try","name":"<model>","text":"..." or "error":"..."} for each.
@@ -379,6 +383,33 @@ def ask(who, prompt, emit, gone, build=None, most=TIMEOUT_S):
         proc.stderr.close()
 
 
+# ── which machines are on this computer's Tailscale ──────────────────────────
+
+TAILNET_KEYS = ("HostName", "DNSName", "UserID", "TailscaleIPs", "Online", "Tags", "ShareeNode")
+
+
+def tailnet():
+    """`tailscale status --json`, cut down to names, addresses and whose each machine is (the same
+    shape as nearby.slim). None without Tailscale."""
+    program = shutil.which("tailscale") or next((p for p in ("/usr/bin/tailscale", "/usr/local/bin/tailscale",
+                                                             "/usr/local/sbin/tailscale") if os.path.exists(p)), None)
+    if not program:
+        return None
+    try:
+        status = json.loads(subprocess.run([program, "status", "--json"], capture_output=True, timeout=5,
+                                           check=True).stdout)
+        me = status["Self"]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+
+    def node(n):
+        return {k: n.get(k) for k in TAILNET_KEYS if n.get(k) is not None}
+    return {"Self": node(me),
+            "Peer": [node(p) for p in (status.get("Peer") or {}).values() if isinstance(p, dict)],
+            "User": {str(k): {"LoginName": u.get("LoginName", ""), "DisplayName": u.get("DisplayName", "")}
+                     for k, u in (status.get("User") or {}).items() if isinstance(u, dict)}}
+
+
 # ── the socket ───────────────────────────────────────────────────────────────
 
 _one_at_a_time = threading.Lock()
@@ -413,6 +444,8 @@ class Handler(socketserver.StreamRequestHandler):
 
         if op == "list":
             return emit({"helpers": available()})
+        if op == "tailnet":
+            return emit({"tailnet": tailnet()})
         who, prompt = req.get("who"), req.get("prompt")
         if op != "ask" or not may_ask(who) or not isinstance(prompt, str) or not prompt.strip():
             return emit({"kind": "error", "text": "The helper didn't understand that."})

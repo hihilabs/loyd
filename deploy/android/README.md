@@ -8,6 +8,14 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.35: **Add a Loyd lists them for you.** The page was an address box and a code box. Now it shows the
+Loyds it can find: yours, each added with one tap, then friends' and others', each with Ask. The Loyds
+the phone is already on do the looking (each asks the Tailscale on its own computer which machines are
+yours or shared with you), so there is nothing to type for a Loyd that is switched on. Asking sends
+your name and nothing else; its owner sees "asks to connect" on their phone, under People and codes,
+or in their window, and says yes or no. After a yes its rooms sit beside yours, and they can add you
+to rooms once you have compared codes. Typing an address is still there under Not listed, with a code
+box whose hint fits the screen.
 0.29: **Rooms on every Loyd, not only the first.** With rooms on more than one Loyd, a new room asks
 where it lives, with a button for each Loyd and your own one first, and People and codes lists the
 people on each Loyd, so someone who is only on your second Loyd can be checked from there. On the

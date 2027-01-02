@@ -194,29 +194,216 @@ public class BoardsActivity extends Screen {
         });
     }
 
-    /** Another board server, by its address and the code it shows: your boards elsewhere stay. */
-    private void addServer() {
+    // ---- Add a Loyd: the ones that can be found are listed, yours to add with a tap, others to ask
+    /** One Loyd on the Add a Loyd page: what every Loyd this phone is on says about it, and where this phone stands with it. */
+    static final class Spot {
+        String address, name, owner = "";
+        boolean mine, own, added, asks, found;
+        String ask, why;            // where my ask there stands (App.WAITING, NO, GONE, STUCK), or null
+    }
+
+    private static Spot spot(java.util.Map<String, Spot> all, String address) {
+        String key = address.toLowerCase(java.util.Locale.ROOT);
+        Spot s = all.get(key);
+        if (s == null) {
+            s = new Spot();
+            s.address = address;
+            s.name = host(address);
+            all.put(key, s);
+        }
+        return s;
+    }
+
+    /**
+     * Everything the page lists, in the order it is shown: your own Loyd, your others, then other people's.
+     * The Loyds this phone is on are asked which Loyds they can see (each asks the Tailscale on its own
+     * computer); a phone can't look by itself. Call inside App.run.
+     */
+    static List<Spot> spots(android.content.Context c, boolean fresh, boolean[] sees) throws Exception {
+        java.util.Map<String, Spot> all = new java.util.LinkedHashMap<>();
+        String home = Own.address(c);
+        for (Locked l : App.all(c)) {
+            if (!l.paired()) continue;
+            Spot here = spot(all, l.server());
+            here.added = true;
+            if (!l.ready()) continue;
+            for (Locked.Board b : l.boards()) here.mine |= b.mine;      // I made a room there: only its own people can
+            try {
+                for (Locked.Near n : l.nearby(fresh, sees)) {
+                    Spot s = spot(all, n.address);
+                    s.found = true;
+                    s.mine |= n.mine;
+                    s.asks |= n.asks;
+                    if (!n.name.isEmpty()) s.name = n.name;
+                    if (!n.owner.isEmpty()) s.owner = n.owner;
+                }
+            } catch (java.io.IOException | Locked.Refused e) {
+                // that Loyd is out of reach: the others still answer
+            }
+        }
+        if (home != null) {
+            Spot s = spot(all, home);
+            s.own = s.mine = true;
+        }
+        org.json.JSONObject asked = App.asks(c);
+        for (java.util.Iterator<String> it = asked.keys(); it.hasNext(); ) {
+            String server = it.next();
+            Spot s = spot(all, server);
+            s.ask = asked.getJSONObject(server).optString("state");
+            s.why = asked.getJSONObject(server).optString("why");
+        }
+        List<Spot> out = new java.util.ArrayList<>(all.values());
+        java.util.Collections.sort(out, (a, b) -> a.own != b.own ? (a.own ? -1 : 1) : a.mine != b.mine ? (a.mine ? -1 : 1)
+                : a.name.compareToIgnoreCase(b.name));
+        return out;
+    }
+
+    private Runnable backTo;        // where Back goes from a page under Add a Loyd; any new page forgets it
+
+    @Override
+    void page(String title) {
+        backTo = null;
+        super.page(title);
+    }
+
+    private void addServer() { addServer(false, null); }
+
+    /** said: one line about what just happened (Added, Asked), shown at the top. */
+    private void addServer(boolean fresh, String said) {
         at = BOARD;
         page("Add a Loyd");
         up("Rooms", this::list);
-        say("Rooms on a friend's Loyd, or on another of yours, sit beside the ones you have. You stay one "
-                + "person on all of them, with the same keys and recovery code.", 15);
-        EditText server = field("Its address", InputType.TYPE_TEXT_VARIATION_URI);
-        EditText code = field("16-character code (none needed through Tailscale)", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        main(button("Add it", () -> {
-            String address = MainActivity.clean(server.getText().toString());
-            if (address == null) {
+        say("Looking for Loyds\u2026", 15);
+        App.run(this, () -> {
+            int in = App.settle(this, Build.MODEL);
+            if (in > 0) for (Locked l : App.all(this)) if (l.ready()) try {
+                l.sync();
+            } catch (java.io.IOException offline) {
+                // its rooms show once it is in reach
+            }
+            boolean[] sees = {false};
+            return new Object[]{spots(this, fresh, sees), sees[0], in};
+        }, got -> {
+            @SuppressWarnings("unchecked") List<Spot> spots = (List<Spot>) got[0];
+            drawAdd(spots, (boolean) got[1], (int) got[2] > 0 ? "You were let in. Its rooms are on this phone now." : said);
+        }, this::list);
+    }
+
+    private List<Spot> found;       // what Add a Loyd last listed, to draw it again without asking around
+    private boolean foundSees;
+
+    private void drawAdd(List<Spot> spots, boolean sees, String said) {
+        found = spots;
+        foundSees = sees;
+        page("Add a Loyd");
+        up("Rooms", this::list);
+        corner("Look again", () -> addServer(true, null));
+        say("A Loyd is a computer that keeps rooms. Add one and its rooms sit beside the ones you have. You stay "
+                + "one person on all of them, with the same keys and recovery code.", 15);
+        if (said != null) notice(said);
+        boolean more = false;
+        for (int mine = 1; mine >= 0; mine--) {
+            int n = 0;
+            for (Spot s : spots) if (s.mine == (mine == 1)) n++;
+            if (n == 0) continue;
+            group(mine == 1 ? "Yours" : "Friends and others", mine == 1 ? look.accent : look.accent2, n);
+            for (Spot s : spots) {
+                if (s.mine != (mine == 1)) continue;
+                boolean open = !s.added && s.ask == null;
+                more |= open;
+                boolean code = open && !s.mine && !s.asks;      // somebody else's, too old to be asked
+                LinearLayout c = card(App.WAITING.equals(s.ask) ? look.warn : s.mine ? look.accent : look.accent2, true,
+                        !open ? null : code ? (Runnable) () -> typed(spots, sees, s.address) : () -> add(s));
+                title(c, s.name, !open ? null : s.mine ? "Add" : code ? "Type its code" : "Ask");
+                tags(c, s.own ? "This phone's Loyd" : null, look.accent,
+                        s.added ? "On this phone" : null, look.good,
+                        App.WAITING.equals(s.ask) ? "Asked" : null, look.warn,
+                        App.NO.equals(s.ask) ? "They said no" : App.GONE.equals(s.ask) ? "No answer" : App.STUCK.equals(s.ask) ? "Didn't work" : null, look.bad,
+                        s.mine || s.owner.isEmpty() ? null : "from " + s.owner, look.accent2);
+                String whose = s.owner.isEmpty() ? "Its owner" : s.owner;
+                String line = s.added ? null
+                        : App.WAITING.equals(s.ask) ? (s.mine ? "Say yes on " + s.name + ": in its window under Rooms, or on a phone that is "
+                                + "already on it, under People and codes." : "Waiting for " + (s.owner.isEmpty() ? "its owner" : s.owner)
+                                + " to say yes. Then they can add you to their rooms.")
+                        : App.NO.equals(s.ask) ? whose + " said no to this phone."
+                        : App.GONE.equals(s.ask) ? "Nobody answered within a week."
+                        : App.STUCK.equals(s.ask) ? s.why
+                        : s.mine ? "One tap. If it doesn't know this phone yet, it asks you to say yes there."
+                        : code ? whose + " gives you a code from its window."
+                        : whose + " says yes or no. After a yes they can add you to their rooms.";
+                if (line != null) text(c, line, 13, look.soft).setPadding(0, dp(4), 0, 0);
+                if (App.WAITING.equals(s.ask)) links(c, "Check now", (Runnable) () -> addServer(false, null),
+                        "Take back", (Runnable) () -> forget(s, true));
+                else if (s.ask != null && !s.added) links(c, s.asks || s.mine ? "Ask again" : null, (Runnable) () -> add(s),
+                        "Forget", (Runnable) () -> forget(s, false));
+            }
+        }
+        if (!more) say(sees ? "No other Loyds found right now. One that is switched off, or not on your Tailscale, won't show."
+                : "Your other Loyds show up here by themselves once a Loyd this phone is on can see your Tailscale. "
+                + "Until then, type the address.", 13);
+        group("Not listed?", look.faint, 0);
+        Button show = button("Type its address", () -> { });
+        List<View> form = typeForm(null);
+        if (more) for (View v : form) v.setVisibility(View.GONE);
+        else show.setVisibility(View.GONE);
+        show.setOnClickListener(v -> {
+            show.setVisibility(View.GONE);
+            for (View f : form) f.setVisibility(View.VISIBLE);
+            form.get(0).requestFocus();
+        });
+    }
+
+    /** The page again with the address already typed and the code box waiting: for a Loyd that wants its code. */
+    private void typed(List<Spot> spots, boolean sees, String address) {
+        page("Add a Loyd");
+        up("Add a Loyd", () -> drawAdd(spots, sees, null));
+        backTo = () -> drawAdd(spots, sees, null);
+        say(host(address) + " wants a code. Its window gives one: Ideas, then Pair a phone. It works once, for 15 minutes.", 15);
+        typeForm(address).get(1).requestFocus();
+    }
+
+    /** The address box, the code box, what the code is, and Add it. Returns them in that order. */
+    private List<View> typeForm(String address) {
+        EditText server = field("Address, like loyd.example.ts.net", InputType.TYPE_TEXT_VARIATION_URI);
+        if (address != null) server.setText(address.replaceAll("^https://|/$", ""));
+        EditText code = field("Code, if it shows one", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        TextView help = say("A Loyd of yours on Tailscale needs no code. Any other gives you one in its window: Ideas, then "
+                + "Pair a phone. With no code, this phone asks to be let on.", 13);
+        Button go = main(button("Add it", () -> {
+            String to = MainActivity.clean(server.getText().toString());
+            if (to == null) {
                 server.setError("That needs to be an https address.");
                 return;
             }
             String typed = code.getText().toString();
-            App.run(this, () -> {
-                App.join(this, address, typed, Build.MODEL);
-                return true;
-            }, ok -> sync(this::list));
+            App.run(this, () -> App.add(this, to, typed, Build.MODEL), how -> {
+                if (how == App.ADDED) sync(() -> addServer(false, "Added " + host(to) + ". Its rooms are on this phone now."));
+                else if (how == App.ASKED) addServer(false, "Asked " + host(to) + ". It shows here once its owner says yes.");
+                else code.setError("This Loyd wants a code. Its window gives one: Ideas, then Pair a phone.");
+            });
         }));
-        String home = Own.address(this);
-        if (home != null) button("Add my own Loyd", () -> addOwn(home, this::list));
+        return java.util.Arrays.asList(server, code, help, go);
+    }
+
+    /** A tap on a Loyd in the list. Your own Loyd is signed in to already, so its window can hand a code over. */
+    private void add(Spot s) {
+        if (s.own) {
+            addOwn(s.address, () -> addServer(false, "Added " + s.name + ". Its rooms are on this phone now."));
+            return;
+        }
+        App.run(this, () -> App.add(this, s.address, "", Build.MODEL), how -> {
+            if (how == App.ADDED) sync(() -> addServer(false, "Added " + s.name + ". Its rooms are on this phone now."));
+            else if (how == App.ASKED) addServer(false, s.mine ? "Asked " + s.name + ". Say yes there and it shows up here."
+                    : "Asked. " + (s.owner.isEmpty() ? "Its owner" : s.owner) + " says yes or no.");
+            else typed(found, foundSees, s.address);        // a Loyd from before asks: its code is the way in
+        });
+    }
+
+    private void forget(Spot s, boolean tell) {
+        App.run(this, () -> {
+            App.dropAsk(this, s.address, tell);
+            return true;
+        }, ok -> addServer(false, null));
     }
 
     private Locked cur;                 // the server of the board open now; the first one otherwise
@@ -250,7 +437,7 @@ public class BoardsActivity extends Screen {
         }, ok -> start()));
         EditText server = field("Room server", InputType.TYPE_TEXT_VARIATION_URI);
         server.setText(home != null ? home.replaceAll("^https://|/$", "") : "hihilabs.xyz");
-        EditText code = field("16-character code (none needed through Tailscale)", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        EditText code = field("Code, if it shows one", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         button("Pair this phone", () -> {
             String address = MainActivity.clean(server.getText().toString());
             if (address == null) {
@@ -302,6 +489,7 @@ public class BoardsActivity extends Screen {
     /** Sync, then draw; with no signal, draw what the phone already has. */
     private void sync(Runnable draw) {
         App.run(this, () -> {
+            App.settle(this, Build.MODEL);              // a Loyd that said yes to this phone joins the others
             App.locked(this).sync();
             for (Locked l : App.all(this)) {
                 if (l == App.locked(this) || !l.ready()) continue;
@@ -359,7 +547,14 @@ public class BoardsActivity extends Screen {
                 }
             }
             java.util.Collections.sort(rows, (a, b) -> a.b.name.compareToIgnoreCase(b.b.name));
-            return new Object[]{rows, waiting, servers, joining, homes()};
+            List<String> asking = new java.util.ArrayList<>(), asked = new java.util.ArrayList<>();
+            for (Locked l : App.all(this)) if (l.ready()) for (Locked.Ask a : l.asking()) asking.add(a.name);
+            org.json.JSONObject out = App.asks(this);
+            for (java.util.Iterator<String> it = out.keys(); it.hasNext(); ) {
+                String server = it.next();
+                if (App.WAITING.equals(out.getJSONObject(server).optString("state"))) asked.add(host(server));
+            }
+            return new Object[]{rows, waiting, servers, joining, homes(), asking, asked};
         }, got -> {
             @SuppressWarnings("unchecked") List<Row> rows = (List<Row>) got[0];
             int waiting = (int) got[1];
@@ -387,6 +582,11 @@ public class BoardsActivity extends Screen {
             if (waiting > 0) notice(waiting == 1 ? "1 note waiting to be sent" : waiting + " notes waiting to be sent");
             if ((boolean) got[3]) notice("You're waiting to be let in to a room you were invited to. It shows up here once "
                     + "the person who invited you has synced.");
+            @SuppressWarnings("unchecked") List<String> asking = (List<String>) got[5], asked = (List<String>) got[6];
+            if (!asking.isEmpty()) notice(String.join(", ", asking) + (asking.size() == 1 ? " asks" : " ask")
+                    + " to connect to your Loyd. Tap to answer.").setOnClickListener(v -> people());
+            if (!asked.isEmpty()) notice("Waiting for a yes from " + String.join(", ", asked) + ". Tap to see.")
+                    .setOnClickListener(v -> addServer());
             if (rows.isEmpty()) say("No rooms yet. Make one here, or open an invite link a friend sent you.", 15);
             for (int mine = 1; mine >= 0; mine--) {
                 int n = 0;
@@ -954,19 +1154,41 @@ public class BoardsActivity extends Screen {
     }
 
     /** People and codes, from the list: the people on every Loyd this phone is on, not only the first. */
+    private void answer(Locked l, Locked.Ask a, boolean let) {
+        App.run(this, () -> {
+            l.answer(a.id, let);
+            if (let) l.sync();                              // they are in the list below at once
+            return true;
+        }, ok -> people(), this::people);
+    }
+
     private void people() {
         at = BOARD;
         cur = null;
         App.run(this, () -> {
-            List<Object[]> each = new java.util.ArrayList<>();          // {the Loyd, its people, my code there, my name there, its address}
+            List<Object[]> each = new java.util.ArrayList<>();          // {the Loyd, its people, my code there, my name there, its address, who asks to be let on}
             for (Locked l : App.all(this))
-                if (l.ready()) each.add(new Object[]{l, l.people(), l.myFingerprint(), l.myName(), l.server()});
+                if (l.ready()) each.add(new Object[]{l, l.people(), l.myFingerprint(), l.myName(), l.server(), l.asking()});
             return each;
         }, each -> {
             page("People and codes");
             up("Rooms", this::list);
             boolean several = each.size() > 1, oneCode = true;
             for (Object[] e : each) oneCode &= e[2].equals(each.get(0)[2]);
+            // Someone asking to be let on comes first: it is the one thing here that waits on you.
+            for (Object[] e : each) {
+                Locked l = (Locked) e[0];
+                @SuppressWarnings("unchecked") List<Locked.Ask> asks = (List<Locked.Ask>) e[5];
+                for (Locked.Ask a : asks) {
+                    LinearLayout c = card(look.warn, true, null);
+                    title(c, a.name + " asks to connect", null);
+                    tags(c, "to " + host((String) e[4]), look.soft, a.login.isEmpty() ? null : a.login + " on Tailscale", look.accent2,
+                            a.label.isEmpty() ? null : a.label, look.soft);
+                    text(c, "Say yes and they become a person on this Loyd. They see nothing until you add them to a room, "
+                            + "and you check their code first.", 13, look.soft).setPadding(0, dp(4), 0, 0);
+                    links(c, "Let in", (Runnable) () -> answer(l, a, true), "No", (Runnable) () -> answer(l, a, false));
+                }
+            }
             if (oneCode && !each.isEmpty()) myCode((String) each.get(0)[3], (String) each.get(0)[2]);
             for (Object[] e : each) {
                 Locked l = (Locked) e[0];
@@ -1012,7 +1234,8 @@ public class BoardsActivity extends Screen {
 
     @Override
     public void onBackPressed() {
-        if (at.equals(TAB) && board != null) open(board);
+        if (backTo != null) backTo.run();
+        else if (at.equals(TAB) && board != null) open(board);
         else if (!at.equals(LIST)) list();
         else super.onBackPressed();
     }

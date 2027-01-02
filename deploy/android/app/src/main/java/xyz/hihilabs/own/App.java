@@ -95,6 +95,114 @@ final class App {
         return there;
     }
 
+    // ---- asking a Loyd to let this phone on (Add a Loyd), until it answers
+    static final int ADDED = 0, ASKED = 1, NEEDS_CODE = 2;
+    static final String WAITING = "waiting", NO = "no", GONE = "gone", STUCK = "stuck";
+    private static org.json.JSONObject asks;
+
+    /**
+     * The asks this phone has out: a Loyd's address to {id, secret, state, why}. The secrets are what picks
+     * an answer up, so they are kept sealed like the room keys. Call only from inside run().
+     */
+    static org.json.JSONObject asks(Context context) throws Exception {
+        if (asks == null) {
+            String saved = new Vault(context.getApplicationContext(), "asks.bin").load();
+            asks = saved == null ? new org.json.JSONObject() : new org.json.JSONObject(saved);
+        }
+        return asks;
+    }
+
+    private static void saveAsks(Context context) throws Exception {
+        new Vault(context.getApplicationContext(), "asks.bin").save(asks(context).toString());
+    }
+
+    /** What a Loyd says about itself before any sign-in, or null when nothing like a Loyd answers there. */
+    static org.json.JSONObject hello(String server) throws IOException {
+        Locked.Reply r = Wire.send("GET", server + "api/app", new java.util.HashMap<>(), null);
+        try {
+            org.json.JSONObject said = new org.json.JSONObject(r.body);
+            return r.status == 200 && said.has("app") ? said : null;
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
+    /**
+     * One tap on a Loyd. Where it already knows me (the code typed, or my Tailscale login) this phone is on
+     * it at once. Where it doesn't, it is asked to let me on and its owner answers; a Loyd too old to be
+     * asked needs its code.
+     */
+    static int add(Context context, String server, String code, String label) throws Exception {
+        Locked there = on(context, server);
+        if (there != null && there.ready()) return ADDED;
+        try {
+            join(context, server, code, label);
+            dropAsk(context, server, false);
+            return ADDED;
+        } catch (Locked.Refused e) {
+            if (e.status != 403 || !code.trim().isEmpty()) throw e;
+        }
+        org.json.JSONObject said = hello(server);
+        if (said == null) throw new Locked.Refused("Nothing like a Loyd answered at that address.", 404);
+        if (!said.optBoolean("asks")) return NEEDS_CODE;
+        String name = locked(context).myName().trim();
+        String id = java.util.UUID.randomUUID().toString();
+        byte[] secret = Crypto.random(32);
+        dropAsk(context, server, true);                     // one ask to a Loyd: a second tap starts over
+        Locked.ask(new Wire(), server, id, secret, name.isEmpty() ? "Someone" : name, label);
+        asks(context).put(server, new org.json.JSONObject().put("id", id).put("secret", Crypto.b64(secret)).put("state", WAITING));
+        saveAsks(context);
+        return ASKED;
+    }
+
+    /** Takes an ask back (tell: and says so to that Loyd, when it can be reached). */
+    static void dropAsk(Context context, String server, boolean tell) throws Exception {
+        org.json.JSONObject a = asks(context).optJSONObject(server);
+        if (a == null) return;
+        if (tell && WAITING.equals(a.optString("state"))) try {
+            Locked.askDrop(new Wire(), server, a.getString("id"), Crypto.unb64(a.getString("secret")));
+        } catch (IOException | Locked.Refused e) {
+            // out of reach: it runs out there by itself in a week
+        }
+        asks(context).remove(server);
+        saveAsks(context);
+    }
+
+    /**
+     * Looks at every ask still waiting. One answered yes becomes a Loyd on this phone, with my keys; a no is
+     * kept to be shown. A Loyd out of reach just keeps waiting. Returns how many Loyds were added.
+     */
+    static int settle(Context context, String label) throws Exception {
+        org.json.JSONObject all = asks(context);
+        java.util.List<String> servers = new java.util.ArrayList<>();
+        for (java.util.Iterator<String> it = all.keys(); it.hasNext(); ) servers.add(it.next());
+        int in = 0;
+        boolean changed = false;
+        for (String server : servers) {
+            org.json.JSONObject a = all.getJSONObject(server);
+            if (!WAITING.equals(a.optString("state"))) continue;
+            String id = a.getString("id");
+            byte[] secret = Crypto.unb64(a.getString("secret"));
+            try {
+                String state = Locked.askState(new Wire(), server, id, secret);
+                if (WAITING.equals(state)) continue;
+                if ("in".equals(state)) {
+                    join(context, server, l -> l.pairAsk(server, id, secret, label));
+                    all.remove(server);
+                    in++;
+                } else a.put("state", NO.equals(state) ? NO : GONE);
+                changed = true;
+            } catch (IOException e) {
+                // that Loyd is out of reach: ask again next time
+            } catch (Locked.Refused e) {
+                a.put("state", STUCK).put("why", e.getMessage());
+                changed = true;
+            }
+        }
+        if (changed) saveAsks(context);
+        return in;
+    }
+
     /** Work with no screen to answer to (a background sync): on the same one thread, failures kept quiet. */
     static void quietly(Work<?> work) {
         THREAD.execute(() -> {

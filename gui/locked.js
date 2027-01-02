@@ -515,6 +515,23 @@
       }
     },
 
+    /** Who is asking to connect to this Loyd (boards.ask on the server), for whoever runs it and is signed in
+     *  to this window. Anyone else, and a Loyd from before asks, gets an empty list. */
+    async asks() {
+      try {
+        const r = await fetch(this.base + 'api/boards/asks', { headers: { 'X-Hihi': '1' } });
+        return r.ok ? ((await r.json()).asks || []) : [];
+      } catch (e) {
+        return [];
+      }
+    },
+
+    async answerAsk(id, letIn) {
+      const r = await fetch(this.base + 'api/boards/asks', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: JSON.stringify({ id, let: letIn }) });
+      const got = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Refused(got.error || "This Loyd didn't take that answer.", r.status);
+    },
+
     async pairHere() {
       const r = await fetch(this.base + 'api/boards/code', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: '{}' });
       const got = await r.json().catch(() => ({}));
@@ -755,10 +772,28 @@
 
   /** Draws the rooms list into el, or the set-up button when this browser isn't a device yet.
    *  With done, a browser that already holds the keys (or gets them here) calls done() instead of listing. */
+  /** People asking to connect to this Loyd, with a yes and a no, above the rooms. Null when nobody is. */
+  async function asksBox(where) {
+    const asks = await L.asks();
+    if (!asks.length) return null;
+    const err = el('p', { class: 'err', role: 'alert' });
+    const answer = (a, yes) => async () => {
+      try { await L.answerAsk(a.id, yes); mount(where); } catch (x) { err.textContent = x.message; }
+    };
+    return el('section', { class: 'locked-asks' },
+      el('h3', {}, asks.length === 1 ? 'Someone asks to connect to this Loyd' : asks.length + ' people ask to connect to this Loyd'),
+      el('p', { class: 'locked-hint' }, 'Say yes and they become a person on this Loyd, like a friend who came in by an invite link: ' +
+        'they see nothing until they are added to a room. Saying no tells their phone so.'),
+      asks.map(a => el('p', {}, el('strong', {}, a.name), a.login ? ' · ' + a.login + ' on Tailscale' : '', a.label ? ' · ' + a.label : '', ' ',
+        el('button', { type: 'button', class: 'go', onclick: answer(a, true) }, 'Let in'), ' ',
+        el('button', { type: 'button', onclick: answer(a, false) }, 'No'))), err);
+  }
+
   async function mount(where, done = null) {
     where.replaceChildren(el('p', { class: 'locked-hint' }, 'Opening your rooms…'));
     if (!await L.ready()) {
-      where.replaceChildren(
+      const waiting = done ? null : await asksBox(where);
+      where.replaceChildren(...(waiting ? [waiting] : []),
         el('p', { class: 'locked-hint' }, 'Rooms are sealed end to end: only the devices of the people in a room can read it. Set this ' +
           'browser up as one more device of yours to read and write your rooms here.'),
         el('button', { type: 'button', class: 'go', onclick: () => setup(where, done) }, 'Open my rooms here'));
@@ -768,7 +803,8 @@
     let list;
     try { list = await L.boards(); } catch (e) { where.replaceChildren(el('p', { class: 'err' }, e.message)); return; }
     const make = el('button', { type: 'button', onclick: () => makeRoom(where) }, 'Make a room');
-    where.replaceChildren(
+    const waiting = L.dev.guest ? null : await asksBox(where);
+    where.replaceChildren(...(waiting ? [waiting] : []),
       list.length ? el('ul', { class: 'locked-list' }, list.map(b => el('li', {},
         el('button', { type: 'button', disabled: !b.readable, onclick: () => openRoom(b.id, b.name) }, b.name),
         b.waiting ? el('span', { class: 'locked-hint' }, ' · check ' + b.waiting + ' on your phone first') : null)))

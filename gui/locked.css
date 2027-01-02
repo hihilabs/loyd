@@ -23,3 +23,7 @@ dialog.locked-room:not([open]) { display: none; }
 .locked-code { font-size: 20px; letter-spacing: .05em; color: var(--pink); user-select: all; overflow-wrap: anywhere; }
 .locked-guest { max-width: 640px; margin: 0 auto; text-align: left; }
 .locked-dialog a.go { display: inline-block; background: var(--pink); color: var(--on-pink); padding: 6px 14px; border-radius: 4px; font-weight: 700; text-decoration: none; }
+
+/* Someone asks to connect to this Loyd: set apart above the rooms, in the warning colour like the phone's notice. */
+.locked-asks { border-left: 4px solid var(--amber); padding: .2rem 0 .2rem .8rem; margin: 0 0 1rem; }
+.locked-asks h3 { margin: 0 0 .2rem; font-size: 1rem; }
