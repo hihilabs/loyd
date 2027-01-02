@@ -167,6 +167,19 @@ CREATE TABLE IF NOT EXISTS board_file_chunks (board TEXT NOT NULL, file TEXT NOT
   data BLOB NOT NULL, PRIMARY KEY (board, file, n));
 """
 
+# Step 8 (2027-01-02): notes of your own, like a notebook app (notes.py). A note with a title is a
+# page in Notes; project 0 means in no project, which only its author sees. Tags are words with
+# spaces between; trashed is when it went to the trash; shared lists the rooms a copy went to.
+V8 = """
+ALTER TABLE notes ADD COLUMN title TEXT DEFAULT '';
+ALTER TABLE notes ADD COLUMN tags TEXT DEFAULT '';
+ALTER TABLE notes ADD COLUMN pinned INTEGER DEFAULT 0;
+ALTER TABLE notes ADD COLUMN updated REAL;
+ALTER TABLE notes ADD COLUMN trashed REAL;
+ALTER TABLE notes ADD COLUMN shared TEXT DEFAULT '';
+CREATE INDEX IF NOT EXISTS notes_pages ON notes (author, project_id, updated);
+"""
+
 
 def _my_week_for_old_files(con, _sql):
     if con.execute("SELECT COUNT(*) FROM projects").fetchone()[0]:
@@ -185,6 +198,7 @@ STEPS = [
     (V5, None, "notes on a task: a note can name the task it is about"),
     (V6, None, "invites to a locked board, sent by text: a hash, who used it, their proof"),
     (V7, None, "files in a locked board's room: sealed pieces only"),
+    (V8, None, "notes of your own: a title, tags, pinned, the trash, which rooms a copy went to"),
 ]
 LATEST = len(STEPS)
 

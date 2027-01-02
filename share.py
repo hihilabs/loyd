@@ -102,6 +102,10 @@ def _day(t):
     return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t or 0))
 
 
+def _has(con, table, column):
+    return any(r[1] == column for r in con.execute(f"PRAGMA table_info({table})"))
+
+
 def _rows(con, sql, args=()):
     out = []
     for row in con.execute(sql, args):
@@ -124,7 +128,8 @@ def read_projects(ids):
                 raise SystemExit(f"No project {pid}. --list shows the ids.")
             project = found[0]
             for table in ("memories", "notes", "tasks", "handoffs", "gaps"):
-                project[table] = _rows(con, f"SELECT * FROM {table} WHERE project_id=? ORDER BY id", (pid,))
+                binned = " AND trashed IS NULL" if table == "notes" and _has(con, "notes", "trashed") else ""
+                project[table] = _rows(con, f"SELECT * FROM {table} WHERE project_id=?{binned} ORDER BY id", (pid,))
             out.append(project)
         return out
     finally:
@@ -196,7 +201,7 @@ def _project_html(p):
                    "\n".join(f"{k}: {h[k]}" for k in ("did", "state", "next") if h[k]))
             for h in p["handoffs"]] or ["<p>None.</p>"]
     out.append("<h3>Notes</h3>")
-    out += [_entry(n["author"] or "note", n["created"], n["text"]) for n in p["notes"]] or ["<p>None.</p>"]
+    out += [_entry(n.get("title") or n["author"] or "note", n["created"], n["text"]) for n in p["notes"]] or ["<p>None.</p>"]
     out.append("<h3>Gaps</h3>")
     out += [_entry(g["title"], f'{g["status"]}, {g["created"]}', g["detail"]) for g in p["gaps"]] or ["<p>None.</p>"]
     return "\n".join(out)
