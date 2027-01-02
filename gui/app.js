@@ -652,6 +652,7 @@ const COMMANDS = {
     return write('create_project_memory', { title: a.slice(0, i).trim(), content: a.slice(i + 1).trim() }, a);
   }],
   find: ['<words>', 'Search what is written down', a => find(a)],
+  code: ['', 'Look through the files here, and what changed', () => canCode() ? codeFor(cur) : row(cur, 'bad', 'No machine here is open to Loyd, or you are signed in read-only.')],
   check: ['', 'Disk, memory, graphics card and containers here', () => check()],
   tools: ['', 'List the tools Loyd has here', async () => {
     const s = cur;
@@ -974,7 +975,7 @@ function drawFront(s) {
       chip('Sum it up', `Sum up where ${i.name} stands in a few lines: what is done, what is open, what is in the way.`),
       !i.tasks.length && chip('Ideas for tasks', `Suggest three first tasks for ${i.name}, from what is written down about it. Don't add them yet, I'll pick.`),
       can.has('create_task') && el('button', { type: 'button', onclick: () => form('New task', [['title', 'What needs doing']], 'Save', v => write('create_task', v, v.title)) }, 'Add a task'),
-      phone.matches && el('button', { type: 'button', onclick: () => { drawDetail(); show('detail'); } }, 'Details')),
+      phone.matches && el('button', { type: 'button', onclick: () => { drawDetail(); show('detail'); } }, 'Room')),
     el('p', { class: 'meta' }, 'Or type to ask Loyd anything about it. Type / for commands.'),
   ].filter(Boolean));
   if (sc.lastElementChild === f) sc.scrollTop = 0;          // nothing said yet: read it from the top
@@ -1291,7 +1292,8 @@ function goBar(s, p) {
   const to = mode => { if (s !== cur) open(s.place, s.project ? { id: s.project, name: s.title } : null); if (mode && cur.mode !== mode) { cur.mode = mode; drawMode(); drawStatus(); } show('term'); if (!phone.matches) $('input').focus(); };
   return el('div', { class: 'quick go-on' },
     el('button', { type: 'button', class: 'go', onclick: () => to('loyd') }, 'Talk to Loyd'),
-    p.shell && !me.hosted && el('button', { type: 'button', onclick: () => to('sh') }, 'Shell'));
+    p.shell && !me.hosted && el('button', { type: 'button', onclick: () => to('sh') }, 'Shell'),
+    canCode() && (p.shell || s.project) && el('button', { type: 'button', onclick: () => codeFor(s) }, 'Code'));
 }
 // Who else sees it, and what it runs on: the room, where its commands go, Loyd's model, your access.
 function resources(s, p) {
@@ -1312,9 +1314,72 @@ function resources(s, p) {
     i.url && /^https:\/\//.test(i.url) && el('p', {}, el('a', { href: i.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Hi Hi')),
   ].filter(Boolean);
 }
+// ── the room: one project's tasks, talk and code in one place ─────────────────
+// binsky 2027-01-01: "everything is a room", with tasks, a terminal and a code view inside it, and
+// "combine as much as possible". The same tabs on a computer and a phone; the terminal sits beside
+// them on a computer and one tap away on a phone. Tasks and code are open to Loyd (he can read them
+// on the machine that keeps them); the talk is locked (sealed on people's devices, he can't).
+const ROOM_TABS = [['tasks', 'Tasks'], ['talk', 'Talk'], ['code', 'Code']];
+const isRoom = s => !!(s && s.project && !isWeek(s));
+const roomTab = s => isRoom(s) && ROOM_TABS.some(([id]) => id === s.roomTab) && (s.roomTab !== 'code' || canCode()) ? s.roomTab : 'tasks';
+function roomBar(s) {
+  const tabs = ROOM_TABS.filter(([id]) => id !== 'code' || canCode());
+  return el('div', { class: 'room-tabs', role: 'tablist', 'aria-label': `${s.title}'s room` },
+    ...tabs.map(([id, name]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(roomTab(s) === id),
+      onclick: () => { if (roomTab(s) !== id) { s.roomTab = id; keep(); drawDetail(); } } }, name)),
+    phone.matches && el('button', { type: 'button', role: 'tab', 'aria-selected': 'false', onclick: () => show('term') }, 'Terminal'));
+}
+// Which side of the line each tab is on, said plainly every time.
+function roomNote(s, p, tab) {
+  if (tab === 'talk') return el('p', { class: 'room-note' }, el('span', { class: 'lock-tag' }, 'Locked'),
+    ' Sealed on the devices of the people in the room. Loyd and this computer can’t read it, so he can’t help here.');
+  const where = p.kind === 'local' ? (me.hosted ? 'your own copy in Hi Hi' : 'this computer') : p.name;
+  return el('p', { class: 'room-note' }, el('span', { class: 'open-tag' }, 'Open to Loyd'),
+    tab === 'code' ? ' Files on a machine Loyd can reach. He can read them and help; this view only looks.'
+      : ` Kept on ${where}. Loyd can read it and help.`);
+}
+// The code button and /code: in a project, its room's Code tab; on a machine, the wide view.
+function codeFor(s) {
+  if (!isRoom(s)) return openCode(s);
+  if (s !== cur) open(s.place, { id: s.project, name: s.title });
+  cur.roomTab = 'code'; keep(); drawDetail(); show('detail');
+}
+function roomRedraw() { const b = $('detail'); b.dataset.drawn = ''; if (cur) drawDetail(); }
+function drawRoomTab(s, p, box, tab) {
+  // Talk and Code hold what you were reading: they redraw only when the tab, or the room, changes.
+  const mark = [s.key, tab, tab === 'talk' ? JSON.stringify(s.room || null) : ''].join('|');
+  if (box.dataset.drawn === mark) return;
+  box.dataset.drawn = mark; box.dataset.key = s.key;
+  const view = el('div', { class: 'room-' + tab });
+  box.replaceChildren(el('h2', {}, s.title), roomBar(s), roomNote(s, p, tab), view);
+  box.scrollTop = 0;
+  if (tab === 'code') return openCode(s, view);
+  drawTalk(s, p, view);
+}
+async function drawTalk(s, p, view) {
+  const got = s.room;
+  if (!got) return view.replaceChildren(el('p', { class: 'meta' }, 'Looking for its room…'));
+  if (!got.rooms) return view.replaceChildren(el('p', { class: 'meta' }, `${p.name} doesn't keep rooms, so this project has no talk.`));
+  if (!got.room || inApp || !window.locked) return view.replaceChildren(roomBlock(s) || el('p', { class: 'meta' }, 'No room here.'));
+  view.replaceChildren(el('p', { class: 'meta' }, 'Opening the room…'));
+  try {
+    if (await window.locked.ready() && await window.locked.openIn(got.room.board, view)) return;
+  } catch { /* falls through to the way in */ }
+  if (!view.isConnected) return;
+  const keys = el('div', {});
+  view.replaceChildren(el('p', {}, `${s.title} has a room, but this window doesn't hold your room keys yet.`),
+    el('p', { class: 'hint' }, 'Open your rooms here once, with the recovery code from the Loyd app. Then the talk shows in this tab.'), keys);
+  if (window.lockedRooms) window.lockedRooms(keys);
+}
 function drawDetail(wait) {
   const s = cur, box = $('detail'), p = places.get(s.place), i = s.info;
-  if (s.work && work && work.here) return drawWork(box);
+  if (s.work && work && work.here) { box.dataset.drawn = ''; document.body.dataset.room = ''; return drawWork(box); }
+  const tab = roomTab(s);
+  document.body.dataset.room = isRoom(s) ? tab : '';
+  $('views').querySelector('[data-view="detail"]').textContent = isRoom(s) ? 'Room' : 'Details';
+  if (tab !== 'tasks') return drawRoomTab(s, p, box, tab);
+  box.dataset.drawn = '';
+  if (typeof code !== 'undefined' && code && code.box && !code.box.isConnected) code = null;
   if (!s.project) {
     return box.replaceChildren(...[el('h2', {}, p.name),
       el('p', { class: 'desc' }, { local: me.hosted ? 'Your own projects.' : `Commands run in ${p.acts}.`, hive: 'Projects kept in Hi Hi.', node: p.shared ? 'Shared with you in Hi Hi. What you add here, the people on it can see.' : p.service ? serviceAbout(p) : 'Another Loyd you connected.' }[p.kind]),
@@ -1327,7 +1392,7 @@ function drawDetail(wait) {
       el('h3', {}, 'Sharing and resources'), ...resources(s, p),
     ].filter(Boolean));
   }
-  if (!i) return box.replaceChildren(el('h2', {}, s.title), goBar(s, p), el('p', { class: s.infoErr ? 'err' : 'desc' }, s.infoErr || wait || ''),
+  if (!i) return box.replaceChildren(el('h2', {}, s.title), isRoom(s) && roomBar(s), goBar(s, p), el('p', { class: s.infoErr ? 'err' : 'desc' }, s.infoErr || wait || ''),
     s.infoErr && el('div', { class: 'quick' }, el('button', { type: 'button', onclick: () => refreshProject(s) }, 'Try again')));
   const can = new Set(i.can), left = i.tasks.filter(t => t.status !== 'done'), done = i.tasks.length - left.length;
   const card = (title, meta, text, more) => {
@@ -1345,7 +1410,8 @@ function drawDetail(wait) {
   const tally = [left.length && `${left.length} open`, n('doing') && `${n('doing')} doing`, n('blocked') && `${n('blocked')} blocked`,
     done && `${done} done`].filter(Boolean).join(' · ') || 'no tasks yet';
   box.replaceChildren(...[
-    el('h2', {}, i.name), el('p', { class: 'meta' }, `${p.name} · ${i.status} · ${tally}`),
+    el('h2', {}, i.name), isRoom(s) && roomBar(s), el('p', { class: 'meta' }, `${p.name} · ${i.status} · ${tally}`),
+    isRoom(s) && roomNote(s, p, 'tasks'),
     seenLine(s),
     goBar(s, p),
     i.description && el('p', { class: 'desc' }, i.description),
@@ -1889,6 +1955,7 @@ for (const b of $('views').children) b.addEventListener('click', () => show(b.da
 $('back').addEventListener('click', () => { input.blur(); show(backTo(document.body.dataset.view)); });
 addEventListener('popstate', e => {
   if ($('dialog').open) $('dialog').close();
+  if ($('codeview').open) $('codeview').close();
   show((e.state && e.state.view) || 'side', true);
 });
 

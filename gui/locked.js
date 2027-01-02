@@ -806,30 +806,34 @@
   }
 
   let shown = null;
-  async function openRoom(board, name) {
-    if (!shown) {
+  /** One room: in a wide dialog, or drawn into `into` (a project's Talk tab), which then has no Close. */
+  async function openRoom(board, name, into = null) {
+    if (!into && !shown) {
       shown = el('dialog', { class: 'locked-room', onclose: () => { shown.remove(); shown = null; } });
       document.body.append(shown);
       shown.showModal();
     }
-    const d = shown;
+    const d = into || shown;
+    if (into) into.classList.add('locked-room', 'inline');
+    const closer = () => into ? null : el('button', { type: 'button', onclick: () => d.close() }, 'Close');
     d.replaceChildren(el('p', { class: 'locked-hint' }, 'Opening ' + name + '…'));
     let items;
     try { await L.keysFor(board); items = await L.items(board); } catch (e) {
-      d.replaceChildren(el('p', { class: 'err' }, e.message), el('button', { type: 'button', onclick: () => d.close() }, 'Close'));
+      d.replaceChildren(...[el('p', { class: 'err' }, e.message), closer()].filter(Boolean));
       return;
     }
+    if (into && !into.isConnected) return;                  // the tab was left while it opened
     const r = arrange(items);
     let replyTo = null;
     const when = it => (it.at || '').slice(0, 10);
     const err = el('p', { class: 'err', role: 'alert' });
     const act = fn => async (...args) => { err.textContent = ''; try { await fn(...args); } catch (e) { err.textContent = e.message; } };
-    const reload = () => openRoom(board, name);
+    const reload = () => openRoom(board, name, into);
     const mine = it => it.author === L.dev.user || L.room(board).card.owner === L.dev.user;
     const owner = L.room(board).card.owner === L.dev.user;
     const head = el('header', { class: 'locked-head' }, el('h2', {}, name),
       owner ? el('button', { type: 'button', onclick: act(() => invitesDialog(board, name)) }, 'Invite') : null,
-      el('button', { type: 'button', onclick: act(reload) }, 'Refresh'), el('button', { type: 'button', onclick: () => d.close() }, 'Close'));
+      el('button', { type: 'button', onclick: act(reload) }, 'Refresh'), closer());
     const links = r.pins.length ? el('section', { class: 'locked-pins' }, r.pins.map(p => pinButton(p))) : null;
     const talk = el('section', { class: 'locked-talk' }, r.talk.map(it => el('article', { class: r.depth.get(it.id) ? 'reply' : null },
       el('div', { class: 'who' }, el('strong', {}, L.name(it.author)), ' · ' + when(it)),
@@ -896,6 +900,13 @@
   };
   globalThis.lockedRooms = mount;          // the Ideas page's Rooms section calls this
   L.open = id => L.boards().then(list => { const b = list.find(x => x.id === id); if (b && b.readable) openRoom(b.id, b.name); });
+  /** The room drawn into a page of its own (a project's Talk tab). False when this browser can't read it. */
+  L.openIn = (id, into) => L.boards().then(list => {
+    const b = list.find(x => x.id === id);
+    if (!b || !b.readable) return false;
+    openRoom(b.id, b.name, into);
+    return true;
+  });
   L._test = { hpkeSeal, base32, inviteProof, inviteAuth, hpkeOpen, open, seal, verify, hkdf, unbase32, fingerprint, encMatches, privateKey, arrange, fill, b64, unb64, utf8, join };
   globalThis.locked = L;
   if (typeof module !== 'undefined') module.exports = L;
