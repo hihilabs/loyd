@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""Claude Code at work in a room (2027-01-01, binsky: "everything is a room", with Claude Code
+working inside it, and "combine as much as possible").
+
+The Loyd window runs in a container; Claude Code is a program on this computer, signed in as you.
+So this small helper runs here, on a unix socket only the window's container is given (the same
+bridge folder as hihi-helpers), and does a few fixed things, nothing else:
+
+  repos     the git repositories in your code folders (HIHI_WORK_DIRS), to tie a project to one
+  work      Claude Code does one job in a repository, on a COPY: a new branch in a worktree of its
+            own, never your checkout. It may read and edit files there, and nothing else: no
+            commands, no web, no MCP servers (claude --restricted). Its steps stream back.
+  diff      what a job changed, file by file (files that usually hold keys stay closed)
+  keep      merge the job's branch into the branch your checkout is on, then tidy the copy away.
+            Only when your checkout has nothing uncommitted, so nothing of yours is mixed in.
+  drop      throw the copy and its branch away
+  jobs      what is open
+
+hihi-helpers stays look-only; changing code lives here, where it can be read on its own.
+
+Rules it keeps:
+  * only folders inside HIHI_WORK_DIRS (default: ~/Projects, ~/code, ~/src, ~/Documents, the ones
+    that exist), never the whole home or disk, and only git repositories.
+  * hihilabs' own code is never changed from an app: a repository whose remote is hihilabs'
+    hihi.labs (or HIHI_WORK_NEVER) is refused.
+  * allowances only: API key variables are removed before Claude starts, so it uses your
+    claude.ai plan (the same rule as hihi-helpers).
+  * one job at a time; a job stops after HIHI_WORK_TIMEOUT seconds (1200).
+
+  loyd-work            serve (hihi-window starts it)
+  loyd-work check      say what it found
+
+Protocol: one JSON line in, JSON lines out, like hihi-helpers. Stdlib only.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import secrets
+import selectors
+import shutil
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_loader("hihi_helpers", importlib.machinery.SourceFileLoader(
+    "hihi_helpers", os.path.join(HERE, "hihi-helpers")))
+helpers = importlib.util.module_from_spec(_spec)
+_was, sys.dont_write_bytecode = sys.dont_write_bytecode, True       # deploy/desktop holds files only
+_spec.loader.exec_module(helpers)
+sys.dont_write_bytecode = _was
+
+HOME = helpers.HOME
+HIHI_HOME = helpers.HIHI_HOME
+MAX_REQUEST = 200_000
+SHOW = 200_000                 # characters of one job's changes
+GIT = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "core.hooksPath=/dev/null"]
+NEVER = re.compile(r"hihilabs/hihi\.labs(\.git)?$|github-hihi-labs:|/hihi\.labs(\.git)?$", re.I)
+CLOSED = re.compile(r"""(?xi)
+    (^|/)( \.env(?!\.(example|sample|template|dist)$)[^/]* | [^/]+\.env | \.netrc | \.pgpass | \.htpasswd | \.npmrc | \.pypirc
+         | \.git-credentials | credentials(\.\w+)? | secrets?\.(json|ya?ml|toml|ini|txt)
+         | [^/]+\.(pem|key|p12|pfx|kdbx|keystore|jks) )$
+  | (^|/)\.(ssh|gnupg|aws)(/|$)
+""")
+SECRETS = helpers.SECRETS
+
+
+class Cant(Exception):
+    """Said to the person as it is."""
+
+
+def settings():
+    return helpers.settings()
+
+
+def roots():
+    given = settings().get("HIHI_WORK_DIRS")
+    want = given.split(":") if given else ["~/Projects", "~/code", "~/src", "~/Documents"]
+    out = []
+    for w in want:
+        p = os.path.realpath(os.path.expanduser(w.strip()))
+        if w.strip() and os.path.isdir(p) and p not in ("/", os.path.realpath(HOME)) and p not in out:
+            out.append(p)
+    return out
+
+
+def jobs_dir():
+    d = os.path.join(HIHI_HOME, "work-copies")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def git(args, cwd, check=True, timeout=60):
+    r = subprocess.run(GIT + args, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                       stdin=subprocess.DEVNULL, env=helpers.clean_env())
+    if check and r.returncode != 0:
+        raise Cant((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "git said no.")
+    return r.stdout
+
+
+def repo(path):
+    """A git repository inside one of the code folders, or Cant."""
+    path = os.path.realpath(os.path.expanduser(str(path or "")))
+    if not any(path == r or path.startswith(r + os.sep) for r in roots()):
+        raise Cant("That folder isn't in your code folders (HIHI_WORK_DIRS).")
+    if not os.path.isdir(os.path.join(path, ".git")):
+        raise Cant("Claude works on a copy of a git repository, and this folder isn't one.")
+    return path
+
+
+def protected(path):
+    """hihilabs' own code is changed only from an editor session, never from an app."""
+    never = settings().get("HIHI_WORK_NEVER")
+    for line in git(["remote", "-v"], path, check=False).splitlines():
+        parts = line.split()
+        if len(parts) > 1 and NEVER.search(parts[1]):
+            return True
+    return bool(never and any(os.path.realpath(os.path.expanduser(n)) == path for n in never.split(":")))
+
+
+def find_repos(most=200):
+    found = []
+    for r in roots():
+        for dirpath, dirs, _files in os.walk(r):
+            depth = dirpath[len(r):].count(os.sep)
+            if ".git" in dirs:
+                found.append({"path": dirpath, "name": os.path.basename(dirpath), "never": protected(dirpath)})
+                dirs[:] = []
+            else:
+                dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "venv", ".venv")]
+            if depth >= 2:
+                dirs[:] = []
+            if len(found) >= most:
+                return found
+    return found
+
+
+# ── jobs ─────────────────────────────────────────────────────────────────────
+
+def _jobs_file():
+    return os.path.join(jobs_dir(), "jobs.json")
+
+
+def jobs():
+    try:
+        with open(_jobs_file()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(all_):
+    tmp = _jobs_file() + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(all_, f)
+    os.replace(tmp, _jobs_file())
+
+
+_jobs_lock = threading.Lock()
+
+
+def _set(jid, **change):
+    with _jobs_lock:
+        all_ = jobs()
+        all_.setdefault(jid, {}).update(change)
+        _save(all_)
+        return all_[jid]
+
+
+def _job(jid):
+    j = jobs().get(str(jid or ""))
+    if not j:
+        raise Cant("That job isn't here any more.")
+    return j
+
+
+def start_copy(path, ask):
+    """A worktree on a new branch from what the checkout has now."""
+    if protected(path):
+        raise Cant("This is hihilabs' own code. It is changed only from an editor session, never from the app.")
+    jid = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
+    branch = f"loyd/{jid}"
+    copy = os.path.join(jobs_dir(), f"{os.path.basename(path)}-{jid}")
+    base = git(["rev-parse", "HEAD"], path).strip()
+    on = git(["rev-parse", "--abbrev-ref", "HEAD"], path).strip()
+    git(["worktree", "add", "-q", "-b", branch, copy, base], path)
+    return _set(jid, id=jid, repo=path, copy=copy, branch=branch, base=base, on=on, ask=ask[:2000],
+                state="working", started=time.time())
+
+
+def claude_cmd():
+    deny = [f"Read({p})" for p in SECRETS] + [f"Edit({p})" for p in SECRETS] + [f"Write({p})" for p in SECRETS]
+    cmd = [helpers.claude_program(), "-p", "--output-format", "stream-json", "--verbose",
+           "--restricted",                       # file tools stay in the copy; nothing that runs code
+           "--tools", "Read,Glob,Grep,Edit,Write",
+           "--strict-mcp-config",                # no MCP servers, so no account connectors
+           "--permission-mode", "acceptEdits",   # edits in the copy go ahead; anything else is denied
+           "--permission-prompts", "none",
+           "--settings", json.dumps({"permissions": {"deny": deny}})]
+    if settings().get("HIHI_CLAUDE_MODEL"):
+        cmd += ["--model", settings()["HIHI_CLAUDE_MODEL"]]
+    return cmd, helpers.clean_env()
+
+
+PROMPT = ("You are working on a copy of the person's project, on a branch of its own, for the Loyd window. "
+          "Do the job below by reading and editing files here. You can't run commands. Keep the change "
+          "small and focused on the job. When you are done, say in a few plain sentences what you changed "
+          "and anything they should check.\n\nThe job:\n")
+
+
+def run_claude(j, emit, gone, most):
+    cmd, env = claude_cmd()
+    if not cmd[0]:
+        raise Cant("Claude Code isn't installed on this computer.")
+    with tempfile.TemporaryFile() as given:              # the job goes in on stdin, not in `ps`
+        given.write((PROMPT + j["ask"]).encode())
+        given.seek(0)
+        try:
+            proc = subprocess.Popen(cmd, cwd=j["copy"], env=env, stdin=given, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True)
+        except OSError as e:
+            raise Cant(f"Claude didn't start: {e.strerror}")
+    seen, t0, buf, last = {}, time.time(), {"out": b"", "err": b""}, []
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, "out")
+    sel.register(proc.stderr, selectors.EVENT_READ, "err")
+    try:
+        while sel.get_map():
+            if gone():
+                return {"kind": "error", "text": "Stopped."}
+            if time.time() - t0 > most:
+                return {"kind": "error", "text": f"Claude took over {most // 60:.0f} minutes, so it was stopped."}
+            for key, _ in sel.select(timeout=0.5):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    chunk = b"\n"
+                *lines, buf[key.data] = (buf[key.data] + chunk).split(b"\n")
+                for raw in lines:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line:
+                        continue
+                    if key.data == "err":
+                        last = (last + [helpers.COLOUR.sub("", line)])[-5:]
+                        continue
+                    for ev in helpers.claude_read(line, seen):
+                        if ev["kind"] == "tool":
+                            emit(ev)
+                        else:
+                            seen["end"] = ev
+        proc.wait(timeout=30)
+        return seen.get("end") or {"kind": "error", "text": "Claude: " + (" ".join(last) or f"ended with code {proc.returncode}")}
+    finally:
+        sel.close()
+        helpers.stop(proc)
+        proc.stdout.close()
+        proc.stderr.close()
+
+
+def changes(j):
+    """What the job changed against where it started, as the code view shows changes."""
+    copy = j["copy"]
+    if not os.path.isdir(copy):
+        raise Cant("The job's copy is gone.")
+    git(["add", "-A", "--", "."], copy)                 # new files count too (only in the copy)
+    names = [n for n in git(["diff", "--cached", "--name-only", "-z", j["base"]], copy).split("\0") if n]
+    stat = {}
+    for line in git(["diff", "--cached", "--numstat", "-z", j["base"]], copy).split("\0"):
+        parts = line.split("\t")
+        if len(parts) == 3:
+            stat[parts[2]] = parts[:2]
+    files, used, cut = [], 0, False
+    for n in names:
+        if CLOSED.search(n):
+            files.append({"name": n, "plus": 0, "minus": 0, "text": None})
+            continue
+        text = git(["diff", "--cached", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", j["base"], "--", n], copy)
+        if used + len(text) > SHOW:
+            cut = True
+            text = text[:max(0, SHOW - used)]
+        used += len(text)
+        plus, minus = stat.get(n, ["0", "0"])
+        files.append({"name": n, "plus": int(plus) if plus.isdigit() else 0, "minus": int(minus) if minus.isdigit() else 0, "text": text})
+    return {"files": files, "new": [], "cut": cut, "path": copy}
+
+
+def keep(j):
+    """Commit the job in its copy, then merge its branch into the checkout's branch."""
+    path, copy = j["repo"], j["copy"]
+    if protected(path):
+        raise Cant("This is hihilabs' own code. It is changed only from an editor session.")
+    if git(["status", "--porcelain", "--untracked-files=no"], path).strip():
+        raise Cant("Your checkout has changes that aren't committed. Commit or put them aside first, so they don't get mixed in.")
+    on = git(["rev-parse", "--abbrev-ref", "HEAD"], path).strip()
+    if on == "HEAD":
+        raise Cant("Your checkout isn't on a branch, so there is nothing to keep it on.")
+    git(["add", "-A", "--", "."], copy)
+    if git(["diff", "--cached", "--name-only", j["base"]], copy).strip():
+        msg = "Claude in the Loyd window: " + " ".join(j["ask"].split())[:200]
+        git(["-c", "user.name=Claude (Loyd window)", "-c", "user.email=loyd@localhost", "-c", "commit.gpgsign=false",
+             "commit", "-q", "--no-verify", "-m", msg], copy)
+    else:
+        raise Cant("Claude didn't change anything, so there is nothing to keep.")
+    r = subprocess.run(GIT + ["-c", "commit.gpgsign=false", "merge", "--no-ff", "--no-edit", "-m", f"Keep {j['branch']}: {' '.join(j['ask'].split())[:120]}", j["branch"]],
+                       cwd=path, capture_output=True, text=True, env=helpers.clean_env(), stdin=subprocess.DEVNULL, timeout=60)
+    if r.returncode != 0:
+        said = (r.stdout + r.stderr).strip()
+        git(["merge", "--abort"], path, check=False)
+        if "CONFLICT" in said or "conflict" in said:
+            raise Cant("It doesn't merge cleanly with what your checkout has now. Nothing was changed; the copy is still there.")
+        raise Cant("git didn't merge it: " + (said.splitlines()[-1] if said else "no reason given") + " Nothing was changed.")
+    drop(j, branch_too=True)
+    return _set(j["id"], state="kept", kept_on=on, ended=time.time())
+
+
+def drop(j, branch_too=True):
+    path = j["repo"]
+    git(["worktree", "remove", "--force", j["copy"]], path, check=False)
+    shutil.rmtree(j["copy"], ignore_errors=True)
+    git(["worktree", "prune"], path, check=False)
+    if branch_too:
+        git(["branch", "-D", j["branch"]], path, check=False)
+    return _set(j["id"], state=j.get("state") if j.get("state") == "kept" else "dropped", ended=time.time())
+
+
+# ── the socket ───────────────────────────────────────────────────────────────
+
+_one_at_a_time = threading.Lock()
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.connection.settimeout(30)
+        try:
+            req = json.loads(self.rfile.readline(MAX_REQUEST))
+            op = req.get("op")
+        except (OSError, ValueError, AttributeError):
+            return
+
+        def emit(event):
+            try:
+                self.wfile.write(json.dumps(event).encode() + b"\n")
+                self.wfile.flush()
+            except OSError:
+                pass
+
+        def gone():
+            try:
+                import select
+                if not select.select([self.connection], [], [], 0)[0]:
+                    return False
+                return self.connection.recv(1, socket.MSG_PEEK) == b""
+            except OSError:
+                return True
+
+        try:
+            if op == "repos":
+                return emit({"repos": find_repos(), "roots": roots(), "claude": bool(helpers.claude_program())})
+            if op == "jobs":
+                want = str(req.get("repo") or "")
+                return emit({"jobs": [j for j in jobs().values() if not want or j.get("repo") == want]})
+            if op == "diff":
+                return emit(changes(_job(req.get("id"))))
+            if op == "keep":
+                return emit({"job": keep(_job(req.get("id")))})
+            if op == "drop":
+                return emit({"job": drop(_job(req.get("id")))})
+            if op == "work":
+                ask = req.get("ask")
+                if not isinstance(ask, str) or not ask.strip():
+                    raise Cant("What should Claude do?")
+                path = repo(req.get("repo"))
+                if not helpers.claude_program():
+                    raise Cant("Claude Code isn't installed on this computer.")
+                if not _one_at_a_time.acquire(blocking=False):
+                    raise Cant("Claude is already on a job. Try again when it's done.")
+                try:
+                    j = start_copy(path, ask.strip())
+                    emit({"kind": "started", "job": j})
+                    end = run_claude(j, emit, gone, int(settings().get("HIHI_WORK_TIMEOUT") or 1200))
+                    d = changes(j)
+                    j = _set(j["id"], state="done" if end["kind"] == "answer" else "failed", said=end.get("text", "")[:4000],
+                             files=len(d["files"]), ended=time.time())
+                    emit({"kind": "done", "job": j, "end": end, "changes": d})
+                finally:
+                    _one_at_a_time.release()
+                return
+            emit({"kind": "error", "text": "The work helper didn't understand that."})
+        except Cant as e:
+            emit({"kind": "error", "text": str(e)})
+        except (subprocess.SubprocessError, OSError) as e:
+            emit({"kind": "error", "text": f"That didn't work: {e}"})
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def socket_path():
+    return settings().get("HIHI_WORK_SOCKET") or os.path.join(os.path.dirname(helpers.socket_path()), "work.sock")
+
+
+def listen(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    probe = socket.socket(socket.AF_UNIX)
+    try:
+        probe.connect(path)
+        return None                                     # another copy is already serving
+    except OSError:
+        pass
+    finally:
+        probe.close()
+    if os.path.exists(path):
+        os.unlink(path)
+    old = os.umask(0o177)                               # the socket is yours alone
+    try:
+        return Server(path, Handler)
+    finally:
+        os.umask(old)
+
+
+def follow_updates(every=5.0):
+    me = os.path.abspath(__file__)
+    was = os.path.getmtime(me)
+    while True:
+        time.sleep(every)
+        try:
+            now = os.path.getmtime(me)
+        except OSError:
+            continue
+        if now != was and _one_at_a_time.acquire(blocking=False):
+            os.execv(sys.executable, [sys.executable, me])
+
+
+def main(argv):
+    if argv == ["check"]:
+        print("code folders: " + (", ".join(roots()) or "none (set HIHI_WORK_DIRS)"))
+        print(f"claude:       {helpers.claude_program() or 'not found'}")
+        for r in find_repos():
+            print(f"  {r['path']}{'  (hihilabs: never changed from here)' if r['never'] else ''}")
+        return 0
+    if argv:
+        print("usage: loyd-work [check]", file=sys.stderr)
+        return 2
+    srv = listen(socket_path())
+    if srv:
+        threading.Thread(target=follow_updates, daemon=True).start()
+        with srv:
+            srv.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
