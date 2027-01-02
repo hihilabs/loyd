@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -171,8 +173,8 @@ public class BoardsActivity extends Screen {
         boolean makes = state.optBoolean("on");
         page("Invite to " + b.name);
         say("You get a text to send: a link that works once, for a week. They tap it, install the Loyd app if they "
-                + "need to, and say their name. Your phone lets them in on its next sync; the link stands in "
-                + "for comparing codes in person.", 15);
+                + "need to, and say their name. They are let in by themselves: in seconds while Rooms is open "
+                + "on this phone, else within about 15 minutes. The link stands in for comparing codes in person.", 15);
         head("How do they reach your Loyd?");
         tabs(new String[]{"Their own Tailscale, or none", "Can already open it"}, inviteOwn ? 0 : 1, new Runnable[]{
                 () -> { inviteOwn = true; inviteDraw(b, got); }, () -> { inviteOwn = false; inviteDraw(b, got); }});
@@ -233,13 +235,14 @@ public class BoardsActivity extends Screen {
             String tail = sh == null || v.used ? "" : "accepted".equals(sh.optString("state"))
                     ? " · Tailscale: accepted by " + sh.optString("by") : " · Tailscale: not accepted yet";
             say((v.bad ? "Someone used this one with keys that didn't come with your link. They were not let in."
-                    : v.used ? "Used: they get in on your next sync" : "Not used yet") + tail + " · until " + v.expires.replaceFirst("T.*", ""), 14);
+                    : v.used ? "Used: letting them in" : "Not used yet") + tail + " · until " + v.expires.replaceFirst("T.*", ""), 14);
             actions("Take back", (Runnable) () -> App.run(this, () -> {
                 locked().takeBack(b.id, v.id);
                 return true;
             }, ok -> inviteScreen(b)));
         }
         button("Back", () -> members(b));
+        whenLetIn(() -> inviteScreen(b));
     }
 
     /** Another board server, by its address and the code it shows: your boards elsewhere stay. */
@@ -387,7 +390,7 @@ public class BoardsActivity extends Screen {
             int waiting = 0, servers = 0;
             boolean joining = false;
             for (Locked l : App.all(this)) {
-                joining |= l.joining();
+                joining |= l.invited();
                 if (!l.ready()) continue;
                 servers++;
                 waiting += l.waiting();
@@ -433,8 +436,8 @@ public class BoardsActivity extends Screen {
                 });
             }
             if (waiting > 0) notice(waiting == 1 ? "1 note waiting to be sent" : waiting + " notes waiting to be sent");
-            if ((boolean) got[3]) notice("You're waiting to be let in to a room you were invited to. It shows up here once "
-                    + "the person who invited you has synced.");
+            if ((boolean) got[3]) notice("You're waiting to be let in to the room you were invited to. It opens here by itself. "
+                    + "If it takes more than a minute, ask the person who invited you to open their Loyd.");
             if (rows.isEmpty()) say("No rooms yet. Make one here, or open an invite link a friend sent you.", 15);
             // Grouped by who can read them, which is what you need to know before you write: private
             // (only you), shared (others are in it), and yours where an older sync never said who is in it.
@@ -495,6 +498,7 @@ public class BoardsActivity extends Screen {
             });
             group("More", look.faint, 0);
             quiet("People and codes", this::people, "Add a Loyd", this::addServer);
+            whenLetIn(this::list);
             if (find == null) return;
             final TextView notes = deep;
             // Typing narrows the rooms by name; the line under the box looks inside the notes.
@@ -614,56 +618,295 @@ public class BoardsActivity extends Screen {
         }
         board = id;
         at = BOARD;
-        App.run(this, () -> {
-            // The list shows rooms from every Loyd this phone is on, so open each on the Loyd that holds it.
-            // Everything done inside the room (write, pin, people, files) then goes there too, until the list.
-            cur = App.holding(this, id);
-            Locked l = cur;
-            l.seen(id);
-            Rooms.clear(this, id);
-            Locked.Room room = Locked.room(l.items(id));
-            java.util.Map<Integer, String> names = new java.util.HashMap<>();
-            for (Locked.Item it : room.byId.values()) if (!names.containsKey(it.author)) names.put(it.author, l.person(it.author).name);
-            Locked.Board found = null;
-            for (Locked.Board b : l.boards()) if (b.id.equals(id)) found = b;
-            if (found == null) throw new Locked.Refused("That room isn't there any more.", 404);
-            int on = l.waitingOn(id);
-            return new Object[]{found, room, names, on == 0 ? null : l.person(on), l.roomOf(id), l.me()};
-        }, got -> {
-            Locked.Board b = (Locked.Board) got[0];
-            Locked.Room room = (Locked.Room) got[1];
-            @SuppressWarnings("unchecked") java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[2];
-            Locked.Person check = (Locked.Person) got[3];
-            org.json.JSONObject of = (org.json.JSONObject) got[4];
-            int myId = (int) got[5];
-            nLinks = room.pins.size();
-            nFiles = 0;
-            for (Locked.Item it : room.byId.values()) if (it.isFile()) nFiles++;
-            page(b.name);
-            top(b, 0);
-            if (of != null) link(column, "Open the project: " + of.optString("name") + " \u203a", look.good, () -> {
-                startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        .putExtra(MainActivity.OPEN, true).putExtra(MainActivity.PLACE, of.optString("place"))
-                        .putExtra(MainActivity.ID, of.optString("project")).putExtra(MainActivity.NAME, of.optString("name")));
-            });
-            if (b.needsKey && check != null) {
-                notice("To open this room, compare codes with " + check.name + " first.");
-                main(button("Check " + check.name, () -> verify(check)));
-            } else if (b.needsKey) {
-                notice("Waiting for someone in this room to send you its key.");
+        App.run(this, () -> read(id), got -> draw(id, got));
+    }
+
+    /** What a room's page shows, as this phone has it. */
+    private Object[] read(String id) throws Exception {
+        // The list shows rooms from every Loyd this phone is on, so open each on the Loyd that holds it.
+        // Everything done inside the room (write, pin, people, files) then goes there too, until the list.
+        cur = App.holding(this, id);
+        Locked l = cur;
+        l.seen(id);
+        Rooms.clear(this, id);
+        Locked.Room room = Locked.room(l.items(id));
+        java.util.Map<Integer, String> names = new java.util.HashMap<>();
+        for (Locked.Item it : room.byId.values()) if (!names.containsKey(it.author)) names.put(it.author, l.person(it.author).name);
+        Locked.Board found = null;
+        for (Locked.Board b : l.boards()) if (b.id.equals(id)) found = b;
+        if (found == null) throw new Locked.Refused("That room isn't there any more.", 404);
+        int on = l.waitingOn(id);
+        return new Object[]{found, room, names, on == 0 ? null : l.person(on), l.roomOf(id), l.me(), l.mark(id)};
+    }
+
+    private void draw(String id, Object[] got) {
+        Locked.Board b = (Locked.Board) got[0];
+        Locked.Room room = (Locked.Room) got[1];
+        @SuppressWarnings("unchecked") java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[2];
+        Locked.Person check = (Locked.Person) got[3];
+        org.json.JSONObject of = (org.json.JSONObject) got[4];
+        int myId = (int) got[5];
+        nLinks = room.pins.size();
+        nFiles = 0;
+        for (Locked.Item it : room.byId.values()) if (it.isFile()) nFiles++;
+        mark = (String) got[6];
+        frame = frame(got);
+        note = null;
+        page(b.name);
+        top(b, 0);
+        if (of != null) link(column, "Open the project: " + of.optString("name") + " \u203a", look.good, () -> {
+            startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(MainActivity.OPEN, true).putExtra(MainActivity.PLACE, of.optString("place"))
+                    .putExtra(MainActivity.ID, of.optString("project")).putExtra(MainActivity.NAME, of.optString("name")));
+        });
+        if (b.needsKey && check != null) {
+            notice("To open this room, compare codes with " + check.name + " first.");
+            main(button("Check " + check.name, () -> verify(check)));
+        } else if (b.needsKey) {
+            notice("Waiting for someone in this room to send you its key.");
+        }
+        if (!room.pins.isEmpty()) {
+            boolean buttons = false;
+            for (Locked.Item p : room.pins) buttons |= p.button();
+            group(buttons ? "Hot links and buttons" : "Hot links", look.accent2, 0);
+            List<String> labels = new java.util.ArrayList<>();
+            List<Runnable> taps = new java.util.ArrayList<>();
+            for (Locked.Item p : room.pins) {
+                labels.add(label(p));
+                taps.add(() -> tap(p));
             }
-            if (!room.pins.isEmpty()) {
-                boolean buttons = false;
-                for (Locked.Item p : room.pins) buttons |= p.button();
-                group(buttons ? "Hot links and buttons" : "Hot links", look.accent2, 0);
-                List<String> labels = new java.util.ArrayList<>();
-                List<Runnable> taps = new java.util.ArrayList<>();
-                for (Locked.Item p : room.pins) {
-                    labels.add(label(p));
-                    taps.add(() -> tap(p));
+            tiles(labels, taps);
+        }
+        talk = new LinearLayout(this);              // filled again by itself when something arrives (fresh)
+        talk.setOrientation(LinearLayout.VERTICAL);
+        column.addView(talk, new LinearLayout.LayoutParams(-1, -2));
+        fill(id, got);
+        Locked.Item changing = editing == null ? null : room.byId.get(editing);
+        if (changing != null && (changing.author != myId || changing.unreadable || changing.isFile())) changing = null;
+        Locked.Item answering = replyTo == null || changing != null ? null : room.byId.get(replyTo);
+        LinearLayout above = null;
+        if (changing != null) {
+            above = new LinearLayout(this);
+            above.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView what = text(above, "Editing your note: " + clip(line(changing), 50), 13, look.warn);
+            what.setMaxLines(1);
+            what.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            what.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            link(above, "Don't edit", look.accent2, () -> {
+                editing = null;
+                open(id);
+            }).setPadding(dp(12), dp(6), 0, dp(6));
+        }
+        if (answering != null) {
+            above = new LinearLayout(this);
+            above.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView to = text(above, "Replying to " + names.get(answering.author) + ": " + clip(line(answering), 60), 13, look.warn);
+            to.setMaxLines(1);
+            to.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            to.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            link(above, "Don't reply", look.accent2, () -> {
+                replyTo = null;
+                open(id);
+            }).setPadding(dp(12), dp(6), 0, dp(6));
+        }
+        if (b.needsKey) return;                 // nothing can be written until the room opens
+        // Writing stays at the bottom of the screen, whatever the talk's length.
+        final Locked.Item change = changing;
+        note = bar(above, "+ File", () -> pickFile(id),
+                change != null ? "Change your note" : answering != null ? "Write your reply" : "Write a message or paste a link",
+                change != null ? "Save" : "Send", typed -> {
+                    String words = typed.trim();
+                    if (words.isEmpty()) return;
+                    if (change != null) {
+                        App.run(this, () -> {
+                            if (!words.equals(change.text.trim())) locked().edit(id, change.id, words, Instant.now().toString());
+                            return true;
+                        }, ok -> {
+                            editing = null;
+                            sync(() -> open(id));
+                        });
+                        return;
+                    }
+                    String answers = answering == null ? null : answering.id;
+                    App.run(this, () -> {
+                        locked().write(id, words, Locked.firstLink(words), answers, Instant.now().toString());
+                        return true;
+                    }, ok -> {
+                        // A reply's page changes back; a plain note goes in under the others, and the keyboard stays.
+                        boolean stay = replyTo == null && talking(id) && note != null;
+                        replyTo = null;
+                        if (stay && note.getText().toString().equals(typed)) note.setText("");
+                        if (stay) fresh(id, true);
+                        sync(stay ? () -> fresh(id, true) : () -> open(id));
+                    });
+                });
+        if (change != null) {
+            note.setText(change.text);
+            note.setSelection(note.getText().length());
+        }
+        if (answering != null || change != null) note.requestFocus();
+        if (!room.talk.isEmpty() && change == null) toEnd();
+    }
+
+    // ---- a room that is open keeps itself up to date
+    private static final long SOON = 4000, LATER = 15000, SLOW = 30000;
+    private final Handler clock = new Handler(Looper.getMainLooper());
+    private final Runnable tick = this::tick;
+    private boolean showing;                    // this app is in front
+    private int looks, still, misses;           // looks so far; looks in a row with nothing new; failures in a row
+    private LinearLayout talk;                  // the open room's talk, and what was last drawn in and around it
+    private EditText note;
+    private String mark, frame;
+    private View asked;                         // a page that is drawn again when someone gets in, and how
+    private Runnable again;
+    private String due;                         // what letIn found, kept while words are half typed
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        showing = true;
+        still = misses = 0;
+        clock.removeCallbacks(tick);
+        clock.postDelayed(tick, 1000);
+    }
+
+    @Override
+    protected void onPause() {
+        showing = false;
+        clock.removeCallbacks(tick);
+        super.onPause();
+    }
+
+    /** The page on screen is drawn again by this when a friend is let in, or this phone is. */
+    private void whenLetIn(Runnable draw) {
+        asked = column;
+        again = draw;
+    }
+
+    /** Is this room's talk what is on screen? A page that was replaced is off the window. */
+    private boolean talking(String id) { return at.equals(BOARD) && id.equals(board) && talk != null && talk.isAttachedToWindow(); }
+
+    /** Words half typed somewhere: a page drawn again would lose them. */
+    private boolean typing() {
+        View f = getCurrentFocus();
+        return f instanceof EditText && ((EditText) f).getText().length() > 0;
+    }
+
+    /** One look, then the next once it is done: often while things happen, less after a while, rarely when out of reach. */
+    private void tick() {
+        if (!showing) return;
+        String id = board;
+        boolean room = id != null && talking(id), wide = ++looks % 4 == 0;
+        Runnable failed = () -> {
+            misses++;
+            next(Math.min(LATER * misses, 120000));
+        };
+        if (room) App.softly(this, () -> App.holding(this, id).look(id, wide), now -> {
+            misses = 0;
+            boolean news = !now.equals(mark) && talking(id);
+            still = news ? 0 : still + 1;
+            if (news) fresh(id, false);
+            next(still < 150 ? SOON : LATER);               // ten quiet minutes
+        }, failed);
+        else App.softly(this, this::letIn, got -> {
+            misses = 0;
+            still = got == null ? still + 1 : 0;
+            if (got != null) due = got;
+            if (asked == null || !asked.isAttachedToWindow()) due = null;       // a newer page shows it already
+            if (due != null && !typing()) {
+                String to = due;
+                due = null;
+                if (at.equals(LIST) && !to.isEmpty()) open(to);
+                else again.run();
+            }
+            next(still < 45 ? SOON : SLOW);                 // three minutes; an invite can be out for a week
+        }, failed);
+    }
+
+    private void next(long wait) {
+        clock.removeCallbacks(tick);
+        if (showing) clock.postDelayed(tick, wait);
+    }
+
+    /**
+     * Lets in friends who used an invite, and sees whether this phone was let in. Asks no server while nobody
+     * waits. Null when nothing changed, else the room that just opened here, or "".
+     */
+    private String letIn() throws Exception {
+        String opened = null;
+        boolean changed = false, reached = false;
+        java.io.IOException away = null;
+        for (Locked l : App.all(this)) {
+            if (!l.ready() || !l.pending()) continue;
+            try {
+                String got = l.letIn();
+                reached = true;
+                changed |= got != null;
+                if (got != null && !got.isEmpty()) opened = got;
+            } catch (java.io.IOException e) {
+                away = e;
+            }
+        }
+        if (away != null && !reached) throw away;
+        return opened != null ? opened : changed ? "" : null;
+    }
+
+    /** What is around the talk. While it stays the same, only the talk is filled again. */
+    private static String frame(Object[] got) {
+        Locked.Board b = (Locked.Board) got[0];
+        Locked.Room room = (Locked.Room) got[1];
+        StringBuilder out = new StringBuilder(b.id + b.name + b.needsKey + b.level() + b.who() + (got[3] != null) + (got[4] != null));
+        int files = 0;
+        for (Locked.Item it : room.byId.values()) if (it.isFile()) files++;
+        out.append(files);
+        for (Locked.Item p : room.pins) out.append('\n').append(p.id).append(label(p)).append(p.url).append(p.value);
+        return out.toString();
+    }
+
+    /** Shows what arrived in the open room, without taking the keyboard, half-typed words or the reader's place. */
+    private void fresh(String id, boolean end) {
+        App.softly(this, () -> read(id), got -> {
+            if (!talking(id)) return;
+            boolean follow = end || atEnd();
+            int y = scrolled();
+            if (frame(got).equals(frame)) {
+                mark = (String) got[6];
+                fill(id, got);
+            } else {
+                boolean had = note != null, focus = had && note.hasFocus();
+                String words = had ? note.getText().toString() : "";
+                int from = had ? note.getSelectionStart() : 0, to = had ? note.getSelectionEnd() : 0;
+                boolean keys = focus && keyboard();
+                draw(id, got);
+                if (note != null && had) {
+                    note.setText(words);
+                    if (from >= 0 && to >= from && to <= note.length()) note.setSelection(from, to);
+                    if (focus) note.requestFocus();
+                    EditText box = note;
+                    if (keys) box.post(() -> getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(box, 0));
                 }
-                tiles(labels, taps);
             }
+            if (follow) toEnd();
+            else scrollBack(y);
+        }, () -> { });
+    }
+
+    private boolean keyboard() {
+        android.view.WindowInsets in = getWindow().getDecorView().getRootWindowInsets();
+        return Build.VERSION.SDK_INT >= 30 && in != null && in.isVisible(android.view.WindowInsets.Type.ime());
+    }
+
+    /** The talk itself, into its own part of the page. */
+    @SuppressWarnings("unchecked")
+    private void fill(String id, Object[] got) {
+        Locked.Board b = (Locked.Board) got[0];
+        Locked.Room room = (Locked.Room) got[1];
+        java.util.Map<Integer, String> names = (java.util.Map<Integer, String>) got[2];
+        int myId = (int) got[5];
+        LinearLayout whole = column;
+        talk.removeAllViews();
+        column = talk;                          // cards and headings go wherever the column is
+        try {
             if (!room.talk.isEmpty()) group("Talk", look.accent2, 0);
             else if (!b.needsKey) say("Nothing written yet. Say something below, or paste a link.", 14);
             for (Locked.Item it : room.talk) {
@@ -709,68 +952,9 @@ public class BoardsActivity extends Screen {
                         },
                         mine ? "Delete" : null, (Runnable) () -> forget(id, it, "Delete this note for everyone?"));
             }
-            Locked.Item changing = editing == null ? null : room.byId.get(editing);
-            if (changing != null && (changing.author != myId || changing.unreadable || changing.isFile())) changing = null;
-            Locked.Item answering = replyTo == null || changing != null ? null : room.byId.get(replyTo);
-            LinearLayout above = null;
-            if (changing != null) {
-                above = new LinearLayout(this);
-                above.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                TextView what = text(above, "Editing your note: " + clip(line(changing), 50), 13, look.warn);
-                what.setMaxLines(1);
-                what.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                what.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-                link(above, "Don't edit", look.accent2, () -> {
-                    editing = null;
-                    open(id);
-                }).setPadding(dp(12), dp(6), 0, dp(6));
-            }
-            if (answering != null) {
-                above = new LinearLayout(this);
-                above.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                TextView to = text(above, "Replying to " + names.get(answering.author) + ": " + clip(line(answering), 60), 13, look.warn);
-                to.setMaxLines(1);
-                to.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                to.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-                link(above, "Don't reply", look.accent2, () -> {
-                    replyTo = null;
-                    open(id);
-                }).setPadding(dp(12), dp(6), 0, dp(6));
-            }
-            if (b.needsKey) return;                 // nothing can be written until the room opens
-            // Writing stays at the bottom of the screen, whatever the talk's length.
-            final Locked.Item change = changing;
-            EditText note = bar(above, "+ File", () -> pickFile(id),
-                    change != null ? "Change your note" : answering != null ? "Write your reply" : "Write a message or paste a link",
-                    change != null ? "Save" : "Send", typed -> {
-                        String words = typed.trim();
-                        if (words.isEmpty()) return;
-                        if (change != null) {
-                            App.run(this, () -> {
-                                if (!words.equals(change.text.trim())) locked().edit(id, change.id, words, Instant.now().toString());
-                                return true;
-                            }, ok -> {
-                                editing = null;
-                                sync(() -> open(id));
-                            });
-                            return;
-                        }
-                        String answers = answering == null ? null : answering.id;
-                        App.run(this, () -> {
-                            locked().write(id, words, Locked.firstLink(words), answers, Instant.now().toString());
-                            return true;
-                        }, ok -> {
-                            replyTo = null;
-                            sync(() -> open(id));
-                        });
-                    });
-            if (change != null) {
-                note.setText(change.text);
-                note.setSelection(note.getText().length());
-            }
-            if (answering != null || change != null) note.requestFocus();
-            if (!room.talk.isEmpty() && change == null) toEnd();
-        });
+        } finally {
+            column = whole;
+        }
     }
 
     // What every page of a room starts with: the way back, which Loyd and whose, and the room's tabs.
@@ -1355,6 +1539,7 @@ public class BoardsActivity extends Screen {
                         if (b.mine) locked().deleteBoard(b.id); else locked().remove(b.id, locked().me());
                         return true;
                     }, ok -> list()))).setTextColor(look.bad);
+            whenLetIn(() -> members(b));
         });
     }
 

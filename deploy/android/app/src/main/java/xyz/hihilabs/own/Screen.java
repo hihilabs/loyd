@@ -475,6 +475,15 @@ abstract class Screen extends Activity {
         scroll.post(() -> scroll.scrollTo(0, column.getBottom()));
     }
 
+    int scrolled() { return scroll.getScrollY(); }
+
+    void scrollBack(int y) {
+        scroll.post(() -> scroll.scrollTo(0, y));
+    }
+
+    /** Is the end of the page in view? Then what arrives next is followed; otherwise the reader is left where they are. */
+    boolean atEnd() { return scroll.getScrollY() + scroll.getHeight() >= column.getBottom() - dp(48); }
+
     /** A section's name (Talk, Hot links): small, bold, in the second accent. */
     TextView head(String words) {
         TextView t = say(words, 14);

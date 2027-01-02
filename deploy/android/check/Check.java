@@ -11,6 +11,7 @@ import java.util.List;
  * Never point it at a live server: it replaces both accounts' keys.
  *   Check room
  *   Check invite <server> <codeA>
+ *   Check live <server> <codeA>      (a room that is open on both phones, and a friend let in meanwhile)
  *   Check files <server> <codeA>
  *   Check desktop <server> <codeA>   (the window's side runs in tests/locked_window.js)
  *   Check edit <server> <codeA> <codeB>
@@ -48,6 +49,7 @@ final class Check {
     public static void main(String[] args) throws Exception {
         if (args[0].equals("room")) room();
         else if (args[0].equals("invite")) invite(args[1], args[2]);
+        else if (args[0].equals("live")) live(args[1], args[2]);
         else if (args[0].equals("files")) files(args[1], args[2]);
         else if (args[0].equals("desktop")) desktop(args[1], args[2]);
         else if (args[0].equals("edit")) edit(args[1], args[2], args[3]);
@@ -330,6 +332,64 @@ final class Check {
     }
 
     /** A board's maker texts an invite; a friend with no account joins by the link alone. */
+    /** What the phone's page does by itself while it is open (BoardsActivity.tick), and what it costs. */
+    static void live(String url, String codeA) throws Exception {
+        int[] calls = {0};
+        Wire wire = new Wire();
+        Locked a = new Locked((method, to, token, body) -> {
+            calls[0]++;
+            return wire.call(method, to, token, body);
+        }, new Memory());
+        a.pair(url, codeA, "A");
+        a.newKeys(false);
+        String board = a.createBoard("Band");
+        a.write(board, "welcome", "", null, "2027-01-01T00:00:00Z");
+        a.sync();
+        String still = a.look(board, false);
+        calls[0] = 0;
+        ok(!a.pending() && a.look(board, false).equals(still) && calls[0] == 1, "a quiet look is one request, and nothing to draw");
+        ok(a.look(board, true).equals(still) && calls[0] == 3, "a wide look asks who is in the room too");
+        String link = a.invite(board);
+        java.util.Map<String, String> q = new java.util.HashMap<>();
+        for (String kv : link.substring(link.indexOf('#') + 1).split("&")) q.put(kv.split("=")[0], kv.split("=")[1]);
+        ok(a.pending() && !a.hoping() && a.letIn() == null, "an invite that is out is watched; nothing changed yet");
+        Locked g = new Locked(new Wire(), new Memory());
+        g.pairInvite(url, q.get("j"), q.get("k"), q.get("f"), "Geoff", "Pixel");
+        g.newKeys(false);
+        ok(g.letIn() == null && g.hoping() && g.boards().isEmpty(), "the friend waits to be let in, and keeps looking");
+        String later = a.look(board, true);
+        ok(!later.equals(still) && !a.pending() && a.boards().get(0).people == 2, "the maker's open room lets them in, and its page changes");
+        ok(board.equals(g.letIn()) && !g.pending() && g.letIn() == null, "the room opens on the friend's phone by itself, once");
+        String mine = g.look(board, false);
+        a.write(board, "hi Geoff", "", null, "2027-01-01T00:01:00Z");
+        a.flush();
+        String then = g.look(board, false);
+        ok(!then.equals(mine) && g.items(board).size() == 2, "a new note arrives on a look");
+        a.edit(board, a.items(board).get(1).id, "hi, Geoff", "2027-01-01T00:02:00Z");
+        a.flush();
+        ok(!g.look(board, false).equals(then) && g.items(board).get(1).text.equals("hi, Geoff"), "so does a change");
+        a.delete(board, a.items(board).get(1).id);
+        g.look(board, false);
+        ok(g.items(board).size() == 1, "and a note taken away");
+        String third = a.invite(board);
+        for (String kv : third.substring(third.indexOf('#') + 1).split("&")) q.put(kv.split("=")[0], kv.split("=")[1]);
+        Locked h = new Locked(new Wire(), new Memory());
+        h.pairInvite(url, q.get("j"), q.get("k"), q.get("f"), "Sam", "Pixel");
+        h.newKeys(false);
+        h.sync();
+        a.look(board, true);
+        h.sync();
+        h.write(board, "hello all", "", null, "2027-01-01T00:03:00Z");
+        h.flush();
+        g.look(board, false);
+        ok(g.person(h.me()).name.equals("Sam"), "a note from someone new brings their name along");
+        a.remove(board, h.me());
+        a.write(board, "just us", "", null, "2027-01-01T00:04:00Z");
+        a.flush();
+        g.look(board, false);
+        ok(g.items(board).get(g.items(board).size() - 1).text.equals("just us"), "a note under a new key opens on the same look");
+    }
+
     static void invite(String url, String codeA) throws Exception {
         Locked a = new Locked(new Wire(), new Memory());
         a.pair(url, codeA, "A");

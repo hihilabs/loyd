@@ -497,8 +497,92 @@ final class Locked {
         save();
         flush();
         checkInvites();
-        for (String id : keys(boards)) handOn(id);
+        for (String id : keys(boards)) {
+            handOn(id);
+            if (board(id).getInt("owner") != me() && key(board(id), board(id).getInt("epoch")) != null) s.remove("let_in");
+        }
         save();
+    }
+
+    // ---- while a page is open: small looks between syncs
+    /**
+     * New notes in one room, for the page showing it. One request while nothing happens; a whole sync only when
+     * that is what it takes: a note waits to go, this room's key is missing, someone new wrote, or (on a wide
+     * look) an invite is out. Returns the room's mark: another mark means there is something else to draw.
+     */
+    String look(String id, boolean wide) throws Exception {
+        JSONObject b = board(id);
+        int was = b.getInt("cursor");
+        takeItems(id, b);
+        boolean moved = b.getInt("cursor") != was;
+        if (moved) save();
+        boolean locked = key(b, b.getInt("epoch")) == null;
+        if (waiting() > 0 || (locked && (wide || b.optInt("unchecked") == 0)) || (moved && strange(b))
+                || (wide && s.getJSONObject("invites").length() > 0)) sync();
+        else if (wide) {
+            handOn(id);                                     // who is in it, and a key for someone just let in
+            save();
+        }
+        return mark(id);
+    }
+
+    /** A note here came from someone this phone hasn't met, or under a key it doesn't have. */
+    private boolean strange(JSONObject b) throws JSONException {
+        JSONObject items = b.getJSONObject("items");
+        for (String id : keys(items)) {
+            JSONObject it = items.getJSONObject(id);
+            if (key(b, it.getInt("epoch")) == null) return true;
+            if (it.getInt("author") != me() && !s.getJSONObject("people").has(String.valueOf(it.getInt("author")))) return true;
+        }
+        return false;
+    }
+
+    /** Everything a room's page shows, boiled down: its notes, who is in it, whether it opens, what waits. */
+    String mark(String id) throws Exception {
+        JSONObject b = board(id), items = b.getJSONObject("items");
+        List<String> ids = keys(items);
+        Collections.sort(ids);
+        StringBuilder out = new StringBuilder();
+        for (String i : ids) out.append(i).append(items.getJSONObject(i).getString("data").hashCode()).append(' ');
+        return out.append(b.optJSONArray("members")).append(key(b, b.getInt("epoch")) != null).append(b.optInt("unchecked"))
+                .append(b.getInt("name_epoch")).append(waiting()).toString();
+    }
+
+    /** Someone is about to get in, here or there: an invite of mine is out, or I wait for a room to open. */
+    boolean pending() throws Exception { return hoping() || s.getJSONObject("invites").length() > 0; }
+
+    /** From using an invite until its room opens here. Two weeks at most: an invite lasts one. */
+    boolean invited() { return joining() || System.currentTimeMillis() - s.optLong("let_in") < 14 * 86400000L; }
+
+    /** This phone waits to be let in, or for a room's key. A key that waits for codes to be compared is the person's to do. */
+    boolean hoping() throws Exception {
+        if (invited()) return true;
+        for (String id : keys(s.getJSONObject("boards"))) {
+            JSONObject b = board(id);
+            if (key(b, b.getInt("epoch")) == null && b.optInt("unchecked") == 0) return true;
+        }
+        return false;
+    }
+
+    /** A sync for someone who is about to get in. Null when nothing changed, else the room that opened here, or "". */
+    String letIn() throws Exception {
+        boolean hoping = hoping();
+        java.util.Map<String, String> was = standing();
+        sync();
+        java.util.Map<String, String> now = standing();
+        if (hoping) for (Board b : boards())
+            if (!b.needsKey && !"opens".equals(was.get(b.id))) return b.id;
+        return was.equals(now) ? null : "";
+    }
+
+    private java.util.Map<String, String> standing() throws Exception {
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        for (Board b : boards()) {
+            out.put(b.id, b.needsKey ? "waits" : "opens");
+            out.put(b.id + " people", String.valueOf(b.people));
+        }
+        out.put("waiting", invited() + " " + keys(s.getJSONObject("invites")));
+        return out;
     }
 
     // ---- invites by text
@@ -684,6 +768,7 @@ final class Locked {
             s.getJSONObject("checked").put(user, p.getString("person"));
             s.getJSONObject("by_invite").put(p.getString("person"), true);
             s.remove("joining");
+            s.put("let_in", System.currentTimeMillis());    // known to each other; the room itself is still to come
             save();
             putKey(false);
             return;
@@ -751,11 +836,15 @@ final class Locked {
         if (!row.getBoolean("deleted") && !items.has(row.getString("id")) && b.getInt("cursor") > 0
                 && row.getInt("author") != me())
             b.put("unseen", b.optInt("unseen") + 1);
+        // The server's times are whole seconds, so two quick notes tie. The order they first came in settles it;
+        // an edit gets a new seq but keeps its place.
+        JSONObject had = items.optJSONObject(row.getString("id"));
+        int first = had != null ? had.optInt("first") : row.optInt("seq");
         if (row.getBoolean("deleted")) items.remove(row.getString("id"));
         else items.put(row.getString("id"), new JSONObject().put("author", row.getInt("author"))
                 .put("person", row.getString("author_person"))
                 .put("epoch", row.getInt("epoch")).put("data", row.getString("data"))
-                .put("created", row.getString("created_at")));
+                .put("created", row.getString("created_at")).put("first", first));
     }
 
     // ---- boards
@@ -1278,8 +1367,11 @@ final class Locked {
         List<Item> out = new ArrayList<>();
         final JSONObject items = b.getJSONObject("items");
         List<String> ids = keys(items);
-        Collections.sort(ids, (x, y) -> items.optJSONObject(x).optString("created")
-                .compareTo(items.optJSONObject(y).optString("created")));
+        Collections.sort(ids, (x, y) -> {
+            JSONObject a = items.optJSONObject(x), c = items.optJSONObject(y);
+            int at = a.optString("created").compareTo(c.optString("created"));
+            return at != 0 ? at : Integer.compare(a.optInt("first"), c.optInt("first"));
+        });
         for (String id : ids) {
             JSONObject row = items.getJSONObject(id);
             Item it = new Item();

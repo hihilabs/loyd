@@ -128,6 +128,25 @@ final class App {
         });
     }
 
+    /** Work a page does by itself, like looking for new notes: as run, but a failure shows nothing. */
+    static <T> void softly(Activity activity, Work<T> work, Then<T> then, Runnable failed) {
+        THREAD.execute(() -> {
+            try {
+                T value = work.run();
+                MAIN.post(() -> {
+                    if (activity.isDestroyed()) return;
+                    try {
+                        then.with(value);
+                    } catch (Exception e) {
+                        failed.run();
+                    }
+                });
+            } catch (Exception e) {
+                MAIN.post(() -> { if (!activity.isDestroyed()) failed.run(); });
+            }
+        });
+    }
+
     static String why(Exception e) {
         if (e instanceof Locked.Refused) return e.getMessage();
         if (e instanceof IOException) return "Couldn't reach the server. Anything you wrote is kept and goes later.";
