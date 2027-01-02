@@ -646,6 +646,11 @@
     },
 
     /** The board's notes, oldest first, opened. Unknown kinds read as talk, as on the phone. */
+    /** Allow help (roomhelp.py): may Loyd help in this room, its maker switching that, and a question for him. */
+    helpState(board) { return this.api('GET', 'boards/' + board + '/help'); },
+    setHelp(board, on) { return this.api('PUT', 'boards/' + board + '/help', { on }); },
+    askHelp(board, question, notes) { return this.api('POST', 'boards/' + board + '/help/ask', { question, notes }); },
+
     async items(board) {
       const c = this.room(board);
       for (let more = true; more;) {
@@ -1202,6 +1207,61 @@
     d.replaceChildren(...[head, links, terms, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, sendButton, ' ',
       el('button', { type: 'button', onclick: () => file.click() }, 'Add a file'), file)) : null, err].filter(Boolean));
     talk.scrollTop = talk.scrollHeight;
+    const help = el('section', { class: 'locked-help' });      // Allow help: under the talk, above the message box
+    talk.after(help);
+    roomHelp(help, board, r, reload, canWrite);
+  }
+
+  const HELP_NOTES = 12000;       // as roomhelp.MAX_NOTES
+
+  /** What of a room goes to Loyd with a question: its links, then as many of its newest notes as fit, oldest first. */
+  function notesFor(r, most = HELP_NOTES) {
+    const links = r.pins.map(p => 'Link: ' + [p.title, p.url || p.value].filter(Boolean).join(' ')).join('\n').slice(0, most / 4);
+    const who = it => it.author === L.dev.user ? (L.dev.name || 'Me') : L.name(it.author);    // "You" would be Loyd
+    const talk = r.talk.filter(it => !it.unreadable).map(it => who(it) + ' (' + (it.at || '').slice(0, 10) + '): ' +
+      (it.kind === 'file' ? '[a file: ' + (it.title || 'no name') + '] ' : '') + (it.text || '').slice(0, most / 2));
+    let size = links.length, from = talk.length;
+    while (from > 0 && size + talk[from - 1].length + 1 <= most) { from--; size += talk[from].length + 1; }
+    return [links, ...talk.slice(from)].filter(Boolean).join('\n');
+  }
+
+  /** The room's Allow help switch (its maker only) and, with it on, a box to ask Loyd about the room. */
+  async function roomHelp(where, board, r, reload, canWrite) {
+    let st;
+    try { st = await L.helpState(board); } catch { return; }             // a Loyd from before Allow help
+    if (!where.isConnected) return;
+    const err = el('p', { class: 'err', role: 'alert' });
+    const draw = () => {
+      const tick = st.mine && !st.off_here ? el('label', { class: 'locked-help-switch' },
+        el('input', { type: 'checkbox', checked: st.on, onchange: async e => {
+          err.textContent = '';
+          try { st = await L.setHelp(board, e.target.checked); } catch (x) { err.textContent = x.message; }
+          draw();
+        } }), ' Allow help: people in this room can ask Loyd about it') : null;
+      const said = el('div', { class: 'locked-help-said' });
+      const q = el('input', { type: 'text', maxlength: 2000, placeholder: 'Ask Loyd about this room', 'aria-label': 'Ask Loyd about this room' });
+      const go = el('button', { class: 'go' }, 'Ask Loyd');
+      const ask = async e => {
+        e.preventDefault();
+        const question = q.value.trim();
+        if (!question) return;
+        err.textContent = ''; go.disabled = true;
+        said.replaceChildren(el('p', { class: 'locked-hint' }, 'Loyd is reading the room…'));
+        try {
+          const a = await L.askHelp(board, question, notesFor(r));
+          said.replaceChildren(el('div', { class: 'who' }, el('strong', {}, a.by), ' · only you see this'), el('div', { class: 'said' }, a.answer),
+            canWrite ? el('p', {}, el('button', { type: 'button', onclick: async () => {
+              try { await L.write(board, 'Loyd, asked “' + question + '”:\n' + a.answer); reload(); } catch (x) { err.textContent = x.message; }
+            } }, 'Put it in the room')) : null);
+          q.value = '';
+        } catch (x) { said.replaceChildren(); err.textContent = x.message; }
+        go.disabled = false;
+      };
+      where.replaceChildren(...[tick, st.on ? el('form', { class: 'locked-help-ask', onsubmit: ask }, q, go) : null,
+        st.on ? el('p', { class: 'locked-hint locked-help-note' }, 'Asking sends this room’s notes, opened, to the Loyd that holds it. ' +
+          'He answers from them alone, with no tools, and keeps nothing.') : null, st.on ? said : null, err].filter(Boolean));
+    };
+    draw();
   }
 
   function words(it) {
