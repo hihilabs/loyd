@@ -1338,6 +1338,8 @@ function roomBar(s) {
 function roomNote(s, p, tab) {
   if (tab === 'talk') return el('p', { class: 'room-note' }, el('span', { class: 'lock-tag' }, 'Locked'),
     ' Sealed on the devices of the people in the room. Loyd and this computer can’t read it, so he can’t help here.');
+  if (tab === 'code' && me.desk) return el('p', { class: 'room-note' }, el('span', { class: 'open-tag' }, 'Yours'),
+    ' Your code folders on this computer, as you see them. Loyd himself can’t reach them; Claude works on a copy when you ask. This view only looks.');
   const where = p.kind === 'local' ? (me.hosted ? 'your own copy in Hi Hi' : 'this computer') : p.name;
   return el('p', { class: 'room-note' }, el('span', { class: 'open-tag' }, 'Open to Loyd'),
     tab === 'code' ? ' Files on a machine Loyd can reach. He can read them and help; this view only looks.'
