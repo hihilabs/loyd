@@ -359,7 +359,7 @@ public class BoardsActivity extends Screen {
                 }
             }
             java.util.Collections.sort(rows, (a, b) -> a.b.name.compareToIgnoreCase(b.b.name));
-            return new Object[]{rows, waiting, servers, joining};
+            return new Object[]{rows, waiting, servers, joining, App.locked(this).server()};
         }, got -> {
             @SuppressWarnings("unchecked") List<Row> rows = (List<Row>) got[0];
             int waiting = (int) got[1];
@@ -409,7 +409,9 @@ public class BoardsActivity extends Screen {
                 }
             }
             // One main thing to do here. Its name box shows once it is asked for.
-            EditText name = field("New room's name", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            // A room made here lives on the phone's first Loyd; with several, say which.
+            EditText name = field(several ? "New room's name (it lives on " + host((String) got[4]) + ")" : "New room's name",
+                    InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             Button create = main(button("Make the room", () -> {
                 String n = name.getText().toString().trim();
                 if (n.isEmpty()) {
@@ -855,7 +857,7 @@ public class BoardsActivity extends Screen {
             if (list.isEmpty()) say("None yet.", 15);
             for (Locked.Item it : list) {
                 say(it.title + " · " + Locked.sizeOf(it.file.optLong("size")) + " · " + names.get(it.author)
-                        + (it.at.length() < 10 ? "" : " · " + it.at.substring(0, 10)), 15);
+                        + (it.at.length() < 10 ? "" : " · " + when(it.at)), 15);
                 actions(it.waiting ? null : "Save", (Runnable) () -> saveFile(it),
                         b.mine || it.author == me ? "Delete" : null, (Runnable) () -> confirm("Delete " + it.title + " for everyone?",
                                 "Delete", () -> App.run(this, () -> {
