@@ -8,6 +8,11 @@ Android shows an app only your next clock alarm, not the list. Loyd's events go 
 of their own called Loyd; your other calendars are only read.
 A home screen widget (0.5) shows the next thing, one task, the next reminder and today's habits;
 tap a habit to tick it off, offline too.
+0.29: **Rooms on every Loyd, not only the first.** With rooms on more than one Loyd, a new room asks
+where it lives, with a button for each Loyd and your own one first, and People and codes lists the
+people on each Loyd, so someone who is only on your second Loyd can be checked from there. On the
+Phone screen, Update now is called **Sync now**: it sends the phone's calendar and numbers to your
+Loyd, and never updated the app.
 0.28: **Rooms you can read at a glance.** The list is cards in two groups, Yours and Shared with you,
 each with its own colour on the edge (amber when a room can't open until you compare codes). A card
 shows the room's name, then tags for who it is from, which Loyd holds it and whether it is a

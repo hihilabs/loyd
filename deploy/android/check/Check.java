@@ -271,6 +271,14 @@ final class Check {
         ok(refused(() -> a.items(board)).contains("isn't there any more"), "the first Loyd doesn't know a room on the second");
         ok(Locked.holding(both, board) == a2 && Locked.holding(both, board).items(board).size() == 1,
                 "a room on the second Loyd opens on the second Loyd");
+        // People and codes reads every Loyd: B is only on the second, so the first one alone shows nobody.
+        ok(a.people().isEmpty() && a2.people().size() == 1 && a2.people().get(0).verified,
+                "people are listed by the Loyd they are on");
+        // A new room is offered on each Loyd, your own one first.
+        ok(Locked.ownFirst(List.of(url1, url2), url2).equals(List.of(url2, url1))
+                && Locked.ownFirst(List.of(url1, url2), null).equals(List.of(url1, url2))
+                && Locked.ownFirst(List.of(url1, url2), "https://elsewhere/").equals(List.of(url1, url2)),
+                "your own Loyd is offered first for a new room");
         String onFirst = a.createBoard("On the first one");
         ok(Locked.holding(both, onFirst) == a && Locked.holding(both, "no-such-room") == a,
                 "a room on the first Loyd, or one nobody holds, goes to the first");

@@ -50,7 +50,7 @@ final class Phone {
         syncSoon(c, null);
     }
 
-    /** A sync that also reads health and screen time now (after Allow, or Update now). */
+    /** A sync that also reads health and screen time now (after Allow, or Sync now). */
     static void fullSoon(Context c, Runnable then) {
         prefs(c).edit().putLong("slow_at", 0).commit();
         syncSoon(c, then);
