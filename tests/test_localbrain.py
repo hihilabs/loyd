@@ -100,3 +100,106 @@ def test_a_box_set_to_join_the_hive_never_opens_a_second_memory(brain, monkeypat
     finally:
         monkeypatch.delenv("LOYD_BRAIN_CMD", raising=False)
         sys.modules.pop("tools", None)
+
+
+# ── changing and removing (2027-01-02) ───────────────────────────────────────
+
+def test_a_project_is_renamed_archived_and_brought_back(brain):
+    pid = brain("create_project", {"name": "Garage"})["created"]
+    r = brain("update_project", {"project_id": pid, "name": "Workshop", "status": "archived"})
+    assert r["name"] == "Workshop" and r["status"] == "archived" and r["was"] == {"name": "Garage", "status": "active"}
+    assert [p["name"] for p in brain("list_projects", {"status": "archived"})["projects"]] == ["Workshop"]
+    assert brain("update_project", {"project_id": pid, "status": "active"})["was"] == {"status": "archived"}
+    assert lb.call("update_project", {"project_id": pid}).startswith("ERROR: nothing to change")
+    assert lb.call("update_project", {"project_id": pid, "status": "gone"}).startswith("ERROR: status must be")
+
+
+def test_a_task_is_reworded_moved_to_another_project_and_deleted(brain):
+    a, b = (brain("create_project", {"name": n})["created"] for n in ("A", "B"))
+    tid = brain("create_task", {"project_id": a, "title": "wire it"})["created"]
+    nid = brain("create_project_note", {"project_id": a, "task_id": tid, "text": "red to red"})["created"]
+    r = brain("update_task", {"task_id": tid, "title": "Wire the bench", "priority": "high", "project_id": b})
+    assert r["was"] == r["status"] == "todo" and set(r["changed"]) == {"title", "priority", "project_id"}
+    assert brain("get_project", {"project_id": b})["tasks"][0]["title"] == "Wire the bench"
+    assert brain("task_brief", {"task_id": tid})["notes"][0]["text"] == "red to red"      # its note went with it
+    assert brain("update_task", {"task_id": tid, "status": "done"})["changed"] == ["status"]   # the old call still works
+    assert lb.call("update_task", {"task_id": tid}).startswith("ERROR: say what to change")
+    gone = brain("delete_task", {"task_id": tid})
+    assert gone["title"] == "Wire the bench" and gone["its_notes_moved_to_the_trash"] == 1
+    assert brain("get_project", {"project_id": b})["tasks"] == [] and lb.call("task_brief", {"task_id": tid}).startswith("ERROR")
+    assert lb._q("SELECT trashed FROM notes WHERE id=?", (nid,))[0]["trashed"]
+
+
+def test_a_deleted_project_takes_what_was_in_it_and_leaves_a_copy(brain, tmp_path, monkeypatch):
+    monkeypatch.setattr(lb, "_copied", {})
+    keep = brain("create_project", {"name": "Keep"})["created"]
+    brain("create_task", {"project_id": keep, "title": "stays"})
+    pid = brain("create_project", {"name": "Doomed"})["created"]
+    brain("create_task", {"project_id": pid, "title": "t"})
+    brain("create_project_memory", {"project_id": pid, "title": "m", "content": "c"})
+    brain("create_project_note", {"project_id": pid, "text": "n"})
+    brain("log_handoff", {"project_id": pid, "title": "h", "agent": "me"})
+    brain("log_gap", {"title": "g", "project_id": pid})
+    lb.chat_save("andrew", "local", pid, "q", "a")
+    lb._q("INSERT INTO project_rooms (place, project, board, created) VALUES ('local', ?, 'b1', 0)", (str(pid),), write=True)
+    r = brain("delete_project", {"project_id": pid})
+    assert r["name"] == "Doomed" and r["went_with_it"] == {"tasks": 1, "memories": 1, "notes": 1, "handoffs": 1, "gaps": 1}
+    assert lb.call("project_brief", {"project_id": pid}).startswith("ERROR: no project")
+    for table in ("tasks", "memories", "notes", "handoffs", "gaps", "chats"):
+        assert not lb._q(f"SELECT 1 FROM {table} WHERE project_id=?", (pid,)), table
+    assert not lb._q("SELECT 1 FROM project_rooms") and brain("search_history", {"query": "stays"})["results"]
+    copies = [n for n in (tmp_path / "backups").iterdir() if "before-delete" in n.name]
+    assert len(copies) == 1
+    import sqlite3
+    con = sqlite3.connect(copies[0])                                        # the copy is from before: it still has it
+    assert con.execute("SELECT name FROM projects WHERE id=?", (pid,)).fetchone() == ("Doomed",)
+    con.close()
+
+
+def test_a_run_of_removals_shares_the_copy_made_before_the_first(brain, tmp_path, monkeypatch):
+    monkeypatch.setattr(lb, "_copied", {})
+    pid = brain("create_project", {"name": "P"})["created"]
+    for n in range(15):                                                     # more than the 10 copies kept
+        brain("delete_task", {"task_id": brain("create_task", {"project_id": pid, "title": f"t{n}"})["created"]})
+    assert len([n for n in (tmp_path / "backups").iterdir() if "before-delete" in n.name]) == 1
+
+
+def test_no_copy_no_removal(brain, monkeypatch):
+    monkeypatch.setattr(lb, "_copied", {})
+    pid = brain("create_project", {"name": "P"})["created"]
+
+    def broken(*a, **k):
+        raise RuntimeError("The backup copy didn't check out (disk), so it wasn't kept.")
+    monkeypatch.setattr(lb.brainfile, "backup", broken)
+    assert lb.call("delete_project", {"project_id": pid}).startswith("ERROR: The backup copy")
+    assert brain("get_project", {"project_id": pid})["project"]["name"] == "P"
+
+
+def test_one_thing_is_removed_by_kind_and_a_note_goes_to_the_trash(brain, monkeypatch):
+    monkeypatch.setattr(lb, "_copied", {})
+    pid = brain("create_project", {"name": "P"})["created"]
+    mid = brain("create_project_memory", {"project_id": pid, "title": "Router", "content": "at .1"})["created"]
+    nid = brain("create_project_note", {"project_id": pid, "text": "call the plumber"})["created"]
+    eid = brain("add_event", {"title": "Dentist", "when": "2027-03-01 09:00"})["created"]
+    iid = brain("save_idea", {"text": "a shed"})["saved_idea"]
+    assert brain("delete_item", {"kind": "memory", "id": mid}) == {"deleted": mid, "kind": "memory", "what": "Router"}
+    assert brain("delete_item", {"kind": "note", "id": nid})["moved_to_trash"] == nid
+    assert brain("delete_item", {"kind": "event", "id": eid})["what"] == "Dentist"
+    assert brain("delete_item", {"kind": "idea", "id": iid})["deleted"] == iid
+    b = brain("project_brief", {"project_id": pid})
+    assert b["memory"] == [] and b["recent_notes"] == []
+    assert lb._q("SELECT trashed FROM notes WHERE id=?", (nid,))[0]["trashed"]        # Notes in the window brings it back
+    assert lb.call("delete_item", {"kind": "note", "id": nid}).startswith("ERROR: no note")
+    assert lb.call("delete_item", {"kind": "project", "id": pid}).startswith("ERROR: kind must be")
+    own = lb._q("INSERT INTO notes (project_id, text, author, created) VALUES (0, 'mine', 'andrew', 1)", write=True)
+    assert lb.call("delete_item", {"kind": "note", "id": own}).startswith("ERROR: no note")   # a person's own note is not Loyd's
+
+
+def test_a_read_only_caller_cannot_put_away_or_remove(brain):
+    pid = brain("create_project", {"name": "P"})["created"]
+    tid = brain("create_task", {"project_id": pid, "title": "t"})["created"]
+    for name, args in (("update_project", {"project_id": pid, "status": "archived"}), ("delete_project", {"project_id": pid}),
+                       ("delete_task", {"task_id": tid}), ("delete_item", {"kind": "gap", "id": 1}),
+                       ("update_task", {"task_id": tid, "title": "x"}), ("update_task", {"task_id": tid, "project_id": 1})):
+        assert lb.call(name, args, True).startswith("DENIED"), name
+    assert brain("update_task", {"task_id": tid, "status": "doing"}, ro=True)["status"] == "doing"

@@ -2,25 +2,9 @@
 // each room holds its tasks, talk, code and a terminal, combined. On this computer the Shell
 // mode is a real terminal: vim, htop, Ctrl-C and Tab all work, and it keeps running when the
 // window closes. Another machine keeps the one-command shell. Uses app.js's el, api, q, $, me,
-// places, sessions, cur and phone; colours come from the theme (app.css variables).
+// places, sessions, cur and phone; colours come from the theme (app.css variables). The CSP stand-in
+// for xterm's styles, liveTheme and watchBox are in watch.js, shared with the Loyd app's page.
 'use strict';
-
-// xterm.js writes its colours and cell sizes into <style> elements, which this page's CSP
-// (style-src 'self') refuses. The same rules go in through CSSOM instead, which CSP allows, so the
-// policy stays as strict as it was. Nothing else on the page makes <style> elements.
-(() => {
-  const real = Document.prototype.createElement;
-  Document.prototype.createElement = function (tag, ...rest) {
-    if (String(tag).toLowerCase() !== 'style' || !('adoptedStyleSheets' in Document.prototype)) return real.call(this, tag, ...rest);
-    const stand = real.call(this, 'template'), sheet = new CSSStyleSheet();
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-    const put = t => { try { sheet.replaceSync(String(t ?? '')); } catch { /* a rule this browser doesn't know */ } };
-    for (const k of ['textContent', 'innerText', 'innerHTML']) Object.defineProperty(stand, k, { get: () => '', set: put });
-    const gone = stand.remove.bind(stand);
-    stand.remove = () => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet); gone(); };
-    return stand;
-  };
-})();
 
 const LIVE = new Map();                 // session key -> { s, box, term, fit, id, at, out, busy, ended }
 // On your computer through the window's helper once you switch it on (deploy/desktop/loyd-work),
@@ -29,17 +13,6 @@ const deskTerm = () => !!(me && me.desk && me.desk.terminal);
 const liveOk = s => !!(s && me && !me.hosted && window.Terminal && (deskTerm() || (me.live && (places.get(s.place) || {}).kind === 'local')));
 const isLive = s => liveOk(s) && s.mode === 'sh';
 
-function liveTheme() {
-  const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
-  return {
-    background: v('--bg'), foreground: v('--text'), cursor: v('--pink'), cursorAccent: v('--bg'),
-    selectionBackground: v('--line'), selectionForeground: v('--text'),
-    black: v('--raise'), red: v('--red'), green: v('--mint'), yellow: v('--amber'), blue: v('--blue'),
-    magenta: v('--pink'), cyan: v('--blue'), white: v('--out'),
-    brightBlack: v('--faint'), brightRed: v('--red'), brightGreen: v('--mint'), brightYellow: v('--amber'),
-    brightBlue: v('--blue'), brightMagenta: v('--pink-hover'), brightCyan: v('--blue'), brightWhite: v('--text'),
-  };
-}
 // A theme picked later repaints every open terminal.
 new MutationObserver(() => { for (const L of LIVE.values()) L.term.options.theme = liveTheme(); })
   .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -205,59 +178,30 @@ async function showInRoom(L) {
   drawLiveBar(L);
 }
 
-function watchBox(board, t, done) {
-  const box = el('div', { class: 'liveterm watching' });
-  const screen = el('div', { class: 'live-screen', role: 'region', 'aria-label': t.yours ? 'Your sandbox' : 'A terminal you watch' });
-  const bar = el('div', { class: 'live-bar' },
-    el('span', { class: t.yours ? 'open-tag' : 'lock-tag' }, t.yours ? 'Your sandbox' : 'Watching'),
-    el('span', { class: 'meta' }, t.yours ? ' only this project\u2019s folder, no network' : ' you see it as it types; you can\u2019t type here'),
-    el('span', { class: 'grow' }), el('button', { type: 'button', onclick: () => { W.gone = true; term.dispose(); box.remove(); done(); } }, 'Close'));
-  box.append(bar, screen);
-  const term = new Terminal({ cursorBlink: t.yours, disableStdin: !t.yours, scrollback: 3000, fontSize: 13, lineHeight: 1.15,
-    fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace', theme: liveTheme() });
-  const fit = new FitAddon.FitAddon();
-  term.loadAddon(fit);
-  const W = { at: 0, gone: false, out: '', sending: false, replay: true };
-  const path = `boards/${board}/terminals/${t.id}`;
-  requestAnimationFrame(() => {
-    term.open(screen);
-    if (t.yours) { try { fit.fit(); } catch { /* */ } locked.api('POST', path + '/size', { cols: term.cols, rows: term.rows }).catch(() => {}); }
-    else term.resize(t.cols || 100, t.rows || 30);             // the owner's size, so lines land where they did
-  });
-  if (t.yours) {
-    term.onData(async d => {
-      if (W.replay) return;
-      W.out += d;
-      if (W.sending) return;
-      W.sending = true;
-      while (W.out && !W.gone) {
-        const data = W.out.slice(0, 8000); W.out = W.out.slice(data.length);
-        try { await locked.api('POST', path + '/write', { data }); } catch (x) { term.write(`\r\n\x1b[31m${x.message}\x1b[0m\r\n`); W.out = ''; }
-      }
-      W.sending = false;
-    });
-    new ResizeObserver(() => { try { fit.fit(); } catch { /* */ } }).observe(screen);
-    term.onResize(({ cols, rows }) => locked.api('POST', path + '/size', { cols, rows }).catch(() => {}));
-  }
-  (async () => {
-    let fails = 0;
-    await new Promise(w => setTimeout(w, 0));          // the caller puts the box on the page first
-    while (!W.gone && box.isConnected) {
-      let r;
-      try { r = await locked.api('GET', path + '?at=' + W.at); fails = 0; } catch (x) {
-        if (W.gone) return;
-        if (x.status === 404) { term.write('\r\n\x1b[2m[it isn\u2019t shown in this room any more]\x1b[0m\r\n'); return; }
-        if (++fails > 3) term.write('\r\n\x1b[33mCan\u2019t reach it. Still trying\u2026\x1b[0m\r\n');
-        await new Promise(w => setTimeout(w, Math.min(15000, 1000 * fails)));
-        continue;
-      }
-      if (!t.yours && r.cols && (r.cols !== term.cols || r.rows !== term.rows)) term.resize(r.cols, r.rows);
-      if (r.data) { const last = r.data.length < 64000; term.write(r.data, () => { if (last) W.replay = false; }); } else W.replay = false;
-      W.at = r.at ?? W.at;
-      if (r.done) { term.write('\r\n\x1b[2m[it ended]\x1b[0m\r\n'); return; }
-    }
-  })();
-  return box;
+// The owner's way in, said in one place: is the terminal there, is it on, and the one button that
+// comes next. binsky 2027-01-02: "Not an option to enable terminal in rooms that I can see".
+function roomTermState(mine, err, draw) {
+  const of = mine.project, desk = mine.desk, on = !!(desk && desk.terminal);
+  const say = (tag, cls, words, ...buttons) => el('div', { class: 'room-term-state' },
+    el('p', {}, el('span', { class: cls }, tag), ' ', words), buttons.length ? el('p', { class: 'quick' }, ...buttons) : null);
+  const flip = to => async () => {
+    err.textContent = '';
+    if (to && !confirm('Switch on a terminal on your computer? It runs as you, in your code folders, and only your own sign-in to this window can use it. Friends watch what you show, and type only in a sandbox you open for them.')) return;
+    try { me.desk = { ...me.desk, ...await api('desk', { terminal: to }) }; } catch (x) { err.textContent = x.message; }
+    if (typeof drawMode === 'function') drawMode();
+    draw();
+  };
+  if (!desk) return say('Not connected', 'lock-tag', 'The terminal runs on your computer, through Loyd\u2019s helper there, and the helper isn\u2019t running. On that computer, open Loyd Window once. It stays connected after that.',
+    el('button', { type: 'button', onclick: async () => { try { me = await api('me' + q({ ahead: -new Date().getTimezoneOffset() })); } catch { /* as it was */ } draw(); } }, 'Check again'));
+  if (!of) return say('No terminal', 'lock-tag', 'This room isn\u2019t a project\u2019s room. A terminal opens in a project\u2019s folder, so make this the room of a project first (the project\u2019s page, then Sharing and resources).');
+  if (!on) return say('Off', 'lock-tag', 'The terminal on your computer is off.', el('button', { type: 'button', class: 'go', onclick: flip(true) }, 'Turn it on'));
+  return say('On', 'open-tag', `The terminal on your computer is on. Open it${mine.folder ? ` in ${mine.folder}` : ''}, then press Show in the room there and everyone here watches.`,
+    el('button', { type: 'button', class: 'go', onclick: () => {
+      document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      open(of.place, { id: Number(of.project) || of.project, name: of.name });
+      cur.mode = 'sh'; drawMode(); drawStatus(); keep(); show('term');
+    } }, 'Open the terminal'),
+    el('button', { type: 'button', onclick: flip(false) }, 'Turn it off'));
 }
 
 async function roomTerminals(box, board, owner) {
@@ -273,6 +217,9 @@ async function roomTerminals(box, board, owner) {
     let shown = [], mine = null;
     try { shown = (await locked.api('GET', `boards/${board}/terminals`)).terminals || []; } catch { shown = []; }
     if (windowOwner) { try { mine = await api('term/room' + q({ board })); } catch { mine = null; } }
+    // The helper came or went since the page loaded: the rest of the window (Code, the terminal) hears it too.
+    if (mine && !!mine.desk !== !!me.desk) { try { me = await api('me' + q({ ahead: -new Date().getTimezoneOffset() })); } catch { /* as it was */ } }
+    else if (mine && mine.desk && me.desk && mine.desk.terminal !== me.desk.terminal) me.desk = { ...me.desk, ...mine.desk };
     if (!box.isConnected) return false;
     const sandboxOf = t => {                        // the owner knows whose it is
       const m = mine && (mine.terminals || []).find(x => x.id === t.id);
@@ -291,22 +238,21 @@ async function roomTerminals(box, board, owner) {
         t.sandbox ? 'Take it back' : 'Stop showing') : null));
     const people = mine ? mine.people || [] : [];
     const pick = people.length ? el('select', { 'aria-label': 'Who the sandbox is for' }, ...people.map(p => el('option', { value: p.id }, p.name))) : null;
-    const sandbox = windowOwner && mine && mine.desk && pick ? el('p', {}, el('button', { type: 'button', onclick: async () => {
+    const of = mine && mine.project, desk = mine && mine.desk, on = !!(desk && desk.terminal);
+    const sandbox = windowOwner && on && of && pick ? el('p', {}, el('button', { type: 'button', onclick: async () => {
       err.textContent = '';
-      const s = cur;
-      let cwd = '';
-      try { const f = await api('code/folder' + q({ place: s.place, id: s.project })); if (f.folder && f.folder.on === 'desk') cwd = f.folder.path; } catch { /* none */ }
-      if (!cwd) { err.textContent = 'Pick this project\u2019s folder on your computer first: Code, then Your computer, then Use this folder.'; return; }
+      if (!mine.folder) { err.textContent = `Pick ${of.name || 'this project'}\u2019s folder on your computer first: its Code tab, then Your computer, then Use this folder.`; return; }
       const who = people.find(p => String(p.id) === pick.value);
-      if (!confirm(`Open a sandbox for ${who ? who.name : 'them'}? They can type in it. It holds only ${cwd}, with no network, no GPU and no other files. End it with Take it back.`)) return;
-      try { await api('term/sandbox', { board, person: Number(pick.value), cwd, cols: 100, rows: 30, title: s.title }); } catch (x) { err.textContent = x.message; }
+      if (!confirm(`Open a sandbox for ${who ? who.name : 'them'}? They can type in it. It holds only ${mine.folder}, with no network, no GPU and no other files. End it with Take it back.`)) return;
+      try { await api('term/sandbox', { board, person: Number(pick.value), cols: 100, rows: 30, title: of.name || '' }); } catch (x) { err.textContent = x.message; }
       draw();
     } }, 'Open a sandbox for'), ' ', pick) : null;
+    const state = windowOwner && mine ? roomTermState(mine, err, draw) : null;
     box.hidden = !rows.length && !windowOwner && !open.size;      // nothing to watch: say nothing
     list.replaceChildren(...[
       el('h3', {}, 'Terminals'),
-      rows.length ? el('ul', {}, ...rows) : el('p', { class: 'locked-hint' }, windowOwner ? 'None shown. Open the Terminal and press Show in the room, or open a sandbox for a friend.' : 'None shown right now.'),
-      sandbox,
+      rows.length ? el('ul', {}, ...rows) : el('p', { class: 'locked-hint' }, windowOwner ? 'None shown here yet.' : 'None shown right now.'),
+      state, sandbox,
       el('p', { class: 'locked-hint' }, 'A terminal shown here comes from its owner\u2019s Loyd as plain text over your connection to it. It isn\u2019t sealed like the talk.')].filter(Boolean));
     return true;
   };
@@ -314,3 +260,9 @@ async function roomTerminals(box, board, owner) {
   const tick = setInterval(async () => { if (!box.isConnected || !await draw()) clearInterval(tick); }, 10000);
 }
 globalThis.roomTerminals = roomTerminals;
+// The Loyd app's Rooms screen: a room's Terminal tab sends its owner straight to the project's terminal.
+window.openTerminal = (place, id, name) => {
+  if (!places.get(place)) return;
+  open(place, { id: Number(id) || id, name });
+  cur.mode = 'sh'; drawMode(); drawStatus(); keep(); show('term');
+};

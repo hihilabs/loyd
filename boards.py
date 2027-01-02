@@ -387,8 +387,12 @@ def _person_id(pid, con=None):
 # ── boards ───────────────────────────────────────────────────────────────────
 
 def _card(b):
+    # people: how many are in the room, so a device can show a room only you are in (private) apart
+    # from one others read (shared) without asking for each room's members.
+    people = _one("SELECT COUNT(*) n FROM board_members WHERE board=?", (b["id"],))["n"]
     return {"id": b["id"], "owner": b["owner"], "epoch": b["epoch"], "name_data": b["name_data"],
-            "name_epoch": b["name_epoch"], "needs_rotation": bool(b["needs_rotation"]), "seq": b["seq"]}
+            "name_epoch": b["name_epoch"], "needs_rotation": bool(b["needs_rotation"]), "seq": b["seq"],
+            "people": people}
 
 
 def _my_boards(me):
@@ -501,6 +505,7 @@ def board_(me, pk, method):
                   "board_invites"):
             con.execute(f"DELETE FROM {t} WHERE board=?", (b["id"],))
         con.execute("DELETE FROM locked_boards WHERE id=?", (b["id"],))
+        con.execute("DELETE FROM settings WHERE key=?", ("board_help:" + b["id"],))    # its Allow help switch (roomhelp.py)
     _tx(go)
     return {"ok": True}
 

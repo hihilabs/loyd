@@ -14,7 +14,9 @@ import java.util.List;
  *   Check ask <server> <codeA>
  *   Check files <server> <codeA>
  *   Check desktop <server> <codeA>   (the window's side runs in tests/locked_window.js)
+ *   Check edit <server> <codeA> <codeB>
  *   Check two <server1> <server2> <codeA@1> <codeA@2> <codeB@2> <codeB@2 again>
+ *   Check term <server> <codeA>      (prints the room; waits for the owner's window to show a terminal in it)
  *   Check vectors <locked-vectors.json>
  *   Check server <http://host:port/> <codeA> <codeB> <codeA2> <codeB2>
  */
@@ -50,8 +52,10 @@ final class Check {
         else if (args[0].equals("ask")) ask(args[1], args[2]);
         else if (args[0].equals("files")) files(args[1], args[2]);
         else if (args[0].equals("desktop")) desktop(args[1], args[2]);
+        else if (args[0].equals("edit")) edit(args[1], args[2], args[3]);
         else if (args[0].equals("two")) two(args[1], args[2], args[3], args[4], args[5], args[6]);
         else if (args[0].equals("vectors")) vectors(args[1]);
+        else if (args[0].equals("term")) term(args[1], args[2]);
         else server(args[1], args[2], args[3], args[4], args[5]);
         System.out.println(passed + " passed");
     }
@@ -94,6 +98,136 @@ final class Check {
         ok(room.talk.size() == 7, "a loop of replies loses nothing");
         ok(Locked.firstLink("look https://x.com/a?b=1, nice").equals("https://x.com/a?b=1"), "a pasted link is found");
         ok(Locked.firstLink("no link here").isEmpty(), "no link, no link");
+        String[] clean = Locked.clean("https://youtube.com/shorts/9cl9?si=abc&t=10&utm_source=x#top");
+        ok(clean[0].equals("https://youtube.com/shorts/9cl9?t=10#top") && clean[1].equals("si, utm_source"),
+                "inspect finds a link's tracking tags and the link without them: " + clean[0]);
+        ok(Locked.clean("https://example.com/a?id=2")[1].isEmpty() && Locked.clean("https://example.com/a?si=1")[0].equals("https://example.com/a"),
+                "and leaves a plain link alone");
+        ok(Locked.readsAsText("# Plan\n\nBuy wood, caf\u00e9.\n".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                && !Locked.readsAsText(new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0}) && !Locked.readsAsText(new byte[0]),
+                "inspect tells words from other files");
+        // a room's Terminal tab: what each row is called, and which rows are the owner's to end
+        JSONObject own = new JSONObject("{\"terminals\":[{\"id\":\"t1\",\"sandbox\":null},{\"id\":\"t2\",\"sandbox\":7}],"
+                + "\"people\":[{\"id\":7,\"name\":\"Dexter\"}]}");
+        ok(Locked.termName(new JSONObject("{\"id\":\"t1\",\"sandbox\":false,\"yours\":false}"), own).equals("A live terminal"),
+                "a shown terminal is a live terminal");
+        ok(Locked.termName(new JSONObject("{\"id\":\"t2\",\"sandbox\":true,\"yours\":false}"), own).equals("Dexter\u2019s sandbox"),
+                "the owner sees whose sandbox it is");
+        ok(Locked.termName(new JSONObject("{\"id\":\"t2\",\"sandbox\":true,\"yours\":false}"), null).equals("A sandbox"),
+                "a friend sees only that it is a sandbox");
+        ok(Locked.termName(new JSONObject("{\"id\":\"t2\",\"sandbox\":true,\"yours\":true}"), null).equals("Your sandbox"),
+                "the one it is for sees it as theirs");
+        ok(Locked.termOf(own, "t2").optInt("sandbox") == 7 && Locked.termOf(own, "nope") == null && Locked.termOf(null, "t1") == null,
+                "only the owner's own terminals get Take it back or Stop showing");
+        ok(Locked.body("id", "t1", "board", JSONObject.NULL).toString().equals("{\"id\":\"t1\",\"board\":null}")
+                || Locked.body("id", "t1", "board", JSONObject.NULL).toString().equals("{\"board\":null,\"id\":\"t1\"}"),
+                "Stop showing sends the room as null");
+    }
+
+    /** Editing: my own note changes for everyone, keeps its place and replies, and works offline. */
+    static void edit(String url, String codeA, String codeB) throws Exception {
+        Locked a = new Locked(new Wire(), new Memory()), b = new Locked(new Wire(), new Memory());
+        a.pair(url, codeA, "A");
+        b.pair(url, codeB, "B");
+        a.newKeys(a.needsRecovery());
+        b.newKeys(b.needsRecovery());
+        String board = a.createBoard("Edits");
+        a.sync();
+        a.verify(b.me(), b.myFingerprint());
+        a.invite(board, b.me());
+        b.sync();
+        b.verify(a.me(), a.myFingerprint());
+        b.sync();
+        a.write(board, "see https://exmaple.com/v soon", "https://exmaple.com/v", null, "2027-01-02T00:00:00Z");
+        a.flush();
+        b.sync();
+        String note = b.items(board).get(0).id;
+        b.write(board, "will do", "", note, "2027-01-02T00:01:00Z");
+        b.flush();
+        b.seen(board);
+        a.sync();
+
+        a.edit(board, note, "see https://example.com/v soon", "2027-01-02T00:02:00Z");
+        Locked.Item mine = one(a, board, note);
+        ok(mine.changing && mine.text.equals("see https://example.com/v soon") && mine.url.equals("https://example.com/v")
+                && !mine.waiting && a.items(board).size() == 2, "my edit shows at once, its link found again, and waits to be sent");
+        ok(one(b, board, note).text.contains("exmaple"), "nobody else sees it before it is sent");
+        a.edit(board, note, "see https://example.com/v tonight", "2027-01-02T00:03:00Z");
+        ok(a.waiting() == 1, "a second change replaces the one that waits");
+        ok(a.flush() == 0 && !one(a, board, note).changing && one(a, board, note).edited.equals("2027-01-02T00:03:00Z"),
+                "sent, and marked edited");
+        b.sync();
+        Locked.Room seen = Locked.room(b.items(board));
+        ok(seen.talk.get(0).id.equals(note) && seen.talk.get(0).text.equals("see https://example.com/v tonight")
+                && !seen.talk.get(0).edited.isEmpty() && seen.talk.get(0).at.equals("2027-01-02T00:00:00Z"),
+                "the friend reads the new words, in the same place, marked edited");
+        ok(seen.talk.size() == 2 && seen.depth.get(seen.talk.get(1).id) == 1, "the reply still sits under it");
+        ok(!b.unseen().containsKey(board), "an edit doesn't count as a new note");
+        ok(refused(() -> b.edit(board, note, "mine now", "x")).contains("who wrote"), "only its writer can change a note");
+        ok(refused(() -> a.edit(board, note, "   ", "x")).contains("delete it"), "a note can't be edited down to nothing");
+
+        a.write(board, "drfat", "", null, "2027-01-02T00:04:00Z");
+        String draft = a.items(board).stream().filter(i -> i.waiting).findFirst().get().id;
+        a.edit(board, draft, "draft", "2027-01-02T00:05:00Z");
+        ok(a.waiting() == 1 && one(a, board, draft).text.equals("draft") && one(a, board, draft).waiting, "a note not sent yet is changed where it waits");
+        a.flush();
+        b.sync();
+        ok(one(b, board, draft).text.equals("draft") && one(b, board, draft).edited.isEmpty(), "and goes out once, not marked edited");
+
+        a.write(board, Locked.PIN, "Vidoes", "https://example.com/v", "Vidoes", null, "2027-01-02T00:06:00Z");
+        a.flush();
+        String pin = Locked.room(a.items(board)).pins.get(0).id;
+        a.editPin(board, pin, "Videos", "https://example.com/videos", "2027-01-02T00:07:00Z");
+        a.flush();
+        b.sync();
+        Locked.Item link = Locked.room(b.items(board)).pins.get(0);
+        ok(link.title.equals("Videos") && link.url.equals("https://example.com/videos") && link.text.equals("Videos"),
+                "a hot link's name and address change for everyone");
+        ok(refused(() -> a.editPin(board, pin, "Videos", "not a link", "x")).contains("web link"), "a hot link stays a link");
+        ok(refused(() -> a.edit(board, pin, "words", "x")).contains("written note"), "a hot link isn't changed as a note");
+
+        a.edit(board, note, "never sent", "2027-01-02T00:08:00Z");
+        a.delete(board, note);
+        ok(a.waiting() == 0 && a.items(board).stream().noneMatch(i -> i.id.equals(note)), "deleting a note drops the change that waited");
+        b.sync();
+        ok(b.items(board).stream().noneMatch(i -> i.id.equals(note)), "and it is gone for the friend");
+        b.delete(board, b.items(board).stream().filter(i -> i.text.equals("will do")).findFirst().get().id);
+        a.edit(board, draft, "draft two", "2027-01-02T00:09:00Z");
+        b.sync();
+        a.flush();
+        a.sync();
+        b.sync();
+        ok(b.items(board).stream().anyMatch(i -> i.text.equals("draft two")), "later edits keep working");
+    }
+
+    static Locked.Item one(Locked l, String board, String id) throws Exception {
+        for (Locked.Item it : l.items(board)) if (it.id.equals(id)) return it;
+        throw new AssertionError("FAILED: no such note " + id);
+    }
+
+    /**
+     * A room's Terminal tab, against a real Loyd: the room starts with none; once its owner's window
+     * shows a terminal there (this waits up to a minute for that), the phone lists it to watch.
+     */
+    static void term(String url, String codeA) throws Exception {
+        Locked a = new Locked(new Wire(), new Memory());
+        a.pair(url, codeA, "A");
+        a.newKeys(false);
+        String board = a.createBoard("Garden talk");
+        ok(a.terminals(board).length() == 0, "a new room shows no terminals");
+        ok(!a.token().isEmpty() && a.server().equals(url), "the terminal page gets this room's sign-in and its Loyd");
+        System.out.println("BOARD " + board);
+        org.json.JSONArray shown = a.terminals(board);
+        for (int i = 0; i < 120 && shown.length() == 0; i++) {
+            Thread.sleep(500);
+            shown = a.terminals(board);
+        }
+        ok(shown.length() == 1, "the terminal its owner showed is listed");
+        JSONObject t = shown.getJSONObject(0);
+        ok(!t.optBoolean("yours") && !t.optBoolean("sandbox") && !t.optBoolean("done") && !t.has("cwd"),
+                "it is one to watch, with nothing of the owner's folders");
+        ok(Locked.termName(t, null).equals("A live terminal"), "and it reads as a live terminal");
+        System.out.println("TERM " + t.getString("id"));
     }
 
     /**

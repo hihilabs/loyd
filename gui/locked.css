@@ -10,7 +10,7 @@ dialog.locked-room:not([open]) { display: none; }
 .locked-pin { border: 1px solid var(--pink); border-radius: 6px; padding: 8px 14px; color: var(--text); text-decoration: none; font-weight: 700; }
 .locked-pin:hover { background: var(--raise); }
 .locked-pin small { color: var(--faint); font-weight: 400; }
-.locked-talk { flex: 1; overflow-y: auto; display: grid; align-content: start; gap: 12px; padding-right: 6px; }
+.locked-talk { flex: 1; min-height: 220px; overflow-y: auto; display: grid; align-content: start; gap: 12px; padding-right: 6px; }
 .locked-talk article.reply { margin-left: 28px; border-left: 2px solid var(--line); padding-left: 10px; }
 .locked-talk .who { color: var(--faint); font-size: 13px; }
 .locked-talk .who strong { color: var(--pink); }
@@ -23,6 +23,16 @@ dialog.locked-room:not([open]) { display: none; }
 .locked-code { font-size: 20px; letter-spacing: .05em; color: var(--pink); user-select: all; overflow-wrap: anywhere; }
 .locked-guest { max-width: 640px; margin: 0 auto; text-align: left; }
 .locked-dialog a.go { display: inline-block; background: var(--pink); color: var(--on-pink); padding: 6px 14px; border-radius: 4px; font-weight: 700; text-decoration: none; }
+/* Inspect: a link or a file looked at in the room. */
+dialog.locked-inspect { width: min(720px, 96vw); max-height: 92dvh; overflow-y: auto; }
+.locked-inspect h3 { margin: 10px 0 4px; font-size: 16px; color: var(--text); }
+.locked-address { overflow-wrap: anywhere; color: var(--soft); user-select: all; margin: 0 0 6px; }
+.locked-warn { color: var(--amber); }
+.locked-good { color: var(--mint); margin: 0 0 6px; }
+.locked-see { display: block; max-width: 100%; max-height: 60dvh; border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; }
+.locked-read { max-height: 50dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; font-size: 13px; }
+.locked-says { border-left: 3px solid var(--pink); padding: 6px 12px; margin: 8px 0; background: var(--raise); border-radius: 0 6px 6px 0; }
+.locked-says p { margin: 4px 0; }
 /* The invite wizard: how the friend reaches this Loyd, and the text they get. */
 dialog.locked-invite { width: min(560px, 94vw); }
 .locked-pick { display: flex !important; gap: 10px; align-items: flex-start; color: var(--text) !important; }
@@ -34,6 +44,17 @@ dialog.locked-invite { width: min(560px, 94vw); }
 .locked-dialog ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .locked-dialog a:not(.go) { color: var(--blue); }
 dialog.locked-dialog > * + * { margin-top: 10px; }
+.locked-help { display: grid; gap: 6px; }
+.locked-help:empty { display: none; }
+.locked-help-switch { color: var(--soft); display: flex; gap: 8px; align-items: center; }
+.locked-help-switch input { width: auto; margin: 0; flex: none; }
+.locked-help-note { font-size: 13px; margin: 0; }
+.locked-help-ask { display: flex; gap: 8px; }
+.locked-help-ask input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
+.locked-help-said { max-height: 30dvh; overflow-y: auto; }
+.locked-help-said .who { color: var(--faint); font-size: 13px; }
+.locked-help-said .who strong { color: var(--pink); }
+.locked-help-said .said { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Someone asks to connect to this Loyd: set apart above the rooms, in the warning colour like the phone's notice. */
 .locked-asks { border-left: 4px solid var(--amber); padding: .2rem 0 .2rem .8rem; margin: 0 0 1rem; }

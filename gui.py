@@ -89,8 +89,10 @@ import hihibrain                                   # noqa: E402
 import ideas                                       # noqa: E402
 import liveterm                                    # noqa: E402
 import localbrain                                  # noqa: E402
+import lookat                                      # noqa: E402
 import myweek                                      # noqa: E402
 import notes                                       # noqa: E402
+import roomhelp                                    # noqa: E402
 import rooms                                       # noqa: E402
 import secretguard                                 # noqa: E402
 import services                                    # noqa: E402
@@ -114,7 +116,8 @@ CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"        # no I, L, O, U, 0, 1: e
 # Tools that belong to a project's memory, wherever that memory lives.
 PROJECT_READS = {"list_projects", "get_project", "project_brief", "task_brief", "list_open_gaps", "search_history"}
 PROJECT_WRITES = {"create_project", "create_project_memory", "create_project_note", "create_task", "update_task", "move_task",
-                  "log_handoff", "log_gap", "give_to_loyd"}
+                  "log_handoff", "log_gap", "give_to_loyd",
+                  "update_project", "delete_project", "delete_task", "delete_item"}   # Loyd's own memory (2027-01-02)
 PROJECT_TOOLS = PROJECT_READS | PROJECT_WRITES
 SHELL_TOOLS = {"run_shell", "run_in_tmux"}
 # On a node, only these run without asking. A name this list doesn't know asks first.
@@ -804,6 +807,29 @@ class Places:
 
 # ── what needs a yes ─────────────────────────────────────────────────────────
 
+def loyd_asks():
+    """When Loyd himself stops to ask the person in the window before a tool runs (LOYD_ASK).
+
+    binsky 2027-01-02: "he is heavily restricted and we need that flipped. Lose all
+    restrictions except runaways. We really need to see what it can do before try to tell it
+    what it can't or should be doing." So for the owner, Loyd no longer asks on his own
+    computer or before writing a record, and he gets a machine's whole menu, shell included.
+
+      elsewhere   (default) he asks only before a command or a change on another machine (the
+                  standing rule: every change to a production server gets a yes), and before
+                  the one wipe nothing can bring back (forget_my_numbers)
+      never       he never asks
+      changes     as it was before: every change asks, he only looks at other machines
+
+    What stays whatever this says, the runaway guards: 8 steps a question, a repeated call
+    ends the turn, the model and command timeouts, 8 commands at once, the commands that are
+    never run (disk wipe, system-root delete, power-off), a copy of the memory before a
+    removal, and that he asks OpenCode for help only so often. A read-only sign-in is another
+    person, and is as limited as before."""
+    said = os.getenv("LOYD_ASK", "").strip().lower()
+    return said if said in ("never", "changes") else "elsewhere"
+
+
 def changes(place, name, args):
     """Does this call change a machine or someone else's records? (Notes and tasks a person
     types in their own words are what they are for, so those don't count here.)"""
@@ -1231,6 +1257,11 @@ def helper_prompt(who, place, project, text, history):
 TASK_RULES = ("You can't carry out the work a task describes; you can only record it and its status. If they ask "
               "you to do or execute a task, say that plainly and offer a next step they can take. Change a task "
               "only when they ask, and report only what a tool result shows.")
+# With the limits off (loyd_asks): he may try the work itself, and may put away or remove.
+FREE_RULES = ("When they ask you to do what a task describes, do it with your tools if you can, and say plainly "
+              "when you can't. You can rename, archive and delete projects and tasks: archive is update_project "
+              "with status archived, delete is for good. Change, archive or delete only what they asked for, "
+              "and report only what a tool result shows.")
 ASSISTANT_RULES = ("When they unload several things at once, file each one with a tool call, without asking: "
                    "something with a time is add_event, something to do is create_task, a loose thought is "
                    "save_idea. When they ask what next, call what_next and give one task and one small first step. "
@@ -1244,7 +1275,24 @@ def what_changed(name, result):
     try:
         d = json.loads(result)
         if name == "update_task":
+            if d["was"] == d["status"]:                 # reworded or put elsewhere, not moved
+                return f"Changed: task {d['task']} “{d['title']}” ({', '.join(d.get('changed') or ['nothing'])})."
             return f"Changed: task {d['task']} “{d['title']}” went from {d['was']} to {d['status']}."
+        if name == "update_project":
+            was = d["was"]
+            return " ".join([f"Changed: project {d['project']} “{d['name']}”."] +
+                            ([f"It was called “{was['name']}”."] if "name" in was else []) +
+                            ([f"It went from {was['status']} to {d['status']}."] if "status" in was else []))
+        if name == "delete_project":
+            went = ", ".join(f"{n} {k}" for k, n in d["went_with_it"].items())
+            return f"Deleted: project {d['deleted_project']} “{d['name']}”" + (f", with {went}" if went else "") + \
+                ". A copy of the memory from just before is kept (Memory, then Restore)."
+        if name == "delete_task":
+            return f"Deleted: task {d['deleted_task']} “{d['title']}”."
+        if name == "delete_item":
+            if "moved_to_trash" in d:
+                return f"Moved to the trash: note {d['moved_to_trash']} “{d['what']}”."
+            return f"Deleted: {d['kind']} {d['deleted']} “{d['what']}”."
         if name == "add_event":
             return f"On your calendar: “{d['title']}”, {d['when']}."
         if name == "move_event":
@@ -1426,17 +1474,23 @@ class Chat:
         here = Local()
         # Joined to Hi Hi, a chat with no project of this box open uses the shared memory.
         memory = HiHi() if place.kind == "local" and not project and hihibrain.command() else place
-        if place.kind == "node":                        # look at that machine, change nothing on it
+        asks = "changes" if readonly else loyd_asks()  # a read-only sign-in is never the owner
+        if place.kind == "node" and asks == "changes":  # look at that machine, change nothing on it
             # No shell for him here: a list of forbidden commands is never complete, and a small
             # model with an operator's token on a live server is not the place to find the gap.
             schemas = [s for s in place.schemas() if s["function"]["name"] in
                        (VIEWER_ON_NODE if readonly else PROJECT_TOOLS) or
                        (not readonly and LOOK_TOOLS.match(s["function"]["name"]))]
             system = build_system(place.name, "readonly")
+        elif place.kind == "node":                      # its whole menu, shell included (loyd_asks)
+            # The gap in any list of forbidden commands is closed another way: with "elsewhere"
+            # every command there is shown to the person first, not only the ones a list knows.
+            schemas = place.schemas()
+            system = build_system(place.name, "operator", asks="none" if asks == "never" else "all")
         else:
             brain = [s for s in memory.schemas() if s["function"]["name"] in PROJECT_TOOLS]
             schemas = [s for s in here.schemas() if s["function"]["name"] not in PROJECT_TOOLS] + brain
-            system = build_system(tools.where(), tools.mode())
+            system = build_system(tools.where(), tools.mode(), asks="destructive" if asks == "changes" else "none")
         if place.kind == "local" and localbrain.enabled() and not readonly and assistant.DUMP.match(text):
             return self.dump(assistant.DUMP.sub("", text, count=1))
         if place.kind == "local" and localbrain.enabled() and not readonly:
@@ -1466,13 +1520,21 @@ class Chat:
             except Oops as e:
                 return f"ERROR: {e}"
 
-        system += "\n\n" + TASK_RULES
+        system += "\n\n" + (TASK_RULES if asks == "changes" else FREE_RULES)
         if localbrain.enabled():
             system += f"\nIt is {assistant.now():%A %Y-%m-%d %H:%M} for them.\n{ASSISTANT_RULES}"
 
         def should_confirm(name, args):
             if name not in offered or readonly:
                 return False                            # refused below anyway
+            if asks == "never":
+                return False
+            if asks == "elsewhere":
+                if name in PROJECT_TOOLS:               # records, here or anywhere: that is what they are for
+                    return False
+                if target(name).kind == "node":         # another machine: every command and change
+                    return not LOOK_TOOLS.match(name)
+                return name in localbrain.CONFIRM       # here: only the wipe nothing can bring back
             if name in ("update_task", "move_task") and args.get("status") == "done" and not SAID_DONE.search(text):
                 return True                             # "execute them" is not "mark it done"
             if name in PROJECT_WRITES:
@@ -1645,6 +1707,8 @@ ROOM_TERM = re.compile(r"boards/([0-9a-fA-F-]{36})/terminals(?:/([\w-]{8,40})(?:
 # that goes out with one invite, and who has accepted theirs.
 ROOM_SHARE = re.compile(r"share|boards/([0-9a-fA-F-]{36})/(?:shares|invites/([0-9a-fA-F-]{36})/share)")
 ROOM_INVITE = re.compile(r"boards/[0-9a-fA-F-]{36}/invites/([0-9a-fA-F-]{36})")
+# Allow help (roomhelp.py): the room's switch, and a question to Loyd from someone in the room.
+ROOM_HELP = re.compile(r"boards/([0-9a-fA-F-]{36})/help(/ask)?")
 
 
 def room_of(user, board):
@@ -1656,6 +1720,13 @@ def room_of(user, board):
                        (board, "window:" + user)):
         raise Oops("You aren't in that room on this Loyd, so you can't show a terminal there.", 403)
     return board
+
+
+def room_folder(board):
+    """(the project a room belongs to or None, that project's folder on your computer or None)."""
+    project = rooms.of(board)
+    kept = project_folder(project["place"], project["project"]) if project else None
+    return project, kept["path"] if kept and kept.get("on") == DESK else None
 
 
 def room_people(board, user):
@@ -2010,6 +2081,9 @@ class Handler(BaseHTTPRequestHandler):
         m = ROOM_SHARE.fullmatch(parts.path[len("/ideas/api/"):])
         if m:
             return self._room_share(m)
+        m = ROOM_HELP.fullmatch(parts.path[len("/ideas/api/"):])
+        if m:
+            return self._room_help(m, raw)
         try:
             status, answer = boards.handle(self.command, parts.path[len("/ideas/api/"):], self.headers, raw, query)
         except Exception as e:
@@ -2093,6 +2167,29 @@ class Handler(BaseHTTPRequestHandler):
         self._head(200, "application/octet-stream", size, {"Cache-Control": "no-store"})
         with open(file, "rb") as f:
             shutil.copyfileobj(f, self.wfile, circle.CHUNK)
+
+    def _room_help(self, m, raw):
+        """Someone in a room, with their room sign-in: is Loyd allowed to help here (GET), the
+        room's maker switching that (PUT), or a question for him (POST .../ask)."""
+        board, asking = m.group(1).lower(), bool(m.group(2))
+        try:
+            me = boards.who(self.headers) if localbrain.enabled() else None
+            if me is None:
+                return self._send({"error": "sign in to this room again"}, 401)
+            if self.command == "GET" and not asking:
+                return self._send(roomhelp.state(me, board))
+            body = json.loads(raw or b"{}")
+            if not isinstance(body, dict):
+                return self._send({"error": "not a JSON object"}, 400)
+            if self.command == "PUT" and not asking:
+                return self._send(roomhelp.switch(me, board, body))
+            if self.command == "POST" and asking:
+                return self._send(roomhelp.ask(me, board, body, Chat.model_lock))
+            return self._send({"error": "method not allowed"}, 405)
+        except boards.Refused as e:
+            return self._send({"error": str(e)}, e.status)
+        except ValueError:
+            return self._send({"error": "not JSON"}, 400)
 
     def _room_term(self, m, raw, query):
         """Someone in a room, with their room sign-in: the terminals shown there, one of them, or typing
@@ -2521,7 +2618,9 @@ class Handler(BaseHTTPRequestHandler):
         self._operator(ident)
         board = room_of(ident["user"], q.get("board"))
         mine = [t for t in liveterm.mine(ident["user"]) if t["room"] == board]
-        self._send({"terminals": mine, "people": room_people(board, ident["user"]), "desk": desk_status()})
+        project, folder = room_folder(board)
+        self._send({"terminals": mine, "people": room_people(board, ident["user"]), "desk": desk_status(),
+                    "project": project, "folder": folder})
 
     def term_sandbox(self, b, ident):
         """A sandbox on your computer for one person in the room, with only the project's folder."""
@@ -2533,9 +2632,17 @@ class Handler(BaseHTTPRequestHandler):
             raise Oops("Who is it for?")
         if guest not in {p["id"] for p in room_people(board, ident["user"])}:
             raise Oops("They aren't in this room.", 404)
+        # The folder is the one kept for this room's project, whatever page the window was on when it
+        # asked: a sandbox never opens on another project's folder. A room with no project names its own.
+        project, folder = room_folder(board)
         cwd = str(b.get("cwd") or "")
+        if project:
+            if cwd and folder and os.path.normpath(cwd) != os.path.normpath(folder):
+                raise Oops(f"This room belongs to {project['name'] or 'another project'}, whose folder is {folder}. "
+                           "A sandbox here opens only there.")
+            cwd = folder or ""
         if not cwd.startswith("/") or "\0" in cwd or len(cwd) > 4000:
-            raise Oops("Pick the project's folder on your computer first (Code, then Use this folder).")
+            raise Oops("Pick the project's folder on your computer first (Code, then Your computer, then Use this folder).")
         try:
             t = liveterm.open_sandbox(ident["user"], ident["operator"], board, guest, cwd, b.get("cols"), b.get("rows"),
                                       str(b.get("title") or "")[:200], desk=DeskSandbox)
@@ -2803,6 +2910,22 @@ class Handler(BaseHTTPRequestHandler):
         if not what:
             raise Oops("pin, unpin, trash, restore, forget, empty or shared?")
         self._send({"ok": True, "done": self._notes(ident, what)})
+
+    # Inspect: a room's link or file, handed over by the phone or the window that unsealed it (lookat.py)
+    _looking = threading.BoundedSemaphore(2)
+
+    def inspect(self, b, ident):
+        if not self._looking.acquire(blocking=False):
+            raise Oops("Loyd is already looking at something. Try again in a moment.", 429)
+        try:
+            out = lookat.inspect(b)
+        except lookat.Refused as e:
+            raise Oops(str(e))
+        finally:
+            self._looking.release()
+        # What was looked at stays out of the log: it came from a sealed room.
+        log(f"{ident['user']} inspect {'link' if b.get('link') else 'file'} by={out.get('by') or 'facts'}")
+        self._send(out)
 
     # Loyd
     def chat(self, b, ident):
@@ -3131,7 +3254,7 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
          "/api/reminders/set": Handler.reminder_set, "/api/ideas/add": Handler.idea_add, "/api/ideas/set": Handler.idea_set,
          "/api/ideas/note": Handler.idea_note, "/api/ideas/check": Handler.idea_check,
          "/api/ideas/use": Handler.idea_use, "/api/ideas/remove": Handler.idea_remove,
-         "/api/notes/save": Handler.note_save, "/api/notes/do": Handler.note_do,
+         "/api/notes/save": Handler.note_save, "/api/inspect": Handler.inspect, "/api/notes/do": Handler.note_do,
          "/api/brain/export": Handler.brain_export, "/api/brain/restore": Handler.brain_restore}
 OWN_BODY = {Handler.brain_restore}
 

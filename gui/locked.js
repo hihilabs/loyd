@@ -212,6 +212,7 @@
     dev: null,                // {token, user, person, enc: CryptoKey, encPublic, signPublic, verified}
     cache: new Map(),         // board id -> {keys: {epoch: bytes}, items: Map, cursor}
     people: new Map(),        // user id -> {name, key}
+    came: [],                 // who this browser let in since it opened: {board, name}
     Refused,
 
     async api(method, path, body) {
@@ -272,8 +273,14 @@
       return this.dev;
     },
 
-    /** True when this browser holds your keys and this Loyd still agrees they are yours. */
-    async ready() {
+    /** True when this browser holds your keys and this Loyd still agrees they are yours. Asked from two
+     *  places at once it looks once: a half-opened record would read as somebody else's keys. */
+    ready() {
+      if (!this.readying) this.readying = this.look().finally(() => { this.readying = null; });
+      return this.readying;
+    },
+
+    async look() {
       try {
         if (!await this.load()) return false;
         const me = await this.api('GET', 'me');
@@ -343,6 +350,7 @@
      * this Loyd, and the recovery code, returned once to show and never kept.
      */
     async newIdentity() {
+      await canSeal();
       const e = await subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
       const g = await subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
       const encRaw = await rawPrivate(e.privateKey), signRaw = await rawPrivate(g.privateKey);
@@ -473,8 +481,25 @@
       await this.save();
     },
 
+    /** Lets in whoever used an invite made here. The page calls it every few seconds while one is out, so
+     *  a friend waits seconds, not until the rooms list is next opened. */
+    async letIn() {
+      if (!this.dev || !this.dev.person || !Object.keys(this.dev.invites || {}).length) return;
+      const before = this.came.length;
+      try {
+        await this.loadPeople();
+        await this.checkInvites();
+        if (this.came.length > before) await this.boards();          // hands them the room's keys
+      } catch { /* this Loyd is away: the next look tries again */ }
+    },
+
     /** Someone used one of this browser's invites: if their keys carry the link's proof, they are let in. */
-    async checkInvites() {
+    checkInvites() {
+      if (!this.checking) this.checking = this.checkInvitesOnce().finally(() => { this.checking = null; });
+      return this.checking;
+    },
+
+    async checkInvitesOnce() {
       const mine = this.dev.invites || {};
       const boardsDone = new Set();
       let changed = false;
@@ -499,6 +524,7 @@
           await this.api('DELETE', 'boards/' + inv.board + '/invites/' + r.id);
           delete mine[r.id];
           changed = true;
+          this.came.push({ board: inv.board, name: p.name });
           await this.putKey();
         }
         for (const [other, o] of Object.entries(mine)) if (o.board === inv.board && !open.has(other)) { delete mine[other]; changed = true; }
@@ -516,6 +542,7 @@
       if (secret.length !== 32 || !/^[0-9a-f]{64}$/.test(hostFingerprint)) throw new Refused('That invite link is broken. Ask for a new one.', 400);
       name = String(name || '').trim();
       if (!name) throw new Refused('Say what people should call you.', 400);
+      await canSeal();                      // before the link is used: it works once
       this.dev = null;
       const r = await this.api('POST', 'pair', { invite: id, auth: await inviteAuth(secret), name, label: 'a browser' });
       this.dev = { token: r.token, user: r.user, name: r.name };
@@ -558,6 +585,14 @@
       const r = await fetch(this.base + 'api/boards/asks', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: JSON.stringify({ id, let: letIn }) });
       const got = await r.json().catch(() => ({}));
       if (!r.ok) throw new Refused(got.error || "This Loyd didn't take that answer.", r.status);
+    },
+
+    /** Loyd looks at one link or file from a room: only what the person pressed Ask Loyd on is sent (lookat.py). */
+    async askLoyd(body) {
+      const r = await fetch(this.base + 'api/inspect', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hihi': '1' }, body: JSON.stringify(body) });
+      const got = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Refused(r.status === 401 ? 'Sign in to this Loyd first, then ask again.' : got.error || "Loyd couldn't look at it.", r.status);
+      return got;
     },
 
     async pairHere() {
@@ -648,32 +683,47 @@
         const k = c.keys[b.name_epoch];
         if (k) try { name = dec.decode(await open(k, unb64(b.name_data), V + '|name|' + b.id + '|' + b.name_epoch)); } catch { /* unreadable */ }
         try { await this.handOn(b.id); } catch { /* next time */ }
-        out.push({ id: b.id, name: name || 'A room you can’t open here yet', readable: !!name, mine: b.owner === this.dev.user,
+        out.push({ id: b.id, name: name || 'A room you can’t open here yet', readable: !!name, mine: b.owner === this.dev.user, people: b.people,
           waiting: !name && c.unchecked ? this.name(c.unchecked) : null });
       }
       return out;
     },
 
-    /** The board's notes, oldest first, opened. Unknown kinds read as talk, as on the phone. */
-    async items(board) {
+    /** Allow help (roomhelp.py): may Loyd help in this room, its maker switching that, and a question for him. */
+    helpState(board) { return this.api('GET', 'boards/' + board + '/help'); },
+    setHelp(board, on) { return this.api('PUT', 'boards/' + board + '/help', { on }); },
+    askHelp(board, question, notes) { return this.api('POST', 'boards/' + board + '/help/ask', { question, notes }); },
+
+    /** Fetches what is new on a board since the last look, still sealed. True when there was anything. */
+    async pull(board) {
       const c = this.room(board);
+      let any = false;
       for (let more = true; more;) {
         const page = await this.api('GET', 'boards/' + board + '/items?since=' + c.cursor);
         for (const row of page.items) {
           if (row.deleted) c.items.delete(row.id); else c.items.set(row.id, row);
           c.cursor = Math.max(c.cursor, row.seq);
+          any = true;
         }
         more = page.more && page.items.length > 0;
       }
+      return any;
+    },
+
+    /** The board's notes, oldest first, opened. Unknown kinds read as talk, as on the phone. */
+    async items(board) {
+      const c = this.room(board);
+      await this.pull(board);
       const out = [];
       for (const row of [...c.items.values()].sort((a, b) => a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0)) {
         const it = { id: row.id, board, author: row.author, at: row.created_at, kind: 'talk', text: '', url: '', title: '',
-          replyTo: null, act: '', value: '', file: null, unreadable: false };
+          replyTo: null, act: '', value: '', file: null, unreadable: false, edited: '', plain: null };
         const k = c.keys[row.epoch];
         try {
           if (!k) throw new Error('no key');
-          fill(it, JSON.parse(dec.decode(await open(k, unb64(row.data),
-            V + '|item|' + board + '|' + row.id + '|' + row.epoch + '|' + row.author_person))));
+          it.plain = JSON.parse(dec.decode(await open(k, unb64(row.data),
+            V + '|item|' + board + '|' + row.id + '|' + row.epoch + '|' + row.author_person)));
+          fill(it, it.plain);
         } catch { it.unreadable = true; it.text = "A note this browser can't open yet."; }
         out.push(it);
       }
@@ -698,6 +748,31 @@
 
     write(board, text, replyTo) {
       return this.post(board, { v: 1, text, url: firstLink(text), title: '', reply_to: replyTo || null, at: new Date().toISOString() });
+    },
+
+    /** Changes one of my own notes: sealed again under the same id, so it keeps its place and its replies. */
+    async change(board, it, more) {
+      if (it.author !== this.dev.user || !it.plain) throw new Refused('Only the person who wrote a note can change it.', 403);
+      const key = this.writable(board), epoch = this.room(board).card.epoch;
+      const plain = { ...it.plain, ...more, edited: new Date().toISOString() };
+      if (utf8(JSON.stringify(plain)).length > 150000) throw new Refused('That is too long for one note.', 413);
+      const data = await seal(key, utf8(JSON.stringify(plain)), V + '|item|' + board + '|' + it.id + '|' + epoch + '|' + this.dev.person);
+      const row = await this.api('PUT', 'boards/' + board + '/items/' + it.id, { epoch, data: b64(data) });
+      this.room(board).items.set(it.id, row);
+    },
+
+    edit(board, it, text) {
+      text = String(text || '').trim();
+      if (!text) throw new Refused('A note needs some words. To take it away, delete it.', 400);
+      if (it.kind !== 'talk') throw new Refused('Only a written note can be changed here.', 400);
+      return this.change(board, it, { text, url: firstLink(text) });
+    },
+
+    editPin(board, it, name, url) {
+      const link = firstLink(String(url || '').trim()), title = String(name || '').trim();
+      if (it.kind !== 'pin') throw new Refused("That isn't a hot link.", 400);
+      if (!link) throw new Refused('That needs to be a web link, starting https://', 400);
+      return this.change(board, it, { title, text: title, url: link });
     },
 
     async remove(board, it) {
@@ -740,6 +815,17 @@
     },
   };
 
+  /** Rooms need keys this browser can make (X25519 and Ed25519), and a page opened over https. */
+  async function canSeal() {
+    try {
+      await subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']);
+      await subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']);
+    } catch {
+      throw new Refused('This browser can’t make the keys a room needs. Update it, or open the same link in an up-to-date ' +
+        'Chrome, Safari or Firefox. Nothing was used up: your link still works.', 400);
+    }
+  }
+
   const pieceAad = (board, file, n, pieces) => V + '|file|' + board + '|' + file + '|' + n + '|' + pieces;
   const sizeOf = n => n < 1024 ? n + ' bytes' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
   const firstLink = text => { const m = /https?:\/\/[^\s<>"']+/.exec(text || ''); return m ? m[0].replace(/[.,;:!?)\]]+$/, '') : ''; };
@@ -749,6 +835,7 @@
     it.text = String(p.text || ''); it.url = String(p.url || ''); it.title = String(p.title || '');
     it.replyTo = typeof p.reply_to === 'string' ? p.reply_to : null;
     if (p.at) it.at = String(p.at);
+    it.edited = typeof p.edited === 'string' ? p.edited : '';
     it.act = String(p.do || ''); it.value = String(p.value || '');
     const f = p.file;
     const fileOk = f && /^[0-9a-f-]{36}$/.test(f.id) && typeof f.key === 'string' && Number.isInteger(f.size) && f.size >= 0
@@ -759,6 +846,44 @@
     if (it.kind === 'file') it.file = f;
     if (!['pin', 'button', 'file'].includes(it.kind)) it.kind = 'talk';
     if (!/^https?:\/\//.test(it.url)) it.url = '';
+  }
+
+  // Tags on a link that only tell the site who shared it (the same list as lookat.py and the phone).
+  const TRACKING = new Set(['si', 'fbclid', 'gclid', 'dclid', 'gbraid', 'wbraid', 'msclkid', 'igshid', 'igsh', 'mc_cid', 'mc_eid',
+    'ref_src', 'ref_url', 'feature', 'pp', 'share_id', 'mibextid', 'twclid', 'yclid', '_hsenc', '_hsmi', 'vero_id',
+    'oly_enc_id', 'oly_anon_id', 's_cid', 'spm']);
+
+  /** {clean, tags}: the link without its tracking tags, and the tags found. */
+  function cleanLink(url) {
+    const q = url.indexOf('?'), hash = url.indexOf('#');
+    if (q < 0 || (hash >= 0 && hash < q)) return { clean: url, tags: [] };
+    const kept = [], tags = [];
+    for (const pair of url.slice(q + 1, hash < 0 ? url.length : hash).split('&')) {
+      if (!pair) continue;
+      const k = pair.replace(/=.*/, ''), low = k.toLowerCase();
+      if (TRACKING.has(low) || low.startsWith('utm_')) tags.push(k); else kept.push(pair);
+    }
+    if (!tags.length) return { clean: url, tags };
+    return { clean: url.slice(0, q) + (kept.length ? '?' + kept.join('&') : '') + (hash < 0 ? '' : url.slice(hash)), tags };
+  }
+
+  /** What a file is by its first bytes: {kind: picture|text|other, what, mime}. */
+  function sniff(bytes) {
+    const at = (i, ...b) => b.every((x, n) => bytes[i + n] === x);
+    if (at(0, 0x89, 0x50, 0x4e, 0x47)) return { kind: 'picture', what: 'PNG picture', mime: 'image/png' };
+    if (at(0, 0xff, 0xd8, 0xff)) return { kind: 'picture', what: 'JPEG photo', mime: 'image/jpeg' };
+    if (at(0, 0x47, 0x49, 0x46, 0x38)) return { kind: 'picture', what: 'GIF picture', mime: 'image/gif' };
+    if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return { kind: 'picture', what: 'WebP picture', mime: 'image/webp' };
+    const head = bytes.subarray(0, 4096);
+    if (head.length) {
+      let text = null;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(head); } catch {
+        if (head.length === 4096) try { text = new TextDecoder('utf-8', { fatal: true }).decode(head.subarray(0, 4092)); } catch { /* not words */ }
+      }
+      // eslint-disable-next-line no-control-regex
+      if (text !== null && !/[\u0000-\u0008\u000e-\u001f]/.test(text)) return { kind: 'text', what: 'Text', mime: 'text/plain' };
+    }
+    return { kind: 'other', what: 'File', mime: '' };
   }
 
   /** As on the phone: hot links and buttons apart, replies one level under the note that started it. */
@@ -798,8 +923,46 @@
     return e;
   }
 
-  /** Draws the rooms list into el, or the set-up button when this browser isn't a device yet.
-   *  With done, a browser that already holds the keys (or gets them here) calls done() instead of listing. */
+  /** A button that copies text, and says whether it did. */
+  function copyButton(label, text) {
+    const b = el('button', { type: 'button', onclick: async () => {
+      try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Select it and copy it by hand'; }
+      setTimeout(() => { b.textContent = label; }, 2500);
+    } }, label);
+    return b;
+  }
+
+  /** When a note was written, in this browser's own time: the time today, the day as well before that. */
+  function whenSaid(at) {
+    const t = new Date(at || '');
+    if (isNaN(t)) return '';
+    const now = new Date(), time = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (t.toDateString() === now.toDateString()) return time;
+    return t.toLocaleDateString([], { month: 'short', day: 'numeric', ...(t.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) }) + ', ' + time;
+  }
+
+  const pause = ms => new Promise(go => setTimeout(go, ms));
+
+  /** A friend who joined and isn't let in yet: says so, and moves on by itself when they are. */
+  async function waitToGetIn(where) {
+    const others = [...L.people.values()].filter(p => p.id !== L.dev.user);
+    const host = others.length === 1 ? others[0].name + '’s Loyd' : 'the Loyd of the person who invited you';
+    const note = el('p', { class: 'locked-hint', role: 'status' }, 'Almost in. It happens by itself, usually within seconds, once ' + host +
+      ' is open. This page then opens the room, so you can leave it here.');
+    where.replaceChildren(note);
+    while (note.isConnected) {
+      await pause(3000);
+      if (!note.isConnected || !L.dev) return;
+      let list;
+      try { list = await L.boards(); } catch { continue; }
+      const open = list.filter(b => b.readable);
+      if (!open.length || !note.isConnected) continue;
+      await mount(where);
+      if (open.length === 1) openRoom(open[0].id, open[0].name);
+      return;
+    }
+  }
+
   /** People asking to connect to this Loyd, with a yes and a no, above the rooms. Null when nobody is. */
   async function asksBox(where) {
     const asks = await L.asks();
@@ -817,6 +980,8 @@
         el('button', { type: 'button', onclick: answer(a, false) }, 'No'))), err);
   }
 
+  /** Draws the rooms list into el, or the set-up button when this browser isn't a device yet.
+   *  With done, a browser that already holds the keys (or gets them here) calls done() instead of listing. */
   async function mount(where, done = null) {
     where.replaceChildren(el('p', { class: 'locked-hint' }, 'Opening your rooms…'));
     if (!await L.ready()) {
@@ -830,20 +995,22 @@
     if (done) return done();
     let list;
     try { list = await L.boards(); } catch (e) { where.replaceChildren(el('p', { class: 'err' }, e.message)); return; }
+    if (L.dev.guest && !list.some(b => b.readable || b.waiting)) return waitToGetIn(where);
     const make = el('button', { type: 'button', onclick: () => makeRoom(where) }, 'Make a room');
     const waiting = L.dev.guest ? null : await asksBox(where);
     where.replaceChildren(...(waiting ? [waiting] : []),
       list.length ? el('ul', { class: 'locked-list' }, list.map(b => el('li', {},
-        el('button', { type: 'button', disabled: !b.readable, onclick: () => openRoom(b.id, b.name) }, b.name),
+        el('button', { type: 'button', disabled: !b.readable, onclick: () => openRoom(b.id, b.name) },
+          level(b) ? el('span', { class: 'mark ' + level(b).kind }) : null, b.name,
+          level(b) ? el('small', { class: 'lv ' + level(b).kind }, level(b).short) : null),
         b.waiting ? el('span', { class: 'locked-hint' }, ' · check ' + b.waiting + ' on your phone first') : null)))
-        : el('p', { class: 'locked-hint' }, L.dev.guest ? 'You’re in once the person who invited you next opens their rooms. ' +
-          'Check back here then.' : 'No rooms on this Loyd yet.'),
+        : el('p', { class: 'locked-hint' }, 'No rooms on this Loyd yet.'),
       el('p', {}, L.dev.guest ? null : make, ' ', el('button', { type: 'button', onclick: () => mount(where) }, 'Refresh'), ' ',
         el('button', { type: 'button', onclick: async () => { if (confirm(L.dev.guest ? 'Forget your keys in this browser? Only your recovery code brings them back.' : 'Forget your keys in this browser? Your phone keeps them.')) { await L.forget(); mount(where); } } },
           'Forget this browser')));
   }
 
-  function ask(title, hint, fields, go) {
+  function ask(title, hint, fields, go, yes = 'OK') {
     const err = el('p', { class: 'err', role: 'alert' });
     const inputs = fields.map(f => el('input', { autocomplete: 'off', spellcheck: 'false', ...f.attrs }));
     const d = el('dialog', { class: 'locked-dialog' }, el('form', { method: 'dialog', onsubmit: async e => {
@@ -853,7 +1020,7 @@
     } },
     el('h2', {}, title), hint ? el('p', { class: 'locked-hint' }, hint) : null,
     fields.map((f, i) => el('label', {}, f.label, inputs[i])), err,
-    el('p', {}, el('button', { class: 'go' }, 'OK'), ' ', el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Cancel'))));
+    el('p', {}, el('button', { class: 'go' }, yes), ' ', el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Cancel'))));
     document.body.append(d);
     d.showModal();
     if (inputs[0]) inputs[0].focus();
@@ -863,19 +1030,20 @@
   function makeRoom(where) {
     ask('Make a room', 'Sealed here before it leaves this browser. Only the people you invite can read it.',
       [{ label: 'Name', attrs: { placeholder: 'Band practice', required: true, maxlength: 80 } }],
-      async name => { const id = await L.createRoom(name); await mount(where); openRoom(id, name.trim()); });
+      async name => { const id = await L.createRoom(name); await mount(where); openRoom(id, name.trim()); }, 'Make it');
   }
 
-  /** What the friend reads. With a share link it is two steps, the Tailscale one first: the room link is
-   *  this Loyd's Tailscale address, which doesn't exist for them until step 1 is done. */
+  /** What the friend reads. With a share link the Tailscale steps come first: the room link is this Loyd's
+   *  Tailscale address, which doesn't exist for them until those are done. The phone sends the same words
+   *  (Locked.java inviteText). */
   function inviteText(name, link, share) {
-    const head = 'Join my room "' + name + '" on Loyd. It is sealed, so only the people in it can read it.\n\n';
-    if (!share) return head + 'Open this link: ' + link + '\n\nThe link works once, for a week.';
+    const head = 'Join my room "' + name + '" on Loyd. Only the people in it can read it.\n\n';
+    if (!share) return head + 'Open this link in your usual browser: ' + link + '\n\nThe link works once, for a week.';
     return head +
-      '1. Tap this first. It adds my Loyd to your Tailscale. You stay signed in to your own account and nothing else of yours changes. ' +
-      'No Tailscale yet? It walks you through a free one.\n' + share + '\n\n' +
-      '2. Then open the room:\n' + link + '\n\n' +
-      'If step 2 shows an error page, step 1 has not finished: check Tailscale is on, then tap step 2 again. ' +
+      '1. No Tailscale yet? Install it first and sign in, it is free: https://tailscale.com/download\n\n' +
+      '2. Tap this to add my Loyd to your Tailscale. You stay signed in to your own account and nothing else of yours changes.\n' + share + '\n\n' +
+      '3. With Tailscale on, open the room in your usual browser:\n' + link + '\n\n' +
+      'If step 3 shows an error page, Tailscale is off or step 2 has not finished. Turn it on, then tap step 3 again. ' +
       'The room link works once, for a week.';
   }
 
@@ -929,11 +1097,11 @@
       } catch (x) { err.textContent = x.message; }
     } },
     el('h2', {}, 'Invite to ' + name),
-    el('p', { class: 'locked-hint' }, 'They get a link that works once, for a week. They open it, say their name and make keys in their browser or the Loyd app. ' +
-      'They are in the next time you open your rooms here.'),
+    el('p', { class: 'locked-hint' }, 'They get a link that works once, for a week. They open it and type their name, no account needed. ' +
+      'Keep this window open and they are in within seconds; otherwise they get in the next time you open it.'),
     el('label', {}, 'Their email (you can leave it empty)', to),
     el('p', {}, el('strong', {}, 'How do they reach this Loyd?')),
-    pick('share', 'They have their own Tailscale, or none yet', 'They get a link that adds this machine to their Tailscale. They stay on their own account.'),
+    pick('share', 'They have their own Tailscale, or none yet', 'They get a link that adds this machine to their Tailscale. It is free, and they stay on their own account. Being on your Wi-Fi is not enough.'),
     pick('already', 'They can already open this Loyd', 'They are on your Tailscale, or this machine was shared with them before.'),
     needs, err,
     el('p', {}, el('button', { class: 'go' }, 'Make the invite'), ' ', el('button', { type: 'button', onclick: close }, 'Cancel'))));
@@ -947,12 +1115,12 @@
       d.replaceChildren(...[el('h2', {}, 'Invite ready'),
         L.localOnly() && el('p', { class: 'err' }, 'This link only opens on this computer. For a friend, this Loyd first needs its Tailscale ' +
           'address: on this computer run hihi-window phone (the Phone button says the same), then take this invite back and make a new one.'),
-        el('p', { class: 'locked-hint' }, share ? 'Send all of it: the Tailscale step has to come first.' : 'Send this to them:'),
+        el('p', { class: 'locked-hint' }, share ? 'Send all of it: the Tailscale steps have to come first.' : 'Send this to them:'),
         text,
         el('p', {}, el('a', { class: 'go button', href: mail }, 'Open the email draft'), ' ',
-          el('button', { type: 'button', onclick: () => navigator.clipboard && navigator.clipboard.writeText(body) }, 'Copy the text'), ' ',
+          copyButton('Copy the text', body), ' ',
           el('button', { type: 'button', onclick: close }, 'Done')),
-        share && state.on && el('p', { class: 'locked-hint' }, 'Invite, on the room, shows when they have accepted the Tailscale step.')].filter(Boolean));
+        share && state.on && el('p', { class: 'locked-hint' }, 'To see whether they took the Tailscale step, press Invite in the room again.')].filter(Boolean));
     }
     document.body.append(d);
     d.showModal();
@@ -1024,41 +1192,40 @@
     const d = el('dialog', { class: 'locked-dialog' });
     const redraw = () => { d.close(); d.remove(); invitesDialog(board, name); };
     const tail = v => { const s = shares[v.id]; return !s || v.used ? '' : s.state === 'accepted' ? ' · Tailscale: accepted by ' + s.by : ' · Tailscale: not accepted yet'; };
-    d.append(el('h2', {}, 'Invites to ' + name),
+    d.append(...[el('h2', {}, 'Invites to ' + name),
       list.length ? el('ul', { class: 'locked-list' }, list.map(v => el('li', {},
-        (v.bad ? 'Used with keys that didn’t come with the link: not let in' : v.used ? 'Used: they get in when you next open your rooms' + (v.mine ? '' : ' on the phone that made it') : 'Not used yet') +
+        (v.bad ? 'Used with keys that didn’t come with the link: not let in' : v.used ? (v.mine ? 'Used: letting them in now' : 'Used: they get in when you next open your rooms on the device that made it') : 'Not used yet') +
         tail(v) + ' · until ' + String(v.expires).slice(0, 10) + ' ',
         el('button', { type: 'button', onclick: async () => { await L.takeBack(board, v.id); redraw(); } }, 'Take back')))) : el('p', { class: 'locked-hint' }, 'No open invites.'),
       el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); inviteWizard(board, name); } }, 'Invite someone'), ' ',
         el('button', { type: 'button', onclick: () => { d.close(); d.remove(); } }, 'Close')),
       state.on ? el('p', { class: 'locked-hint' }, 'Tailscale links are made by this Loyd for ' + state.device + '. ',
-        el('button', { type: 'button', class: 'link', onclick: async () => { await L.shareOff().catch(() => {}); redraw(); } }, 'Forget the Tailscale key')) : null);
+        el('button', { type: 'button', class: 'link', onclick: async () => { await L.shareOff().catch(() => {}); redraw(); } }, 'Forget the Tailscale key')) : null].filter(Boolean));
     document.body.append(d);
     d.showModal();
   }
 
   /** The join page's "Join in this browser": a name, keys made here, the recovery code shown once. */
   function joinHere(hash, where) {
-    ask('Join the room', 'You join as a new person on this Loyd, with keys made in this browser. Nobody else, not even ' +
-      'this Loyd, can read the room.', [{ label: 'What should people call you?', attrs: { required: true, maxlength: 60, autocapitalize: 'words' } }],
+    ask('Join the room', 'This browser makes your keys, so only the people in the room can read it, not even the computer it is kept on.', [{ label: 'What should people call you?', attrs: { required: true, maxlength: 60, autocapitalize: 'words' } }],
     async (name, d) => {
       const code = await L.join(hash.get('j'), hash.get('k'), hash.get('f'), name);
       L.dev.guest = true;
       await L.save();
       d.querySelector('form').replaceChildren(el('h2', {}, 'Your recovery code'),
         el('p', { class: 'locked-code' }, code),
-        el('p', { class: 'locked-hint' }, 'Write it down somewhere safe. This browser holds your keys; if you clear it, or move to ' +
-          'the Loyd app later, the person who runs this Loyd can pair the new one and this code brings your keys across. It isn’t kept anywhere.'),
-        el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); guestPage(where); } }, 'I have written it down')));
+        el('p', { class: 'locked-hint' }, 'Keep it somewhere safe, like your password app. You don’t need it to come back in this browser. It is for ' +
+          'later: a new device, or after clearing this browser. It is shown only now.'),
+        el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); guestPage(where); } }, 'I have saved it'), ' ', copyButton('Copy the code', code)));
       return false;
-    });
+    }, 'Join');
   }
 
   /** Someone with no sign-in of their own, only rooms: their rooms, and nothing else of this Loyd. */
   function guestPage(where) {
     const box = el('section', { class: 'locked-guest' }, el('h2', {}, 'Your rooms'));
     const list = el('div');
-    box.append(list);
+    box.append(list, el('p', { class: 'locked-hint' }, 'To come back, open this page again in this browser: ' + location.host + '. A bookmark helps.'));
     where.replaceChildren(box);
     mount(list);
   }
@@ -1069,7 +1236,7 @@
       el('p', { class: 'locked-code' }, code),
       el('p', { class: 'locked-hint' }, 'Write it down somewhere safe. It is the only way to open your rooms on another device: ' +
         'the Loyd app on your phone asks for it, and so does another browser. It isn’t kept anywhere.'),
-      el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); if (done) done(); else mount(where); } }, 'I have written it down')));
+      el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => { d.close(); d.remove(); if (done) done(); else mount(where); } }, 'I have written it down'), ' ', copyButton('Copy the code', code)));
   }
 
   function setup(where, done = null) {
@@ -1098,6 +1265,17 @@
     code.focus();
   }
 
+  /** Private (only you are in it) or shared (others read it): the same words, colour and texture as
+   *  the strip on a project in the window (app.js levelFor). An older Loyd doesn't say how many people. */
+  function level(b, names = null) {
+    const n = b.people;
+    if (!(n > 0) && b.mine !== false) return null;
+    if (n === 1) return { kind: 'own', label: 'Private room', short: 'Private', words: 'Only you are in it' };
+    const who = names && names.length && names.length <= 3 ? 'You' + (names.length === 1 ? ' and ' + names[0] : ', ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1])
+      : n > 1 ? (n === 2 ? 'You and 1 other person' : 'You and ' + (n - 1) + ' other people') : 'Other people read what you write here';
+    return { kind: 'shared', label: 'Shared room', short: n > 1 ? 'Shared · ' + n + ' people' : 'Shared', words: who };
+  }
+
   let shown = null;
   /** One room: in a wide dialog, or drawn into `into` (a project's Talk tab), which then has no Close. */
   async function openRoom(board, name, into = null) {
@@ -1117,26 +1295,59 @@
     }
     if (into && !into.isConnected) return;                  // the tab was left while it opened
     const r = arrange(items);
-    let replyTo = null;
-    const when = it => (it.at || '').slice(0, 10);
+    let replyTo = null, editing = null;
+    const when = it => whenSaid(it.at) + (it.edited ? ' · edited' : '');
     const err = el('p', { class: 'err', role: 'alert' });
     const act = fn => async (...args) => { err.textContent = ''; try { await fn(...args); } catch (e) { err.textContent = e.message; } };
     const reload = () => openRoom(board, name, into);
     const mine = it => it.author === L.dev.user || L.room(board).card.owner === L.dev.user;
     const owner = L.room(board).card.owner === L.dev.user;
+    const card = L.room(board).card;
+    const strip = el('p', { role: 'status' });
+    const drawStrip = lv => {
+      strip.hidden = !lv || !!into;                          // a project's Talk tab has the page's own strip
+      strip.className = 'level ' + (lv ? lv.kind : '');
+      strip.replaceChildren(...(lv ? [el('b', {}, lv.label), el('span', {}, lv.words)] : []));
+    };
+    // Who is in it now, by name when there are only a few. Asked again while the room is open: "only you"
+    // must not stay up once somebody has come in.
+    const whoIsIn = async () => {
+      const all = (await L.api('GET', 'boards/' + board + '/members')).members;
+      drawStrip(level({ people: all.length, mine: owner }, all.filter(m => m.id !== L.dev.user).map(m => L.people.has(m.id) ? L.name(m.id) : m.name)));
+      if (globalThis.roomPeople) globalThis.roomPeople(board, all.length);
+    };
+    drawStrip(level({ people: card.people, mine: owner }));
+    try { await whoIsIn(); } catch { /* the count is enough */ }
     const head = el('header', { class: 'locked-head' }, el('h2', {}, name),
       owner ? el('button', { type: 'button', onclick: act(() => invitesDialog(board, name)) }, 'Invite') : null,
       el('button', { type: 'button', onclick: act(reload) }, 'Refresh'), closer());
-    const links = r.pins.length ? el('section', { class: 'locked-pins' }, r.pins.map(p => pinButton(p))) : null;
-    const talk = el('section', { class: 'locked-talk' }, r.talk.map(it => el('article', { class: r.depth.get(it.id) ? 'reply' : null },
+    const links = el('section', { class: 'locked-pins' });
+    const talk = el('section', { class: 'locked-talk' });
+    const empty = () => el('p', { class: 'locked-hint' }, owner ? 'Nothing here yet. Write the first message, or press Invite to bring someone in.' : 'Nothing here yet. Say hello.');
+    const fillIn = () => {
+      links.hidden = !r.pins.length;
+      links.replaceChildren(...r.pins.map(p => pinButton(p)));
+      talk.replaceChildren(...(r.talk.length ? r.talk.map(it => el('article', { class: r.depth.get(it.id) ? 'reply' : null },
       el('div', { class: 'who' }, el('strong', {}, L.name(it.author)), ' · ' + when(it)),
       el('div', { class: it.unreadable ? 'said faint' : 'said' }, words(it)),
       el('div', { class: 'acts' },
+        !it.unreadable && (it.kind === 'file' || it.url) ? el('button', { type: 'button', onclick: act(() => inspect(board, it, reload)) }, 'Inspect') : null,
         it.kind === 'file' ? el('button', { type: 'button', onclick: act(() => download(it)) }, 'Download (' + sizeOf(it.file.size) + ')') : null,
-        it.unreadable ? null : el('button', { type: 'button', onclick: () => { replyTo = it; replying.textContent = 'Replying to ' + L.name(it.author) + ': ' + it.text.slice(0, 60); box.focus(); } }, 'Reply'),
-        mine(it) ? el('button', { type: 'button', onclick: act(async () => { if (confirm('Delete this note for everyone?')) { await L.remove(board, it); reload(); } }) }, 'Delete') : null))));
+        it.unreadable ? null : el('button', { type: 'button', onclick: () => { editing = null; replyTo = it; sendButton.textContent = 'Send'; replying.replaceChildren('Replying to ' + L.name(it.author) + ': ' + it.text.slice(0, 60)); box.focus(); } }, 'Reply'),
+        !it.unreadable && it.kind === 'talk' && it.author === L.dev.user ? el('button', { type: 'button', onclick: () => {
+          editing = it; replyTo = null; box.value = it.text; sendButton.textContent = 'Save';
+          replying.replaceChildren('Editing your note. ', el('button', { type: 'button', onclick: () => { editing = null; box.value = ''; sendButton.textContent = 'Send'; replying.replaceChildren(); } }, "Don't edit"));
+          box.focus();
+        } }, 'Edit') : null,
+        mine(it) ? el('button', { type: 'button', onclick: act(async () => { if (confirm('Delete this note for everyone?')) { await L.remove(board, it); reload(); } }) }, 'Delete') : null))) : [empty()]));
+    };
+    fillIn();
     const replying = el('p', { class: 'locked-hint' });
-    const box = el('textarea', { rows: 3, placeholder: 'Write a message or paste a link' });
+    const sendButton = el('button', { class: 'go' }, 'Send');
+    const typing = !matchMedia('(pointer: coarse)').matches;      // a real keyboard: Enter sends, as in the Terminal
+    const box = el('textarea', { rows: 3, placeholder: 'Write a message or paste a link', 'aria-label': 'Write a message', onkeydown: e => {
+      if (typing && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    } });
     const file = el('input', { type: 'file', hidden: true, onchange: act(async () => {
       const f = file.files[0];
       if (!f) return;
@@ -1147,17 +1358,114 @@
     }) });
     let canWrite = true;
     try { L.writable(board); } catch (e) { canWrite = false; err.textContent = e.message; }
+    let sending = false;
     const send = act(async () => {
       const text = box.value.trim();
-      if (!text) return;
-      await L.write(board, text, replyTo && replyTo.id);
-      reload();
+      if (!text || sending) return;
+      sending = true;                       // Enter twice is one message
+      try {
+        if (editing) { if (text !== editing.text.trim()) await L.edit(board, editing, text); } else await L.write(board, text, replyTo && replyTo.id);
+      } finally { sending = false; }
+      await reload();
+      const next = d.querySelector('.locked-write textarea');
+      if (next && typing) next.focus();
     });
     const terms = el('section', {});            // terminals shown in this room (gui/live.js)
     if (globalThis.roomTerminals) globalThis.roomTerminals(terms, board, owner);
-    d.replaceChildren(...[head, links, terms, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, el('button', { class: 'go' }, 'Send'), ' ',
+    d.replaceChildren(...[head, strip, links, terms, talk, canWrite ? el('form', { class: 'locked-write', onsubmit: e => { e.preventDefault(); send(); } }, replying, box, el('p', {}, sendButton, ' ',
       el('button', { type: 'button', onclick: () => file.click() }, 'Add a file'), file)) : null, err].filter(Boolean));
     talk.scrollTop = talk.scrollHeight;
+
+    // New notes show by themselves while the room is on the page; what is being typed stays as it is.
+    const joined = el('p', { class: 'locked-good', role: 'status' });
+    talk.after(joined);
+    const watch = async () => {
+      let met = L.came.length, away = 0, looks = 0;
+      while (head.isConnected) {
+        await pause(3000);
+        if (!head.isConnected || !L.dev) return;
+        const news = L.came.slice(met).filter(x => x.board === board).map(x => x.name);
+        met = L.came.length;
+        if (news.length) joined.textContent = news.join(' and ') + (news.length > 1 ? ' are in.' : ' is in.');
+        if (news.length) whoIsIn().catch(() => {});
+        if (document.hidden || sending) continue;
+        try {
+          const anyNew = await L.pull(board);
+          if (anyNew || ++looks % 5 === 0) await whoIsIn();
+          if (anyNew) {
+            await L.keysFor(board);
+            const fresh = await L.items(board);
+            if (fresh.some(it => it.author !== L.dev.user && !L.people.has(it.author))) await L.loadPeople();
+            Object.assign(r, arrange(fresh));
+            const atEnd = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 60, was = talk.scrollTop;
+            fillIn();
+            talk.scrollTop = atEnd ? talk.scrollHeight : was;
+          }
+          if (away > 2) err.textContent = '';
+          away = 0;
+        } catch (e) {
+          if (e.status === 401 || e.status === 403 || e.status === 404) { err.textContent = e.message; return; }
+          if (++away === 3) err.textContent = 'Can’t reach this Loyd right now. Still trying…';
+        }
+      }
+    };
+    watch();
+
+    const help = el('section', { class: 'locked-help' });      // Allow help: under the talk, above the message box
+    talk.after(help);
+    roomHelp(help, board, r, reload, canWrite);
+  }
+
+  const HELP_NOTES = 12000;       // as roomhelp.MAX_NOTES
+
+  /** What of a room goes to Loyd with a question: its links, then as many of its newest notes as fit, oldest first. */
+  function notesFor(r, most = HELP_NOTES) {
+    const links = r.pins.map(p => 'Link: ' + [p.title, p.url || p.value].filter(Boolean).join(' ')).join('\n').slice(0, most / 4);
+    const who = it => it.author === L.dev.user ? (L.dev.name || 'Me') : L.name(it.author);    // "You" would be Loyd
+    const talk = r.talk.filter(it => !it.unreadable).map(it => who(it) + ' (' + (it.at || '').slice(0, 10) + '): ' +
+      (it.kind === 'file' ? '[a file: ' + (it.title || 'no name') + '] ' : '') + (it.text || '').slice(0, most / 2));
+    let size = links.length, from = talk.length;
+    while (from > 0 && size + talk[from - 1].length + 1 <= most) { from--; size += talk[from].length + 1; }
+    return [links, ...talk.slice(from)].filter(Boolean).join('\n');
+  }
+
+  /** The room's Allow help switch (its maker only) and, with it on, a box to ask Loyd about the room. */
+  async function roomHelp(where, board, r, reload, canWrite) {
+    let st;
+    try { st = await L.helpState(board); } catch { return; }             // a Loyd from before Allow help
+    if (!where.isConnected) return;
+    const err = el('p', { class: 'err', role: 'alert' });
+    const draw = () => {
+      const tick = st.mine && !st.off_here ? el('label', { class: 'locked-help-switch' },
+        el('input', { type: 'checkbox', checked: st.on, onchange: async e => {
+          err.textContent = '';
+          try { st = await L.setHelp(board, e.target.checked); } catch (x) { err.textContent = x.message; }
+          draw();
+        } }), ' Allow help: people in this room can ask Loyd about it') : null;
+      const said = el('div', { class: 'locked-help-said' });
+      const q = el('input', { type: 'text', maxlength: 2000, placeholder: 'Ask Loyd about this room', 'aria-label': 'Ask Loyd about this room' });
+      const go = el('button', { class: 'go' }, 'Ask Loyd');
+      const ask = async e => {
+        e.preventDefault();
+        const question = q.value.trim();
+        if (!question) return;
+        err.textContent = ''; go.disabled = true;
+        said.replaceChildren(el('p', { class: 'locked-hint' }, 'Loyd is reading the room…'));
+        try {
+          const a = await L.askHelp(board, question, notesFor(r));
+          said.replaceChildren(el('div', { class: 'who' }, el('strong', {}, a.by), ' · only you see this'), el('div', { class: 'said' }, a.answer),
+            canWrite ? el('p', {}, el('button', { type: 'button', onclick: async () => {
+              try { await L.write(board, 'Loyd, asked “' + question + '”:\n' + a.answer); reload(); } catch (x) { err.textContent = x.message; }
+            } }, 'Put it in the room')) : null);
+          q.value = '';
+        } catch (x) { said.replaceChildren(); err.textContent = x.message; }
+        go.disabled = false;
+      };
+      where.replaceChildren(...[tick, st.on ? el('form', { class: 'locked-help-ask', onsubmit: ask }, q, go) : null,
+        st.on ? el('p', { class: 'locked-hint locked-help-note' }, 'Asking sends this room’s notes, opened, to the Loyd that holds it. ' +
+          'He answers from them alone, with no tools, and keeps nothing.') : null, st.on ? said : null, err].filter(Boolean));
+    };
+    draw();
   }
 
   function words(it) {
@@ -1177,6 +1485,95 @@
       title: p.value }, what + p.title, el('small', {}, ' ' + p.value));
   }
 
+  /** Inspect: a link or a file looked at here, before it is opened or saved. Nothing leaves until a button is pressed. */
+  async function inspect(board, it, reload) {
+    const err = el('p', { class: 'err', role: 'alert' });
+    const d = el('dialog', { class: 'locked-dialog locked-inspect', onclose: () => d.remove() });
+    const close = el('button', { type: 'button', onclick: () => d.close() }, 'Close');
+    const from = L.name(it.author) + ' · ' + (it.at || '').slice(0, 10) + (it.edited ? ' · edited' : '');
+    const body = [];
+    let forLoyd = null;                                    // what Ask Loyd would send
+    if (it.kind !== 'file') {
+      const { clean, tags } = cleanLink(it.url);
+      let site = it.url, secure = false;
+      try { const u = new URL(it.url); site = u.hostname.replace(/^(www|m)\./, ''); secure = u.protocol === 'https:'; } catch { /* shown as written */ }
+      const go = href => ({ class: 'go', href, target: '_blank', rel: 'noopener noreferrer' });
+      body.push(el('h3', {}, site), el('p', { class: 'locked-address' }, it.url),
+        el('p', { class: 'locked-hint' }, (secure ? 'Secure link' : 'Not a secure link') + ' · ' + from),
+        tags.length ? el('p', { class: 'locked-warn' }, 'It carries ' + (tags.length > 1 ? 'tags' : 'a tag') + ' (' + tags.join(', ') +
+          ') that only ' + (tags.length > 1 ? 'tell' : 'tells') + ' the site who shared it. You can open it without.') : null,
+        el('p', {}, el('a', go(clean), tags.length ? 'Open without the tag' : 'Open'), ' ',
+          tags.length ? el('a', { href: it.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open as it was shared') : null, ' ',
+          el('button', { type: 'button', onclick: () => navigator.clipboard.writeText(clean).catch(() => { err.textContent = 'Copying is not allowed here.'; }) }, 'Copy link')));
+      forLoyd = async () => ({ link: it.url });
+    } else {
+      d.append(el('p', { class: 'locked-hint' }, 'Opening it here…'));
+      document.body.append(d);
+      d.showModal();
+      let bytes;
+      try { bytes = await L.getFile(it); } catch (e) { d.replaceChildren(el('p', { class: 'err' }, e.message), close); return; }
+      const is = sniff(bytes);
+      const facts = el('p', { class: 'locked-hint' }, is.what + ' · ' + sizeOf(bytes.length) + ' · ' + from);
+      body.push(el('h3', {}, it.title || 'file'), facts, el('p', { class: 'locked-good' }, 'Checked: exactly what was sent.'));
+      let img = null;
+      if (is.kind === 'picture' && bytes.length <= 12 * 1024 * 1024) {
+        img = el('img', { class: 'locked-see', alt: 'The picture ' + (it.title || ''), src: 'data:' + is.mime + ';base64,' + b64(bytes) });
+        img.addEventListener('load', () => { facts.textContent = is.what + ' · ' + img.naturalWidth + ' by ' + img.naturalHeight + ' · ' + sizeOf(bytes.length) + ' · ' + from; });
+        body.push(img);
+      } else if (is.kind === 'picture') body.push(el('p', { class: 'locked-hint' }, 'This picture is too big to show here. Download it to open it.'));
+      else if (is.kind === 'text') {
+        const all = dec.decode(bytes.subarray(0, 60000));
+        body.push(el('pre', { class: 'locked-read' }, all.slice(0, 20000)));
+        if (all.length > 20000 || bytes.length > 60000) body.push(el('p', { class: 'locked-hint' }, 'That is the start of it. Download the file to read the rest.'));
+      } else body.push(el('p', { class: 'locked-hint' }, "This kind of file can't be shown here. Download it to open it with another app."));
+      body.push(el('p', {}, el('button', { type: 'button', class: 'go', onclick: () => download(it).catch(e => { err.textContent = e.message; }) }, 'Download')));
+      forLoyd = async () => {
+        const out = { name: it.title || 'file', size: bytes.length };
+        if (img && img.naturalWidth) {
+          let data = '';
+          for (let side = 1024; side >= 256 && (!data || data.length > 200000); side /= 2) {
+            const by = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+            const c = el('canvas', { width: Math.max(1, Math.round(img.naturalWidth * by)), height: Math.max(1, Math.round(img.naturalHeight * by)) });
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            for (const q of [0.8, 0.6, 0.4]) { data = c.toDataURL('image/jpeg', q).split(',')[1]; if (data.length <= 200000) break; }
+          }
+          return { ...out, small: true, of: { width: img.naturalWidth, height: img.naturalHeight, what: is.what }, data };
+        }
+        return { ...out, data: b64(bytes.subarray(0, is.kind === 'text' ? 150000 : 4096)) };
+      };
+    }
+    // Loyd looks too, when asked. Only someone signed in to this Loyd can ask: a guest has no Loyd here.
+    if (!L.dev.guest) {
+      const what = it.kind === 'file' ? 'file' : 'link';
+      const answer = el('div', {});
+      const ask = el('button', { type: 'button', onclick: async () => {
+        err.textContent = '';
+        ask.disabled = true; ask.textContent = 'Loyd is looking…';
+        try {
+          const got = await L.askLoyd(await forLoyd());
+          const says = String(got.says || '').trim();
+          let canPost = true;
+          try { L.writable(board); } catch { canPost = false; }
+          answer.replaceChildren(el('section', { class: 'locked-says' },
+            el('strong', {}, got.by ? 'Loyd says' : 'What it says about itself'), el('p', {}, says),
+            got.note || got.by ? el('p', { class: 'locked-hint' }, got.note || got.by) : null,
+            canPost && says ? el('button', { type: 'button', onclick: async e => {
+              e.target.disabled = true;
+              try {
+                await L.post(board, { v: 1, text: (got.by ? 'Loyd looked at this: ' : 'Inspected: ') + says, url: '', title: '', reply_to: it.id, at: new Date().toISOString() });
+                d.close(); reload();
+              } catch (x) { err.textContent = x.message; e.target.disabled = false; }
+            } }, 'Post it in the room') : null));
+        } catch (e) { err.textContent = e.message; }
+        ask.disabled = false; ask.textContent = 'Ask Loyd again';
+      } }, 'Ask Loyd to look');
+      body.push(el('h3', {}, 'Loyd'), el('p', { class: 'locked-hint' }, 'Ask Loyd sends this one ' + what +
+        ' to this Loyd so it can look. Nothing else leaves the room, and Loyd keeps no copy.'), el('p', {}, ask), answer);
+    }
+    d.replaceChildren(el('h2', {}, 'Inspect'), ...body.filter(Boolean), err, el('p', {}, close));
+    if (!d.isConnected) { document.body.append(d); d.showModal(); }
+  }
+
   async function download(it) {
     const bytes = await L.getFile(it);
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
@@ -1184,6 +1581,8 @@
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
+
+  if (typeof document !== 'undefined') setInterval(() => L.letIn(), 4000);
 
   L.mount = mount;
   L.joinHere = joinHere;
@@ -1202,7 +1601,7 @@
     openRoom(b.id, b.name, into);
     return true;
   });
-  L._test = { inviteText, hpkeSeal, base32, inviteProof, inviteAuth, hpkeOpen, open, seal, verify, hkdf, unbase32, fingerprint, encMatches, privateKey, arrange, fill, b64, unb64, utf8, join };
+  L._test = { cleanLink, sniff, inviteText, hpkeSeal, base32, inviteProof, inviteAuth, hpkeOpen, open, seal, verify, hkdf, unbase32, fingerprint, encMatches, privateKey, arrange, fill, b64, unb64, utf8, join };
   globalThis.locked = L;
   if (typeof module !== 'undefined') module.exports = L;
 })();

@@ -1,10 +1,11 @@
 /* Loyd window: one terminal, three panes. Colours come from the icon (violet, pink,
    blue); the pink logo stays put and glows while Loyd works, as in the terminal menu.
    Themes (theme.js picks one) only change the colours below. Whatever a theme makes them,
-   --pink is the main accent and --blue the second one (links, code, focus). */
+   --pink is the main accent and --blue the second one (links, code, focus). --read and --read2
+   are the two shades Loyd's answers alternate between: softer than --text, 7:1 or better on --bg. */
 :root, [data-theme] {
   --bg: #120c1f; --pane: #17102a; --raise: #221838; --line: #3a2b5c;
-  --text: #ece6f7; --soft: #b0a3cb; --faint: #8a7ca8; --out: #d5cce8;
+  --text: #ece6f7; --soft: #b0a3cb; --faint: #8a7ca8; --out: #d5cce8; --read: #cdc4e6; --read2: #e8c8d8;
   --pink: #ff5fa8; --blue: #5fd4ff; --mint: #7ee0a1; --amber: #ffc46b; --red: #ff7a7a;
   --on-pink: #22061a; --pink-hover: #ff7fba; --glow-from: #d7005f; --glow-to: #ffafd7; --shade: rgb(8 4 16 / .7);
   --mono: ui-monospace, "JetBrains Mono", "Ubuntu Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
@@ -12,28 +13,28 @@
 }
 [data-theme="teal"] {
   --bg: #050908; --pane: #0b1312; --raise: #13201e; --line: #23403b;
-  --text: #e2f3f0; --soft: #9cc3bc; --faint: #76a098; --out: #cbe3df;
+  --text: #e2f3f0; --soft: #9cc3bc; --faint: #76a098; --out: #cbe3df; --read: #b8d8d2; --read2: #dcd2b4;
   --pink: #2dd4bf; --blue: #8ab4ff; --mint: #b4e66b; --amber: #ffc46b; --red: #ff7a7a;
   --on-pink: #03201c; --pink-hover: #5eead4; --glow-from: #0d9488; --glow-to: #99f6e4; --shade: rgb(0 4 4 / .75);
   color-scheme: dark;
 }
 [data-theme="lilac"] {
   --bg: #fbf8ff; --pane: #f3edfb; --raise: #e8dff6; --line: #d3c6e8;
-  --text: #22173a; --soft: #504273; --faint: #6a5d8a; --out: #2f2448;
+  --text: #22173a; --soft: #504273; --faint: #6a5d8a; --out: #2f2448; --read: #35244f; --read2: #1f3358;
   --pink: #c2185b; --blue: #0b63a0; --mint: #146b40; --amber: #8a5300; --red: #c0262d;
   --on-pink: #ffffff; --pink-hover: #a3134d; --glow-from: #c2185b; --glow-to: #ff6fb0; --shade: rgb(40 24 64 / .35);
   color-scheme: light;
 }
 [data-theme="seaglass"] {
   --bg: #f4fbf9; --pane: #e9f5f2; --raise: #d9eee9; --line: #b9d8d2;
-  --text: #0e2522; --soft: #36605a; --faint: #486d67; --out: #1b3531;
+  --text: #0e2522; --soft: #36605a; --faint: #486d67; --out: #1b3531; --read: #1c3a35; --read2: #21304f;
   --pink: #0f766e; --blue: #1f5bbf; --mint: #326c10; --amber: #8a5300; --red: #b42318;
   --on-pink: #ffffff; --pink-hover: #115e59; --glow-from: #0f766e; --glow-to: #2dd4bf; --shade: rgb(8 40 36 / .35);
   color-scheme: light;
 }
 [data-theme="paper"] {
   --bg: #faf6ee; --pane: #f2ebdf; --raise: #e7dece; --line: #d4c8b2;
-  --text: #2a241c; --soft: #584e42; --faint: #685d50; --out: #3a3228;
+  --text: #2a241c; --soft: #584e42; --faint: #685d50; --out: #3a3228; --read: #3b2f23; --read2: #24324e;
   --pink: #9b2c63; --blue: #2b5aa0; --mint: #316a22; --amber: #8a5300; --red: #b3261e;
   --on-pink: #ffffff; --pink-hover: #7f2251; --glow-from: #9b2c63; --glow-to: #d9669c; --shade: rgb(42 36 28 / .35);
   color-scheme: light;
@@ -57,14 +58,25 @@ input, textarea { background: var(--bg); border: 1px solid var(--line); border-r
 .hint { color: var(--faint); font-size: 12.5px; }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
-.logo { color: var(--pink); font: 700 12px/1.15 var(--mono); white-space: pre; user-select: none; }
+.logo { color: var(--pink); user-select: none; line-height: 0; }
+.logo svg { width: 150px; height: auto; overflow: visible; }
+.logo .stroke { fill: none; stroke: currentColor; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.logo .o { stroke: var(--blue); }
+.logo .eye { fill: var(--text); transform-box: fill-box; transform-origin: center; }
+/* the intro: l, o, y and d write themselves one after another, then the eye pops open */
+.logo.intro .stroke { stroke-dasharray: 1; animation: write .34s ease-out both; }
+.logo.intro .k2 { animation-delay: .12s; } .logo.intro .k3 { animation-delay: .24s; } .logo.intro .k4 { animation-delay: .36s; }
+.logo.intro .eye { animation: pop .42s .62s cubic-bezier(.3, 1.8, .5, 1) both; }
+@keyframes write { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .logo.intro .stroke, .logo.intro .eye { animation: none; } }
 .busy .logo, .busy #phonebar strong { animation: glow 1.4s steps(7) infinite alternate; }
 @keyframes glow { from { color: var(--glow-from); } to { color: var(--glow-to); } }
 @media (prefers-reduced-motion: reduce) { .busy .logo, .busy #phonebar strong { animation: none; color: var(--glow-to); } }
 
 /* sign in */
 #signin { height: 100%; display: grid; place-content: center; gap: 24px; padding: 20px; }
-#signin .logo { font-size: 16px; }
+#signin .logo svg { width: 230px; }
 #signin-form { display: grid; gap: 10px; width: min(340px, 86vw); }
 #code { font-size: 20px; padding: 10px 12px; }
 #signin-form .go { padding: 10px; }
@@ -121,7 +133,11 @@ input, textarea { background: var(--bg); border: 1px solid var(--line); border-r
 .row.help .gap { height: 2px; } .row.help p { white-space: pre-wrap; margin-top: 4px; }
 @media (max-width: 760px) { .row.help .cmd { grid-template-columns: 1fr; } .row.help .cmd > .c-about { padding-left: 2ch; } }
 .row.bad { color: var(--red); }
-.row.ans { white-space: normal; border-left: 2px solid var(--pink); padding-left: 12px; }
+/* Loyd's answers: a little under full brightness, and every other paragraph a shade apart (--read,
+   then --read2 on a faint band), so a long answer reads as blocks. Bold keeps the full --text. */
+.row.ans { white-space: normal; border-left: 2px solid var(--pink); padding-left: 12px; color: var(--read); }
+.row.ans > .alt { color: var(--read2); background: var(--pane); border-radius: 4px; margin-inline: -8px; padding: 5px 8px; }
+.row.ans b { color: var(--text); }
 .row.ans p, .row.ans ul { margin-bottom: 8px; white-space: pre-wrap; } .row.ans > :last-child { margin-bottom: 0; }
 .row.ans ul { padding-left: 2ch; }
 .row pre { background: var(--pane); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; overflow-x: auto; margin-bottom: 8px; font: inherit; white-space: pre; }
@@ -204,7 +220,7 @@ body.ideas-page #board { position: fixed; inset: 0; margin: 0; width: 100vw; hei
 
 @media (max-width: 1100px) and (min-width: 761px) {
   #app { grid-template-columns: 230px minmax(0, 1fr) 270px; }
-  #side > .logo { font-size: 10.5px; }
+  #side > .logo svg { width: 120px; }
 }
 @media (max-width: 760px) {
   #app { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
@@ -462,9 +478,51 @@ body.notes-page #notes { position: fixed; inset: 0; margin: 0; width: 100vw; hei
 .room-terms ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .room-terms li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .room-terms select { max-width: 14em; }
+.room-term-state { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; margin: 8px 0; }
+.room-term-state p { margin: 2px 0; } .room-term-state .quick { margin-top: 6px; }
 .liveterm.watching { height: min(52vh, 460px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
 /* editing a file on your computer (gui/code.js editBody) */
 .editing { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
 .src-edit { width: 100%; min-height: 48vh; resize: vertical; box-sizing: border-box; padding: 8px 10px; background: var(--bg); color: var(--text);
   border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre; tab-size: 4; overflow: auto; }
 .src-edit:focus { outline: 2px solid var(--pink); outline-offset: -1px; }
+/* The Loyd app's page for one terminal in a room (roomterm.html): the terminal is the whole page. */
+body.roomterm { overflow: hidden; }
+#roomterm { height: 100dvh; display: flex; flex-direction: column; }
+#roomterm .liveterm.watching { flex: 1; height: auto; min-height: 0; margin: 0; border: 0; border-radius: 0; }
+.roomterm-say { padding: 18px; color: var(--soft); }
+
+/* ── where you are: solo project, private room, shared room (app.js levelFor, locked.js level) ──
+   binsky 2027-01-02: "texture difference or slight color difference when in a private room vs shared
+   room vs solo project". Each kind has a colour AND a texture, so it reads without telling hues
+   apart: solo is plain, private is dotted, shared is striped; "far" (kept somewhere else) is grey.
+   The colours are the theme's own: three names for them, no new value in any theme block. */
+[data-theme], :root { --lv-solo: var(--mint); --lv-own: var(--pink); --lv-shared: var(--blue); }
+.level, .mark, .lv, .proj { --lv: var(--faint); }
+.solo { --lv: var(--lv-solo); } .own { --lv: var(--lv-own); } .shared { --lv: var(--lv-shared); }
+.level { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 8px 0 4px; padding: 7px 10px 7px 9px;
+  border-left: 5px solid var(--lv); border-radius: 4px; flex: none;
+  background-color: color-mix(in srgb, var(--lv) 15%, var(--bg)); box-shadow: inset 0 -1px color-mix(in srgb, var(--lv) 45%, var(--bg)); }
+#detail p.level, .locked-room p.level { white-space: normal; }
+.level.own { background-image: radial-gradient(color-mix(in srgb, var(--lv) 55%, transparent) 1.1px, transparent 1.5px); background-size: 9px 9px; }
+.level.shared { background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--lv) 34%, transparent) 0 2px, transparent 2px 9px); }
+.level b { color: var(--lv); background: var(--bg); border: 1px solid var(--lv); border-radius: 9px; padding: 0 9px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.level span { color: var(--text); background: color-mix(in srgb, var(--bg) 84%, transparent); border-radius: 5px; padding: 0 6px; font-size: 12.5px; }
+.level.far b { color: var(--soft); border-color: var(--faint); }
+.level.slim { margin: 0; border-radius: 0; padding: 3px 12px 3px 9px; }                /* above the terminal */
+.mark { width: 12px; height: 12px; flex: none; align-self: center; border-radius: 3px; border: 1.5px solid var(--lv); }
+.mark.own { background-image: radial-gradient(var(--lv) 1.1px, transparent 1.4px); background-size: 4px 4px; }
+.mark.shared { background-image: repeating-linear-gradient(135deg, var(--lv) 0 1.5px, transparent 1.5px 4px); }
+.proj.on.solo, .proj.on.own, .proj.on.shared { box-shadow: inset 3px 0 var(--lv); }
+.locked-list .mark { display: inline-block; margin-right: 8px; vertical-align: -1px; }
+.locked-list .lv { margin-left: 10px; color: var(--lv); border: 1px solid var(--lv); border-radius: 9px; padding: 0 8px; font-size: 11.5px; white-space: nowrap; }
+/* The same colour on what marks "here": the open tab, the room's tab, the phone's top bar, and a faint wash on the room. */
+[data-level="solo"] { --here: var(--lv-solo); } [data-level="own"] { --here: var(--lv-own); } [data-level="shared"] { --here: var(--lv-shared); }
+[data-level="solo"] .tab.sel, [data-level="own"] .tab.sel, [data-level="shared"] .tab.sel { box-shadow: inset 0 2px var(--here); }
+[data-level="solo"] .room-tabs button[aria-selected="true"], [data-level="own"] .room-tabs button[aria-selected="true"], [data-level="shared"] .room-tabs button[aria-selected="true"] { box-shadow: inset 0 -2px var(--here); }
+[data-level="solo"] #detail, [data-level="own"] #detail, [data-level="shared"] #detail { background-color: color-mix(in srgb, var(--here) 4%, var(--pane)); }
+@media (max-width: 760px) {
+  [data-level="solo"] #phonebar, [data-level="own"] #phonebar, [data-level="shared"] #phonebar { box-shadow: inset 0 -2px var(--here); }
+  .level { padding-top: 9px; padding-bottom: 9px; } .level.slim { padding-top: 5px; padding-bottom: 5px; }
+  .level b { font-size: 12px; } .level span { font-size: 13.5px; }
+}

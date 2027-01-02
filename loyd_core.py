@@ -21,12 +21,26 @@ import urllib.request
 import gpumode
 
 
-def build_system(acts="local", mode="readonly"):
+def build_system(acts="local", mode="readonly", asks="destructive"):
     """System prompt tailored to WHERE Loyd is acting (so it never guesses the host)
-    and what it's allowed to do (readonly vs operator)."""
+    and what it's allowed to do (readonly vs operator). asks: what the harness shows the
+    operator for a yes/no first, so he is told the truth about it: "destructive" commands
+    (the CLI), "all" commands and changes, or "none" (the window, with the limits off)."""
     loc = ("the local machine you are running on" if acts in ("local", "", None)
            else f"the remote host {acts} (reached over SSH)")
-    if mode == "operator":
+    if mode == "operator" and asks == "none":
+        cap = ("You are in OPERATOR mode and nobody is asked first: your shell tool runs real "
+               "commands (installs, git, builds, file edits, service restarts) the moment you call "
+               "it, and so do the write tools. A few catastrophic commands (disk wipe, system-root "
+               "delete, power-off) are always refused. Do what the user asked and no more; don't "
+               "clean up or refactor beyond the request.")
+    elif mode == "operator" and asks == "all":
+        cap = ("You are in OPERATOR mode on a machine that is not your own: your shell tool can run "
+               "real commands there, and every command and every change is shown to the person for "
+               "a yes or no before it runs. So call for exactly what is needed, one step at a time, "
+               "and prefer the tools that only look. A few catastrophic commands (disk wipe, "
+               "system-root delete, power-off) are always refused.")
+    elif mode == "operator":
         cap = ("You are in OPERATOR mode: your shell tool can run real commands — installs, "
                "git, builds, file edits, service restarts. Destructive commands are shown to "
                "the operator for a yes/no first; a few catastrophic ones (disk wipe, "
