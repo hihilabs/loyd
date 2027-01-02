@@ -408,3 +408,8 @@ pre.src.diff { display: block; padding: 8px 12px; margin-top: 6px; } #codeview .
 .room-terms li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .room-terms select { max-width: 14em; }
 .liveterm.watching { height: min(52vh, 460px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
+/* editing a file on your computer (gui/code.js editBody) */
+.editing { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.src-edit { width: 100%; min-height: 48vh; resize: vertical; box-sizing: border-box; padding: 8px 10px; background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre; tab-size: 4; overflow: auto; }
+.src-edit:focus { outline: 2px solid var(--pink); outline-offset: -1px; }

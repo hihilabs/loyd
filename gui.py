@@ -2295,6 +2295,17 @@ class Handler(BaseHTTPRequestHandler):
     def code_changes(self, q, ident):
         self._look(q, ident, codeview.changes, "changes")
 
+    def code_save(self, b, ident):
+        """Editing in the room: one text file on your computer, through the helper (it checks the rest)."""
+        self._operator(ident)
+        if tools.HOSTED:
+            raise Oops("A hosted copy has no computer of yours.", 403)
+        if b.get("on") != DESK:
+            raise Oops("Files are edited on your computer only (Your computer, in the Code tab).")
+        got = work_ask({"op": "save", "path": str(b.get("path") or ""), "text": b.get("text"), "was": b.get("was")}, 30)
+        audit.record(f"gui:{ident['user']}", "code_save", {"path": str(b.get("path") or ""), "on": DESK}, "ok", got.get("size", 0), 0, False)
+        self._send(got)
+
     def code_folder(self, q, ident):
         """Which machine and folder a project's code is in, if someone said."""
         self._operator(ident)
@@ -2912,7 +2923,7 @@ POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool"
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
          "/api/code/folder": Handler.code_folder_set, "/api/term/open": Handler.term_open, "/api/desk": Handler.desk_set,
-         "/api/term/show": Handler.term_show, "/api/term/sandbox": Handler.term_sandbox, "/api/term/write": Handler.term_write,
+         "/api/term/show": Handler.term_show, "/api/code/save": Handler.code_save, "/api/term/sandbox": Handler.term_sandbox, "/api/term/write": Handler.term_write,
          "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/work/tie": Handler.work_tie_set,
          "/api/work/start": Handler.work_start, "/api/work/stop": Handler.work_stop, "/api/work/keep": Handler.work_keep,
          "/api/work/drop": Handler.work_drop, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
