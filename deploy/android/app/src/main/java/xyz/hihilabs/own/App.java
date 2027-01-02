@@ -54,8 +54,7 @@ final class App {
 
     /** Whichever server holds this board; the first one when none does yet. */
     static Locked holding(Context context, String board) throws Exception {
-        for (Locked l : all(context)) if (l.holds(board)) return l;
-        return locked(context);
+        return Locked.holding(all(context), board);
     }
 
     /**

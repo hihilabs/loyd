@@ -205,6 +205,15 @@ final class Locked {
     boolean holds(String board) throws JSONException { return s.getJSONObject("boards").has(board); }
 
     /**
+     * Whichever of the phone's Loyds holds this room, else the first one. A room is read and written
+     * on its own Loyd: asking the first one for a room that lives on another says it is gone.
+     */
+    static Locked holding(List<Locked> all, String board) throws JSONException {
+        for (Locked l : all) if (l.holds(board)) return l;
+        return all.get(0);
+    }
+
+    /**
      * The same person on one more board server: this phone's keys, person id and who was checked, taken
      * from the phone's first server, so friends see one person everywhere and one recovery code opens all.
      * Refused when this account already holds someone else's keys.
