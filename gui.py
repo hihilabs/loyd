@@ -1676,8 +1676,9 @@ class WorkRun:
     all = {}
     lock = threading.Lock()
 
-    def __init__(self, user, place, pid, repo, ask):
+    def __init__(self, user, place, pid, repo, ask, engine="claude"):
         self.id, self.user, self.place, self.pid, self.repo, self.ask = secrets.token_urlsafe(9), user, place, pid, repo, ask
+        self.engine = "pi" if engine == "pi" else "claude"
         self.events, self.done, self.news, self.t0 = [], False, threading.Condition(), time.time()
         self.stop = threading.Event()
         with WorkRun.lock:
@@ -1695,7 +1696,7 @@ class WorkRun:
         actor, outcome = f"gui:{self.user}", "error"
         try:
             with work_socket(30) as s:
-                s.sendall(json.dumps({"op": "work", "repo": self.repo, "ask": self.ask}).encode() + b"\n")
+                s.sendall(json.dumps({"op": "work", "repo": self.repo, "ask": self.ask, "engine": self.engine}).encode() + b"\n")
                 s.settimeout(0.5)
                 buf = b""
                 while not self.stop.is_set():
@@ -2510,7 +2511,7 @@ class Handler(BaseHTTPRequestHandler):
         with WorkRun.lock:
             if any(not r.done for r in WorkRun.all.values()):
                 raise Oops("Claude is already on a job. Wait for it, or stop it.", 429)
-        run = WorkRun(ident["user"], place.id, pid, tie["repo"], ask)
+        run = WorkRun(ident["user"], place.id, pid, tie["repo"], ask, str(b.get("engine") or "claude"))
         self._send({"run": run.id})
 
     def _run(self, v, ident):
