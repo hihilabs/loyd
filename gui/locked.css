@@ -10,7 +10,7 @@ dialog.locked-room:not([open]) { display: none; }
 .locked-pin { border: 1px solid var(--pink); border-radius: 6px; padding: 8px 14px; color: var(--text); text-decoration: none; font-weight: 700; }
 .locked-pin:hover { background: var(--raise); }
 .locked-pin small { color: var(--faint); font-weight: 400; }
-.locked-talk { flex: 1; overflow-y: auto; display: grid; align-content: start; gap: 12px; padding-right: 6px; }
+.locked-talk { flex: 1; min-height: 220px; overflow-y: auto; display: grid; align-content: start; gap: 12px; padding-right: 6px; }
 .locked-talk article.reply { margin-left: 28px; border-left: 2px solid var(--line); padding-left: 10px; }
 .locked-talk .who { color: var(--faint); font-size: 13px; }
 .locked-talk .who strong { color: var(--pink); }
