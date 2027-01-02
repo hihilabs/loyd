@@ -7,6 +7,7 @@ import os
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import time
 
 import pytest
 
@@ -952,7 +953,11 @@ def test_export_downloads_a_whole_checked_copy(owner, tmp_path):
     got.write_bytes(data)
     found = brainfile.check(str(got))
     assert found["ok"] and found["counts"]["projects"] >= 1, found
-    assert [n for n in os.listdir(tmp_path) if n.startswith("loyd-export-")] == []      # temp copy gone
+    # Temp copy gone. The server removes it just after the last byte, so a busy machine may need a moment.
+    until = time.time() + 5
+    while (left := [n for n in os.listdir(tmp_path) if n.startswith("loyd-export-")]) and time.time() < until:
+        time.sleep(0.02)
+    assert left == []
 
 
 def test_restore_a_backup_from_the_window_and_go_back(owner, tmp_path):
