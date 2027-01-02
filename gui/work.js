@@ -6,7 +6,7 @@
 'use strict';
 
 const WORK_STATE = { working: 'Working', done: 'Done, waiting for you', failed: 'Stopped or failed', kept: 'Kept', dropped: 'Thrown away' };
-const STEP = { Read: 'Reading', Glob: 'Looking for', Grep: 'Searching for', Edit: 'Editing', Write: 'Writing' };
+const STEP = { Read: 'Reading', Glob: 'Looking for', Find: 'Looking for', Ls: 'Listing', Grep: 'Searching for', Edit: 'Editing', Write: 'Writing' };
 
 async function drawClaude(s, box) {
   if (!me.work || !me.operator || me.hosted) return box.replaceChildren();
@@ -23,14 +23,17 @@ async function drawClaude(s, box) {
     el('button', { type: 'button', class: 'linkish', onclick: async () => box.replaceChildren(head, await pickRepo(s, box, t.repo)) }, 'Change'));
   if (t.never) return box.replaceChildren(head, where, el('p', { class: 'stop' }, 'This is hihilabs\u2019 own code. It is changed only from an editor session, never from the app, so Claude won\u2019t take jobs here.'));
   const running = r.running && r.running[0];
-  box.replaceChildren(head, where, running ? watchRun(s, box, running.run, running.ask) : askBox(s, box),
+  let engines = [];
+  if (!running) { try { engines = (await api('work/repos')).engines || []; } catch { /* Claude only */ } }
+  if (!box.isConnected) return;
+  box.replaceChildren(head, where, running ? watchRun(s, box, running.run, running.ask) : askBox(s, box, engines),
     ...r.jobs.filter(j => j.state !== 'working' || !running).map(j => jobCard(s, box, j)));
 }
 
 async function pickRepo(s, box, now = '') {
   let r;
   try { r = await api('work/repos'); } catch (x) { return el('p', { class: 'err' }, x.message); }
-  if (!r.claude) return el('p', { class: 'meta' }, 'Claude Code isn\u2019t installed on this computer, so it can\u2019t take jobs here.');
+  if (!r.claude && !(r.engines || []).some(e => !e.off)) return el('p', { class: 'meta' }, 'Neither Claude Code nor Pi is set up on this computer, so nobody can take jobs here.');
   if (!r.repos.length) return el('p', { class: 'meta' }, `No git repositories in your code folders (${r.roots.join(', ') || 'none yet'}). Put the project's code in one of them, or set HIHI_WORK_DIRS.`);
   const pick = el('select', { 'aria-label': 'Repository' }, ...r.repos.map(x => el('option', { value: x.path, selected: x.path === now }, x.name + (x.never ? ' (hihilabs, looks only)' : '') + '  ' + x.path)));
   const err = el('p', { class: 'err' });
@@ -40,17 +43,22 @@ async function pickRepo(s, box, now = '') {
     } }, 'Use it'), err);
 }
 
-function askBox(s, box) {
+// Who takes the job: Claude Code, or Pi when it is set up on a local model or a plan (loyd-work).
+function askBox(s, box, engines = []) {
   const text = el('textarea', { rows: 3, placeholder: 'What should Claude do? For example: add a dark mode toggle to the settings page', 'aria-label': 'A job for Claude' });
   const err = el('p', { class: 'err' });
+  const usable = engines.filter(e => !e.off);
+  const pick = usable.length > 1 ? el('select', { 'aria-label': 'Who does it', onchange: () => { go.textContent = `Give it to ${pick.selectedOptions[0].dataset.name}`; } },
+    ...usable.map(e => el('option', { value: e.id, 'data-name': e.name, title: e.plan }, `${e.name} (${e.plan})`))) : null;
+  const off = engines.filter(e => e.off).map(e => el('p', { class: 'meta' }, `${e.name} is here but not set up: ${e.off}`));
   const go = el('button', { type: 'button', class: 'go', onclick: async () => {
     const ask = text.value.trim();
     if (!ask) return text.focus();
     go.disabled = true;
-    try { await api('work/start', { place: s.place, id: s.project, ask }); drawClaude(s, box); }
+    try { await api('work/start', { place: s.place, id: s.project, ask, engine: pick ? pick.value : 'claude' }); drawClaude(s, box); }
     catch (x) { err.textContent = x.message; go.disabled = false; }
   } }, 'Give it to Claude');
-  return el('div', { class: 'claude-ask' }, text, el('div', { class: 'quick' }, go,
+  return el('div', { class: 'claude-ask' }, text, ...off, el('div', { class: 'quick' }, pick, go,
     el('span', { class: 'meta' }, 'It reads and edits files on a copy. It can\u2019t run commands. Nothing reaches your checkout until you press Keep.')), err);
 }
 
@@ -59,7 +67,7 @@ function watchRun(s, box, run, ask) {
   const steps = el('ol', { class: 'claude-steps' });
   const said = el('div', {});
   const stop = el('button', { type: 'button', onclick: () => api('work/stop', { run }).catch(() => {}) }, 'Stop');
-  const card = el('div', { class: 'card claude-run' }, el('p', {}, el('b', {}, 'Claude is on it: '), clip(ask, 240)), steps, said, el('div', { class: 'quick' }, stop));
+  const card = el('div', { class: 'card claude-run' }, el('p', {}, el('b', {}, 'On it: '), clip(ask, 240)), steps, said, el('div', { class: 'quick' }, stop));
   (async () => {
     let at = 0;
     await new Promise(go => setTimeout(go));             // the card goes on the page first
