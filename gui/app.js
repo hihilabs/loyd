@@ -1338,6 +1338,8 @@ function roomBar(s) {
 function roomNote(s, p, tab) {
   if (tab === 'talk') return el('p', { class: 'room-note' }, el('span', { class: 'lock-tag' }, 'Locked'),
     ' Sealed on the devices of the people in the room. Loyd and this computer can’t read it, so he can’t help here.');
+  if (tab === 'code' && me.desk) return el('p', { class: 'room-note' }, el('span', { class: 'open-tag' }, 'Yours'),
+    ' Your code folders on this computer, as you see them. Loyd himself can’t reach them. Edit changes a file here, as you; Claude works on a copy when you ask.');
   const where = p.kind === 'local' ? (me.hosted ? 'your own copy in Hi Hi' : 'this computer') : p.name;
   return el('p', { class: 'room-note' }, el('span', { class: 'open-tag' }, 'Open to Loyd'),
     tab === 'code' ? ' Files on a machine Loyd can reach. He can read them and help; this view only looks.'
@@ -1355,10 +1357,10 @@ function drawRoomTab(s, p, box, tab) {
   const mark = [s.key, tab, tab === 'talk' ? JSON.stringify(s.room || null) : ''].join('|');
   if (box.dataset.drawn === mark) return;
   box.dataset.drawn = mark; box.dataset.key = s.key;
-  const view = el('div', { class: 'room-' + tab });
-  box.replaceChildren(el('h2', {}, s.title), roomBar(s), roomNote(s, p, tab), view);
+  const view = el('div', { class: 'room-' + tab }), claude = tab === 'code' && el('div', {});
+  box.replaceChildren(...[el('h2', {}, s.title), roomBar(s), roomNote(s, p, tab), claude, view].filter(Boolean));
   box.scrollTop = 0;
-  if (tab === 'code') return openCode(s, view);
+  if (tab === 'code') { if (typeof drawClaude === 'function') drawClaude(s, claude); return openCode(s, view); }
   drawTalk(s, p, view);
 }
 async function drawTalk(s, p, view) {

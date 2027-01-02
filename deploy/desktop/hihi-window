@@ -46,6 +46,9 @@ helpers() {
   [ -f "$h" ] && command -v python3 >/dev/null 2>&1 || return 0
   # A second copy sees the first one on the socket and leaves.
   HIHI_HOME="$HIHI_HOME" setsid python3 "$h" >/dev/null 2>&1 </dev/null &
+  # Claude at work in a room: jobs on a copy of a repository in your code folders (loyd-work).
+  local w="$STACK/../desktop/loyd-work"
+  [ -f "$w" ] && HIHI_HOME="$HIHI_HOME" setsid python3 "$w" >/dev/null 2>&1 </dev/null &
 }
 
 # Loyd plays Lysergic (LOYD_SYNTH=on in .env): the relay that holds the synth's token (hihi-synth).

@@ -14,6 +14,22 @@ environment, so a shared screen never shows a token. Watching and sandboxes for 
 build on this later (binsky 2027-01-01: friends watch; a friend types only in a sandbox the owner
 opens, with that project's folder and nothing else).
 
+On a standard install Loyd's own machine is his container, so a terminal there sees none of your
+folders. With the Loyd window's helper on your computer (deploy/desktop/loyd-work) switched on, a
+room's terminal opens there instead: a shell as you, in one of your code folders. The helper
+starts it and hands this server the pseudo-terminal (a file descriptor over its socket), so
+everything below works the same; ending it goes back through the helper. That one isn't Loyd's
+shell, so LOYD_MODE doesn't switch it: your own operator sign-in and the helper's switch do.
+
+Watching and sandboxes (binsky 2027-01-01: "Watch, plus a sandbox for them"). The owner can
+show a terminal in a project's room: everyone in that room can then watch it from their own
+browser (their room sign-in, never a window sign-in), but nobody else types. The owner can also
+open a sandbox for one friend in the room: a shell in a bubblewrap jail on the owner's computer
+that holds only that project's folder, with no GPU, no other files, no network and none of the
+owner's variables. That friend types in it; the owner watches and takes it back with End. What
+a terminal shows travels from this Loyd to the room's browsers as plain text over their
+connection to it: it is not sealed like the room's talk, and the room says so.
+
 A terminal lives until its shell exits, someone ends it, or nobody has looked at it for IDLE_S.
 Closing the window doesn't end it; restarting Loyd does. Stdlib only.
 """
@@ -44,6 +60,15 @@ WRITE_MOST = 16_000             # characters in one write: a paste, not a file
 
 class Refused(Exception):
     """Said to the person as it is."""
+
+
+def may_desk(operator):
+    """None when this person may open a terminal on their computer through the helper."""
+    if tools.HOSTED:
+        return "A hosted copy has no computer of yours to open a terminal on."
+    if not operator:
+        return "You are signed in read-only, so there is no terminal for you here."
+    return None
 
 
 def may(operator):
@@ -90,7 +115,7 @@ class Term:
     all = {}
     lock = threading.Lock()
 
-    def __init__(self, user, tab, cwd, cols, rows, title=""):
+    def __init__(self, user, tab, cwd, cols, rows, title="", desk=None):
         self.id = secrets.token_urlsafe(12)
         self.user, self.tab, self.title = user, str(tab or "")[:200], str(title or "")[:200]
         self.cols, self.rows = _fit(cols, rows)
@@ -98,6 +123,14 @@ class Term:
         self.text, self.cut, self.code, self.ended = "", 0, None, False
         self.fresh = True                                   # False once a page picks it up again
         self.news = threading.Condition()
+        self.desk, self.rid = desk, None
+        self.board, self.guest = None, None                 # shown in a room; the friend a sandbox is for
+        if desk:                                            # on your computer, through its helper
+            self.fd, self.rid, self.cwd = desk.open(cwd, self.cols, self.rows)
+            self.pid = None
+            threading.Thread(target=self._read, daemon=True).start()
+            audit.record(f"gui:{user}", "terminal_open", {"cwd": self.cwd, "tab": self.tab, "on": "desk"}, "ok", 0, 0, False)
+            return
         home = os.path.expanduser("~")
         start = cwd if cwd and not getattr(tools, "_REMOTE", "") and os.path.isdir(cwd) else home
         self.cwd = cwd or ""
@@ -142,11 +175,14 @@ class Term:
                 self.news.notify_all()
             if not raw:
                 break
-        try:
-            _, status = os.waitpid(self.pid, 0)
-            code = os.waitstatus_to_exitcode(status)
-        except ChildProcessError:
-            code = -1
+        if self.desk:
+            code = self.desk.code(self.rid)
+        else:
+            try:
+                _, status = os.waitpid(self.pid, 0)
+                code = os.waitstatus_to_exitcode(status)
+            except ChildProcessError:
+                code = -1
         try:
             os.close(self.fd)
         except OSError:
@@ -188,8 +224,9 @@ class Term:
         self.cols, self.rows = _fit(cols, rows)
         if self.code is None:
             try:
-                _size(self.fd, self.cols, self.rows)
-                os.killpg(os.getpgid(self.pid), signal.SIGWINCH)
+                _size(self.fd, self.cols, self.rows)      # the kernel tells the shell (SIGWINCH)
+                if self.pid:
+                    os.killpg(os.getpgid(self.pid), signal.SIGWINCH)
             except OSError:
                 pass
 
@@ -197,6 +234,9 @@ class Term:
         if self.code is not None:
             return
         self.ended = True
+        if self.desk:
+            threading.Thread(target=self.desk.end, args=(self.rid,), daemon=True).start()
+            return
         for sig in (signal.SIGHUP, signal.SIGTERM):
             try:
                 os.killpg(os.getpgid(self.pid), sig)
@@ -215,7 +255,13 @@ class Term:
 
     def about(self):
         return {"id": self.id, "tab": self.tab, "title": self.title, "cwd": self.cwd, "since": round(self.t0),
-                "cols": self.cols, "rows": self.rows, "done": self.code is not None, "new": self.fresh}
+                "cols": self.cols, "rows": self.rows, "done": self.code is not None, "new": self.fresh,
+                "on": "desk" if self.desk else "here", "room": self.board, "sandbox": self.guest}
+
+    def seen_by(self, person):
+        """What a person in the room sees of it: no folder of the owner's, no owner id."""
+        return {"id": self.id, "title": self.title, "since": round(self.t0), "cols": self.cols, "rows": self.rows,
+                "done": self.code is not None, "sandbox": self.guest is not None, "yours": self.guest == person}
 
 
 # ── the box's terminals ──────────────────────────────────────────────────────
@@ -230,23 +276,70 @@ def _tidy():
                 del Term.all[t.id]
 
 
-def open_term(user, operator, tab, cwd="", cols=100, rows=30, title=""):
-    """This person's terminal for this tab: the one already running, or a new one."""
-    why = may(operator)
+def open_term(user, operator, tab, cwd="", cols=100, rows=30, title="", desk=None):
+    """This person's terminal for this tab: the one already running, or a new one.
+    desk: open it on the person's computer through the window's helper (see the top)."""
+    why = may_desk(operator) if desk else may(operator)
     if why:
         raise Refused(why)
     _tidy()
     with Term.lock:
         for t in Term.all.values():
-            if t.user == user and t.tab == tab and t.code is None:
+            if t.user == user and t.tab == tab and t.code is None and bool(t.desk) == bool(desk):
                 t.seen = time.time()
                 t.fresh = False
                 return t
         if sum(t.code is None for t in Term.all.values()) >= MOST:
             raise Refused(f"{MOST} terminals are open on this box already. End one first.")
-    t = Term(user, tab, cwd, cols, rows, title)
+    t = Term(user, tab, cwd, cols, rows, title, desk)
     with Term.lock:
         Term.all[t.id] = t
+    return t
+
+
+def open_sandbox(user, operator, board, guest, cwd, cols=100, rows=30, title="", desk=None):
+    """A sandbox on the owner's computer for one person in the room (see the top)."""
+    why = may_desk(operator) if desk else "A sandbox opens on your computer, through the Loyd window's helper."
+    if why:
+        raise Refused(why)
+    _tidy()
+    with Term.lock:
+        if sum(t.code is None for t in Term.all.values()) >= MOST:
+            raise Refused(f"{MOST} terminals are open on this box already. End one first.")
+        for t in Term.all.values():
+            if t.board == board and t.guest == guest and t.code is None:
+                t.seen = time.time()
+                return t
+    t = Term(user, "sandbox:" + str(board), cwd, cols, rows, title, desk)
+    t.board, t.guest = board, guest
+    with Term.lock:
+        Term.all[t.id] = t
+    audit.record(f"gui:{user}", "sandbox_open", {"room": board, "for": guest, "cwd": t.cwd}, "ok", 0, 0, False)
+    return t
+
+
+def show_in(user, tid, board):
+    """Shows this person's terminal in a room (board), or stops showing it (None)."""
+    t = get(user, tid)
+    if t.guest is not None:
+        raise Refused("A sandbox stays in the room it was opened for.")
+    t.board = board
+    audit.record(f"gui:{user}", "terminal_shown" if board else "terminal_hidden", {"room": board, "tab": t.tab}, "ok", 0, 0, False)
+    return t
+
+
+def in_room(board, person):
+    """The terminals shown in a room, as someone in it sees them."""
+    _tidy()
+    with Term.lock:
+        return [t.seen_by(person) for t in Term.all.values() if t.board == board and (t.code is None or time.time() - t.seen < 60)]
+
+
+def for_room(board, tid):
+    """A terminal shown in this room, or Refused. A page watching it keeps it from going idle."""
+    t = Term.all.get(str(tid or ""))
+    if not t or t.board != board:
+        raise Refused("That terminal isn't shown in this room any more.")
     return t
 
 

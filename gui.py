@@ -1526,6 +1526,217 @@ def project_folder(place, pid, new=None):
         return every.get(key)
 
 
+# ── Claude Code at work in a room (deploy/desktop/loyd-work) ─────────────────
+# binsky 2027-01-01: Claude Code working inside a room. The work helper on the computer does the
+# job on a copy (a branch in a worktree of its own); the room shows its steps, what it changed, and
+# Keep or Throw away. Only an operator; never a hosted copy (it would spend the host's plan).
+
+def work_socket(timeout=5.0):
+    path = os.getenv("LOYD_GUI_WORK", "") or (os.path.join(os.path.dirname(os.getenv("LOYD_GUI_HELPERS", "")), "work.sock")
+                                              if os.getenv("LOYD_GUI_HELPERS") else "")
+    if not path or tools.HOSTED:
+        raise OSError("no work helper")
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(timeout)
+    try:
+        s.connect(path)
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
+def work_here():
+    """Is the work helper running on this computer? (A connect, nothing asked.)"""
+    try:
+        work_socket(0.5).close()
+        return True
+    except OSError:
+        return False
+
+
+def work_ask(req, timeout=60):
+    """One request to the work helper, one answer back (or Oops)."""
+    try:
+        with work_socket(timeout) as s:
+            s.sendall(json.dumps(req).encode() + b"\n")
+            with s.makefile("rb") as f:
+                got = json.loads(f.readline(2_000_000) or b"{}")
+    except (OSError, ValueError):
+        raise Oops("The work helper on your computer isn't answering. Open the window again from Loyd.", 503)
+    if got.get("kind") == "error":
+        raise Oops(str(got.get("text") or "The work helper said no."))
+    return got
+
+
+# ── your real folders, through the same helper ───────────────────────────────
+# On a standard install Loyd's machine is his container. The helper on your computer shows the
+# room your code folders (its own copy of codeview.py, only inside HIHI_WORK_DIRS) and, once you
+# switch it on, opens the room's terminal there, as you. The code view calls that machine "desk".
+
+DESK = "desk"
+
+
+def desk_status():
+    """{"roots", "terminal"} when the helper is here, else None."""
+    if tools.HOSTED:
+        return None
+    try:
+        got = work_ask({"op": "desk"}, 3)
+    except Oops:
+        return None
+    return {"roots": got.get("roots") or [], "terminal": bool(got.get("terminal"))}
+
+
+class Desk:
+    """A terminal's way to the helper: it starts the shell and hands back its pseudo-terminal."""
+    OP = "term"
+
+    @classmethod
+    def open(cls, cwd, cols, rows):
+        try:
+            with work_socket(15) as s:
+                s.sendall(json.dumps({"op": cls.OP, "cwd": cwd, "cols": cols, "rows": rows}).encode() + b"\n")
+                msg, fds, _flags, _addr = socket.recv_fds(s, 65536, 1)
+        except OSError:
+            raise liveterm.Refused("The helper on your computer isn't answering. Open the window again from Loyd.")
+        try:
+            got = json.loads(msg.split(b"\n", 1)[0] or b"{}")
+        except ValueError:
+            got = {}
+        if got.get("kind") != "term" or len(fds) != 1:
+            for fd in fds:
+                os.close(fd)
+            raise liveterm.Refused(str(got.get("text") or "The helper on your computer didn't open a terminal."))
+        return fds[0], str(got["id"]), str(got.get("cwd") or cwd or "")
+
+    @staticmethod
+    def end(rid):
+        try:
+            work_ask({"op": "term_end", "id": rid}, 5)
+        except Oops:
+            pass
+
+    @staticmethod
+    def code(rid):
+        for _ in range(10):                         # the helper may not have reaped it yet
+            try:
+                got = work_ask({"op": "term_code", "id": rid}, 3)
+            except Oops:
+                return -1
+            if got.get("code") is not None or not got.get("known"):
+                return got.get("code") if got.get("code") is not None else -1
+            time.sleep(0.2)
+        return -1
+
+
+class DeskSandbox(Desk):
+    """A friend's sandbox: the helper's bubblewrap jail with only the project's folder."""
+    OP = "sandbox"
+
+
+# ── terminals in a room: watching, and a sandbox for one friend ──────────────
+# binsky 2027-01-01: friends watch; a friend types only in a sandbox the owner opens. People in a
+# room reach these with their room sign-in (boards.py), never a window sign-in.
+
+ROOM_TERM = re.compile(r"boards/([0-9a-fA-F-]{36})/terminals(?:/([\w-]{8,40})(?:/(write|size))?)?")
+
+
+def room_of(user, board):
+    """The room, when the person signed in to the window as `user` is in it; else Oops."""
+    board = str(board or "").lower()
+    if not re.fullmatch(r"[0-9a-f-]{36}", board) or not localbrain.enabled():
+        raise Oops("That isn't a room.")
+    if not boards._one("SELECT 1 FROM board_members m JOIN board_people p ON p.id=m.person WHERE m.board=? AND p.login=?",
+                       (board, "window:" + user)):
+        raise Oops("You aren't in that room on this Loyd, so you can't show a terminal there.", 403)
+    return board
+
+
+def room_people(board, user):
+    """Everyone else in the room, for the sandbox picker."""
+    return [{"id": r["person"], "name": r["name"]} for r in boards._q(
+        "SELECT m.person, p.name FROM board_members m JOIN board_people p ON p.id=m.person WHERE m.board=? AND p.login<>? "
+        "ORDER BY m.created", (board, "window:" + user))]
+
+
+def project_repo(place, pid, new=None):
+    """Which git repository on your computer a project's Claude jobs go in: {"repo"} or None."""
+    key = f"{place}/{pid}"
+    with _prefs_lock:
+        every = _load("gui-work.json", {})
+        if new is not None:
+            every[key] = new
+            _save("gui-work.json", every)
+        return every.get(key)
+
+
+class WorkRun:
+    """One Claude job, as the room watches it: the helper's events, kept for the page to read."""
+    all = {}
+    lock = threading.Lock()
+
+    def __init__(self, user, place, pid, repo, ask, engine="claude"):
+        self.id, self.user, self.place, self.pid, self.repo, self.ask = secrets.token_urlsafe(9), user, place, pid, repo, ask
+        self.engine = "pi" if engine == "pi" else "claude"
+        self.events, self.done, self.news, self.t0 = [], False, threading.Condition(), time.time()
+        self.stop = threading.Event()
+        with WorkRun.lock:
+            for old in [r for r in WorkRun.all.values() if r.done and time.time() - r.t0 > 86400]:
+                del WorkRun.all[old.id]
+            WorkRun.all[self.id] = self
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def add(self, ev):
+        with self.news:
+            self.events.append(ev)
+            self.news.notify_all()
+
+    def run(self):
+        actor, outcome = f"gui:{self.user}", "error"
+        try:
+            with work_socket(30) as s:
+                s.sendall(json.dumps({"op": "work", "repo": self.repo, "ask": self.ask, "engine": self.engine}).encode() + b"\n")
+                s.settimeout(0.5)
+                buf = b""
+                while not self.stop.is_set():
+                    try:
+                        chunk = s.recv(65536)
+                    except socket.timeout:
+                        continue
+                    if not chunk:
+                        break
+                    *lines, buf = (buf + chunk).split(b"\n")
+                    for line in lines:
+                        ev = json.loads(line)
+                        if ev.get("kind") == "tool":
+                            ev = {"kind": "tool", "name": str(ev.get("name")), "args": _brief_args(ev.get("args"))}
+                        elif ev.get("kind") == "done":
+                            outcome = "ok" if (ev.get("end") or {}).get("kind") == "answer" else "error"
+                        self.add(ev)
+                if self.stop.is_set():
+                    self.add({"kind": "error", "text": "Stopped. The copy stays until you throw it away."})
+        except (OSError, ValueError):
+            self.add({"kind": "error", "text": "The work helper on your computer isn't answering. Open the window again from Loyd."})
+        finally:
+            audit.record(actor, "claude_work", {"repo": self.repo, "ask": self.ask[:200]}, outcome, 0, time.time() - self.t0, False)
+            with self.news:
+                self.done = True
+                self.news.notify_all()
+
+    def since(self, at, wait):
+        with self.news:
+            self.news.wait_for(lambda: self.done or len(self.events) > at, wait)
+            return {"events": self.events[at:], "at": len(self.events), "done": self.done and len(self.events) >= at}
+
+
+def _brief_args(args):
+    """What a step touched, for the room to show: paths and patterns, never whole file contents."""
+    args = args if isinstance(args, dict) else {}
+    keep = {k: str(v)[:300] for k, v in args.items() if k in ("file_path", "path", "pattern", "glob", "query")}
+    return keep
+
+
 def newest_app(folder=None):
     """The newest Loyd app this box serves (gui/my-hihi-<version>.apk): the app offers it when it is
     newer than itself. None when there is none."""
@@ -1775,6 +1986,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send({"error": "too big"}, 413)
         raw = self.rfile.read(n) if n else b""
         query = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        m = ROOM_TERM.fullmatch(parts.path[len("/ideas/api/"):])
+        if m:
+            return self._room_term(m, raw, query)
         try:
             status, answer = boards.handle(self.command, parts.path[len("/ideas/api/"):], self.headers, raw, query)
         except Exception as e:
@@ -1806,6 +2020,44 @@ class Handler(BaseHTTPRequestHandler):
         self._head(200, "application/octet-stream", size, {"Cache-Control": "no-store"})
         with open(file, "rb") as f:
             shutil.copyfileobj(f, self.wfile, circle.CHUNK)
+
+    def _room_term(self, m, raw, query):
+        """Someone in a room, with their room sign-in: the terminals shown there, one of them, or typing
+        in the sandbox that is theirs. Nobody else's typing is taken."""
+        board, tid, act = m.group(1).lower(), m.group(2), m.group(3)
+        try:
+            me = boards.who(self.headers) if localbrain.enabled() else None
+            if me is None:
+                return self._send({"error": "sign in to this room again"}, 401)
+            boards._board(me, board)                    # in the room, or 404
+            if self.command == "GET" and not act:
+                if not tid:
+                    return self._send({"terminals": liveterm.in_room(board, me)})
+                t = liveterm.for_room(board, tid)
+                try:
+                    at = max(0, int(query.get("at") or 0))
+                except ValueError:
+                    at = 0
+                return self._send({**t.since(at, 20), **t.seen_by(me)})
+            if self.command != "POST" or not act:
+                return self._send({"error": "method not allowed"}, 405)
+            t = liveterm.for_room(board, tid)
+            if t.guest != me:
+                return self._send({"error": "Only the person this sandbox is for types in it. Everyone else watches."}, 403)
+            body = json.loads(raw or b"{}")
+            if not isinstance(body, dict):
+                return self._send({"error": "not a JSON object"}, 400)
+            if act == "write":
+                t.write(body.get("data"))
+            else:
+                t.resize(body.get("cols"), body.get("rows"))
+            return self._send({"ok": True})
+        except boards.Refused as e:
+            return self._send({"error": str(e)}, e.status)
+        except liveterm.Refused as e:
+            return self._send({"error": str(e)}, 404 if "isn't shown" in str(e) else 400)
+        except ValueError:
+            return self._send({"error": "not JSON"}, 400)
 
     def do_PUT(self):
         if urlsplit(self.path).path.startswith("/ideas/api/"):
@@ -1884,7 +2136,8 @@ class Handler(BaseHTTPRequestHandler):
             "user": ident["user"], "operator": ident["operator"], "model": os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
             "gpu": os.getenv("LOYD_GPU_NAME", "") or ("" if os.getenv("LOYD_GPU", "cpu") == "cpu" else os.getenv("LOYD_GPU")),
             "changes": tools.mode() == "operator", "hosted": tools.HOSTED, "ideas": localbrain.enabled(),
-            "live": liveterm.may(ident["operator"]) is None,
+            "live": liveterm.may(ident["operator"]) is None, "work": ident["operator"] and work_here(),
+            "desk": desk_status() if ident["operator"] else None,
             "helpers": helpers() if ident["operator"] else [], "prefs": prefs(ident["user"]),
             "keeps": localbrain.enabled(),
             "week": myweek.project_id() if localbrain.enabled() and ident["operator"] else None,
@@ -2054,33 +2307,59 @@ class Handler(BaseHTTPRequestHandler):
             raise Oops(f"{p.name} isn't a machine open to Loyd.")
         return p
 
-    def _look(self, q, ident, fn):
+    def _look(self, q, ident, fn, what):
         self._operator(ident)
+        if q.get("on") == DESK:                     # your folders, through the helper on your computer
+            if tools.HOSTED:
+                raise Oops("A hosted copy has no computer of yours to look at.", 403)
+            got = work_ask({"op": "look", "what": what, "path": q.get("path") or ""}, 30)
+            audit.record(f"gui:{ident['user']}", "code_view", {"path": str(q.get("path") or ""), "on": DESK}, "ok", 0, 0, False)
+            return self._send(got)
         try:
             self._send(fn(self._machine(q.get("on")), q.get("path"), f"gui:{ident['user']}"))
         except codeview.Cant as e:
             raise Oops(str(e))
 
     def code(self, q, ident):
-        self._look(q, ident, codeview.folder)
+        self._look(q, ident, codeview.folder, "folder")
 
     def code_file(self, q, ident):
-        self._look(q, ident, codeview.file)
+        self._look(q, ident, codeview.file, "file")
 
     def code_changes(self, q, ident):
-        self._look(q, ident, codeview.changes)
+        self._look(q, ident, codeview.changes, "changes")
+
+    def code_save(self, b, ident):
+        """Editing in the room: one text file on your computer, through the helper (it checks the rest)."""
+        self._operator(ident)
+        if tools.HOSTED:
+            raise Oops("A hosted copy has no computer of yours.", 403)
+        if b.get("on") != DESK:
+            raise Oops("Files are edited on your computer only (Your computer, in the Code tab).")
+        got = work_ask({"op": "save", "path": str(b.get("path") or ""), "text": b.get("text"), "was": b.get("was")}, 30)
+        audit.record(f"gui:{ident['user']}", "code_save", {"path": str(b.get("path") or ""), "on": DESK}, "ok", got.get("size", 0), 0, False)
+        self._send(got)
 
     def code_folder(self, q, ident):
         """Which machine and folder a project's code is in, if someone said."""
         self._operator(ident)
         got = project_folder(self.server.places.get(q.get("place")).id, self._pid(q.get("id")))
-        if got and got["on"] not in {p.id for p in self.server.places.all()}:
+        if got and got["on"] == DESK:
+            if desk_status() is None:
+                return self._send({"folder": None, "gone": "your computer (its helper isn't running)"})
+        elif got and got["on"] not in {p.id for p in self.server.places.all()}:
             return self._send({"folder": None, "gone": got.get("name") or got["on"]})
         self._send({"folder": got})
 
     def code_folder_set(self, b, ident):
         self._operator(ident)
-        place, pid, on = self.server.places.get(b.get("place")), self._pid(b.get("id")), self._machine(b.get("on"))
+        place, pid = self.server.places.get(b.get("place")), self._pid(b.get("id"))
+        if b.get("on") == DESK:
+            if tools.HOSTED:
+                raise Oops("A hosted copy has no computer of yours.", 403)
+            at = work_ask({"op": "look", "what": "folder", "path": b.get("path") or ""}, 30)["path"]
+            return self._send({"folder": project_folder(place.id, pid, {"on": DESK, "path": at, "name": "your computer"})})
+        on = self._machine(b.get("on"))
         try:
             at = codeview.folder(on, b.get("path"), f"gui:{ident['user']}")["path"]      # it has to be there
         except codeview.Cant as e:
@@ -2109,6 +2388,16 @@ class Handler(BaseHTTPRequestHandler):
             raise Oops(str(e), 404)
 
     def term_open(self, b, ident):
+        if b.get("on") == DESK:                     # on your computer, through its helper
+            cwd = str(b.get("cwd") or "")
+            if cwd and ("\0" in cwd or not cwd.startswith("/") or len(cwd) > 4000):
+                raise Oops("That isn't a folder.")
+            try:
+                t = liveterm.open_term(ident["user"], ident["operator"], str(b.get("tab") or "")[:200], cwd,
+                                       b.get("cols"), b.get("rows"), str(b.get("title") or ""), desk=Desk)
+            except liveterm.Refused as e:
+                raise Oops(str(e), 403)
+            return self._send(t.about())
         place = self.server.places.get(b.get("place") or "local")
         if place.kind != "local":
             raise Oops(f"A live terminal opens on this computer only. {place.name} has the one-command shell.")
@@ -2141,6 +2430,123 @@ class Handler(BaseHTTPRequestHandler):
     def term_end(self, b, ident):
         self._term(b.get("id"), ident).end()
         self._send({"ok": True})
+
+    def term_show(self, b, ident):
+        """Show one of your terminals in a room for everyone in it to watch, or stop (board: null)."""
+        self._operator(ident)
+        board = room_of(ident["user"], b.get("board")) if b.get("board") else None
+        try:
+            self._send(liveterm.show_in(ident["user"], b.get("id"), board).about())
+        except liveterm.Refused as e:
+            raise Oops(str(e), 404)
+
+    def term_room(self, q, ident):
+        """Your terminals shown in a room, and who else is in it."""
+        self._operator(ident)
+        board = room_of(ident["user"], q.get("board"))
+        mine = [t for t in liveterm.mine(ident["user"]) if t["room"] == board]
+        self._send({"terminals": mine, "people": room_people(board, ident["user"]), "desk": desk_status()})
+
+    def term_sandbox(self, b, ident):
+        """A sandbox on your computer for one person in the room, with only the project's folder."""
+        self._operator(ident)
+        board = room_of(ident["user"], b.get("board"))
+        try:
+            guest = int(b.get("person"))
+        except (TypeError, ValueError):
+            raise Oops("Who is it for?")
+        if guest not in {p["id"] for p in room_people(board, ident["user"])}:
+            raise Oops("They aren't in this room.", 404)
+        cwd = str(b.get("cwd") or "")
+        if not cwd.startswith("/") or "\0" in cwd or len(cwd) > 4000:
+            raise Oops("Pick the project's folder on your computer first (Code, then Use this folder).")
+        try:
+            t = liveterm.open_sandbox(ident["user"], ident["operator"], board, guest, cwd, b.get("cols"), b.get("rows"),
+                                      str(b.get("title") or "")[:200], desk=DeskSandbox)
+        except liveterm.Refused as e:
+            raise Oops(str(e), 403)
+        self._send(t.about())
+
+    def desk_set(self, b, ident):
+        """The switch for the terminal on your computer (kept by the helper, in helpers.env)."""
+        self._operator(ident)
+        if tools.HOSTED:
+            raise Oops("A hosted copy has no computer of yours.", 403)
+        got = work_ask({"op": "desk_set", "terminal": b.get("terminal") is True}, 10)
+        audit.record(f"gui:{ident['user']}", "desk_terminal", {"on": bool(got.get("terminal"))}, "ok", 0, 0, False)
+        self._send({"roots": got.get("roots") or [], "terminal": bool(got.get("terminal"))})
+
+    # Claude at work in a room (loyd-work on the computer)
+    def _worker(self, ident):
+        self._operator(ident)
+        if tools.HOSTED:
+            raise Oops("A hosted copy has no computer of yours for Claude to work on.", 403)
+
+    def work_repos(self, _q, ident):
+        self._worker(ident)
+        self._send(work_ask({"op": "repos"}))
+
+    def work_tie(self, q, ident):
+        self._worker(ident)
+        self._send({"tie": project_repo(self.server.places.get(q.get("place")).id, self._pid(q.get("id")))})
+
+    def work_tie_set(self, b, ident):
+        self._worker(ident)
+        place, pid = self.server.places.get(b.get("place")), self._pid(b.get("id"))
+        repo = str(b.get("repo") or "")
+        known = {r["path"]: r for r in work_ask({"op": "repos"}).get("repos", [])}
+        if repo not in known:
+            raise Oops("That repository isn't in your code folders.")
+        self._send({"tie": project_repo(place.id, pid, {"repo": repo, "name": known[repo]["name"], "never": known[repo]["never"]})})
+
+    def work_start(self, b, ident):
+        self._worker(ident)
+        place, pid = self.server.places.get(b.get("place")), self._pid(b.get("id"))
+        tie = project_repo(place.id, pid)
+        if not tie:
+            raise Oops("Pick which repository on your computer this project's code is in first.")
+        ask = str(b.get("ask") or "").strip()
+        if not ask or len(ask) > 4000:
+            raise Oops("Say in a few lines what Claude should do (up to 4000 characters).")
+        with WorkRun.lock:
+            if any(not r.done for r in WorkRun.all.values()):
+                raise Oops("Claude is already on a job. Wait for it, or stop it.", 429)
+        run = WorkRun(ident["user"], place.id, pid, tie["repo"], ask, str(b.get("engine") or "claude"))
+        self._send({"run": run.id})
+
+    def _run(self, v, ident):
+        r = WorkRun.all.get(str(v or ""))
+        if not r or r.user != ident["user"]:
+            raise Oops("That job isn't running here any more.", 404)
+        return r
+
+    def work_run(self, q, ident):
+        self._worker(ident)
+        self._send(self._run(q.get("run"), ident).since(max(0, self._pid(q.get("at") or 0)), 20))
+
+    def work_stop(self, b, ident):
+        self._worker(ident)
+        self._run(b.get("run"), ident).stop.set()
+        self._send({"ok": True})
+
+    def work_jobs(self, q, ident):
+        self._worker(ident)
+        tie = project_repo(self.server.places.get(q.get("place")).id, self._pid(q.get("id")))
+        running = [{"run": r.id, "ask": r.ask} for r in WorkRun.all.values() if not r.done and r.user == ident["user"]]
+        jobs = work_ask({"op": "jobs", "repo": tie["repo"]}).get("jobs", []) if tie else []
+        self._send({"tie": tie, "jobs": sorted(jobs, key=lambda j: j.get("started") or 0, reverse=True)[:20], "running": running})
+
+    def work_diff(self, q, ident):
+        self._worker(ident)
+        self._send(work_ask({"op": "diff", "id": str(q.get("job") or "")}))
+
+    def work_keep(self, b, ident):
+        self._worker(ident)
+        self._send(work_ask({"op": "keep", "id": str(b.get("job") or "")}))
+
+    def work_drop(self, b, ident):
+        self._worker(ident)
+        self._send(work_ask({"op": "drop", "id": str(b.get("job") or "")}))
 
     def jobs(self, _q, ident):
         with Job.lock:
@@ -2575,13 +2981,18 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/room": Handler.room, "/api/rooms": Handler.room_list, "/api/log": Handler.window_log,
         "/api/services/wait": Handler.service_wait, "/api/code": Handler.code, "/api/code/file": Handler.code_file,
         "/api/code/changes": Handler.code_changes, "/api/code/folder": Handler.code_folder,
-        "/api/term": Handler.term_read, "/api/notes": Handler.note_list, "/api/note": Handler.note_get}
+        "/api/term": Handler.term_read, "/api/notes": Handler.note_list, "/api/note": Handler.note_get, "/api/term/room": Handler.term_room,
+        "/api/work/repos": Handler.work_repos, "/api/work/tie": Handler.work_tie,
+        "/api/work/run": Handler.work_run, "/api/work/jobs": Handler.work_jobs, "/api/work/diff": Handler.work_diff}
 OAUTH = {"/oauth/google": Handler.oauth_google}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
-         "/api/code/folder": Handler.code_folder_set, "/api/term/open": Handler.term_open, "/api/term/write": Handler.term_write,
-         "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
+         "/api/code/folder": Handler.code_folder_set, "/api/term/open": Handler.term_open, "/api/desk": Handler.desk_set,
+         "/api/term/show": Handler.term_show, "/api/code/save": Handler.code_save, "/api/term/sandbox": Handler.term_sandbox, "/api/term/write": Handler.term_write,
+         "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/work/tie": Handler.work_tie_set,
+         "/api/work/start": Handler.work_start, "/api/work/stop": Handler.work_stop, "/api/work/keep": Handler.work_keep,
+         "/api/work/drop": Handler.work_drop, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
          "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
          "/api/weather/set": Handler.weather_set, "/api/room": Handler.room_set,

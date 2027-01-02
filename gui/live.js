@@ -23,7 +23,10 @@
 })();
 
 const LIVE = new Map();                 // session key -> { s, box, term, fit, id, at, out, busy, ended }
-const liveOk = s => !!(s && me && me.live && !me.hosted && (places.get(s.place) || {}).kind === 'local' && window.Terminal);
+// On your computer through the window's helper once you switch it on (deploy/desktop/loyd-work),
+// else on Loyd's own machine when changing things is on there.
+const deskTerm = () => !!(me && me.desk && me.desk.terminal);
+const liveOk = s => !!(s && me && !me.hosted && window.Terminal && (deskTerm() || (me.live && (places.get(s.place) || {}).kind === 'local')));
 const isLive = s => liveOk(s) && s.mode === 'sh';
 
 function liveTheme() {
@@ -82,21 +85,26 @@ function drawLiveBar(L) {
   const s = L.s, p = places.get(s.place) || {};
   L.bar.replaceChildren(
     el('span', { class: 'open-tag', title: 'A real shell on this computer: what you type runs at once' }, 'Live'),
-    el('span', { class: 'meta' }, ` ${p.acts || p.name}${L.cwd ? ' · ' + L.cwd : ''}`),
+    el('span', { class: 'meta' }, ` ${L.on === 'desk' ? 'your computer' : p.acts || p.name}${L.cwd ? ' · ' + L.cwd : ''}`),
     el('span', { class: 'grow' }),
+    roomOf(s) && L.id && !L.ended ? el('button', { type: 'button', 'aria-pressed': String(!!L.shown),
+      title: L.shown ? 'Everyone in the room watches it. Nobody else types.' : 'Let everyone in this project\u2019s room watch it. Nobody else types.',
+      onclick: () => showInRoom(L) }, L.shown ? 'Shown in the room' : 'Show in the room') : null,
     L.ended ? el('button', { type: 'button', class: 'go', onclick: () => { L.term.reset(); startLive(L); } }, 'Start again')
       : el('button', { type: 'button', title: 'End this shell and whatever runs in it', onclick: () => endLive(s) }, 'End'));
 }
 
 // Where a project's terminal opens: its folder (from the code view), else where its shell was.
+// On your computer it is one of your code folders; the helper starts in the first one.
 async function liveFolder(s) {
+  const desk = deskTerm();
   if (s.project) {
     try {
       const r = await api('code/folder' + q({ place: s.place, id: s.project }));
-      if (r.folder && r.folder.on === s.place) return r.folder.path;
+      if (r.folder && r.folder.on === (desk ? 'desk' : s.place)) return { on: desk ? 'desk' : '', cwd: r.folder.path };
     } catch { /* no folder kept */ }
   }
-  return s.cwd || '';
+  return desk ? { on: 'desk', cwd: '' } : { on: '', cwd: s.cwd || '' };
 }
 async function startLive(L) {
   const s = L.s;
@@ -104,8 +112,9 @@ async function startLive(L) {
   L.busy = true; L.ended = false; L.at = 0;
   try { L.fit.fit(); } catch { /* hidden */ }
   try {
-    const r = await api('term/open', { place: s.place, tab: s.key, title: s.title, cwd: await liveFolder(s), cols: L.term.cols, rows: L.term.rows });
-    L.id = r.id; L.cwd = r.cwd; L.replay = !r.new;       // a shell that ran before: its old output is only shown
+    const where = await liveFolder(s);
+    const r = await api('term/open', { place: s.place, on: where.on, tab: s.key, title: s.title, cwd: where.cwd, cols: L.term.cols, rows: L.term.rows });
+    L.id = r.id; L.cwd = r.cwd; L.on = r.on; L.shown = !!r.room; L.replay = !r.new;       // a shell that ran before: its old output is only shown
     if (r.cols !== L.term.cols || r.rows !== L.term.rows) api('term/size', { id: r.id, cols: L.term.cols, rows: L.term.rows }).catch(() => {});
   } catch (x) {
     L.busy = false; L.ended = true;
@@ -179,3 +188,129 @@ function drawLive() {
   drawLiveBar(L);
   if (!L.id && !L.ended && !L.busy) startLive(L);
 }
+
+// ── Terminals in a room: watching, and a sandbox for one friend ─────────────
+// binsky 2027-01-01: friends watch; a friend types only in a sandbox the owner opens, with that
+// project's folder and nothing else. People in the room reach these with their room sign-in
+// (locked.js's api), so this works on a friend's browser with no window sign-in. locked.js's
+// openRoom calls roomTerminals(section, board, owner) for every room it draws.
+const roomOf = s => s && s.room && s.room.room && s.room.room.board;
+
+async function showInRoom(L) {
+  const board = roomOf(L.s);
+  try {
+    const r = await api('term/show', { id: L.id, board: L.shown ? null : board });
+    L.shown = !!r.room;
+  } catch (x) { L.term.write(`\r\n\x1b[31m${x.message}\x1b[0m\r\n`); }
+  drawLiveBar(L);
+}
+
+function watchBox(board, t, done) {
+  const box = el('div', { class: 'liveterm watching' });
+  const screen = el('div', { class: 'live-screen', role: 'region', 'aria-label': t.yours ? 'Your sandbox' : 'A terminal you watch' });
+  const bar = el('div', { class: 'live-bar' },
+    el('span', { class: t.yours ? 'open-tag' : 'lock-tag' }, t.yours ? 'Your sandbox' : 'Watching'),
+    el('span', { class: 'meta' }, t.yours ? ' only this project\u2019s folder, no network' : ' you see it as it types; you can\u2019t type here'),
+    el('span', { class: 'grow' }), el('button', { type: 'button', onclick: () => { W.gone = true; term.dispose(); box.remove(); done(); } }, 'Close'));
+  box.append(bar, screen);
+  const term = new Terminal({ cursorBlink: t.yours, disableStdin: !t.yours, scrollback: 3000, fontSize: 13, lineHeight: 1.15,
+    fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace', theme: liveTheme() });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  const W = { at: 0, gone: false, out: '', sending: false, replay: true };
+  const path = `boards/${board}/terminals/${t.id}`;
+  requestAnimationFrame(() => {
+    term.open(screen);
+    if (t.yours) { try { fit.fit(); } catch { /* */ } locked.api('POST', path + '/size', { cols: term.cols, rows: term.rows }).catch(() => {}); }
+    else term.resize(t.cols || 100, t.rows || 30);             // the owner's size, so lines land where they did
+  });
+  if (t.yours) {
+    term.onData(async d => {
+      if (W.replay) return;
+      W.out += d;
+      if (W.sending) return;
+      W.sending = true;
+      while (W.out && !W.gone) {
+        const data = W.out.slice(0, 8000); W.out = W.out.slice(data.length);
+        try { await locked.api('POST', path + '/write', { data }); } catch (x) { term.write(`\r\n\x1b[31m${x.message}\x1b[0m\r\n`); W.out = ''; }
+      }
+      W.sending = false;
+    });
+    new ResizeObserver(() => { try { fit.fit(); } catch { /* */ } }).observe(screen);
+    term.onResize(({ cols, rows }) => locked.api('POST', path + '/size', { cols, rows }).catch(() => {}));
+  }
+  (async () => {
+    let fails = 0;
+    await new Promise(w => setTimeout(w, 0));          // the caller puts the box on the page first
+    while (!W.gone && box.isConnected) {
+      let r;
+      try { r = await locked.api('GET', path + '?at=' + W.at); fails = 0; } catch (x) {
+        if (W.gone) return;
+        if (x.status === 404) { term.write('\r\n\x1b[2m[it isn\u2019t shown in this room any more]\x1b[0m\r\n'); return; }
+        if (++fails > 3) term.write('\r\n\x1b[33mCan\u2019t reach it. Still trying\u2026\x1b[0m\r\n');
+        await new Promise(w => setTimeout(w, Math.min(15000, 1000 * fails)));
+        continue;
+      }
+      if (!t.yours && r.cols && (r.cols !== term.cols || r.rows !== term.rows)) term.resize(r.cols, r.rows);
+      if (r.data) { const last = r.data.length < 64000; term.write(r.data, () => { if (last) W.replay = false; }); } else W.replay = false;
+      W.at = r.at ?? W.at;
+      if (r.done) { term.write('\r\n\x1b[2m[it ended]\x1b[0m\r\n'); return; }
+    }
+  })();
+  return box;
+}
+
+async function roomTerminals(box, board, owner) {
+  if (!window.Terminal || !window.locked) return;
+  const open = new Map();                           // terminal id -> its watch box
+  const viewer = el('div', { class: 'room-term-open' });
+  const list = el('div', { class: 'room-term-list' });
+  const err = el('p', { class: 'err', role: 'alert' });
+  box.classList.add('room-terms');
+  box.replaceChildren(list, viewer, err);
+  const windowOwner = owner && typeof me !== 'undefined' && me && me.operator && !me.hosted;
+  const draw = async () => {
+    let shown = [], mine = null;
+    try { shown = (await locked.api('GET', `boards/${board}/terminals`)).terminals || []; } catch { shown = []; }
+    if (windowOwner) { try { mine = await api('term/room' + q({ board })); } catch { mine = null; } }
+    if (!box.isConnected) return false;
+    const sandboxOf = t => {                        // the owner knows whose it is
+      const m = mine && (mine.terminals || []).find(x => x.id === t.id);
+      const p = m && (mine.people || []).find(x => x.id === m.sandbox);
+      return p ? `${p.name}\u2019s sandbox` : 'A sandbox';
+    };
+    const rows = shown.map(t => el('li', {},
+      el('button', { type: 'button', 'aria-pressed': String(open.has(t.id)), disabled: t.done && !open.has(t.id), onclick: () => {
+        if (open.has(t.id)) { open.get(t.id).remove(); open.delete(t.id); return draw(); }
+        const w = watchBox(board, t, () => { open.delete(t.id); draw(); });
+        open.set(t.id, w); viewer.append(w); draw();
+      } }, t.yours ? 'Your sandbox' : t.sandbox ? sandboxOf(t) : 'A live terminal'),
+      el('span', { class: 'meta' }, t.done ? ' ended' : t.yours ? ' you can type in it' : ' watch it'),
+      mine && (mine.terminals || []).some(m => m.id === t.id) ? el('button', { type: 'button', title: t.sandbox ? 'End the sandbox: they can\u2019t type any more' : 'Stop showing it here',
+        onclick: async () => { err.textContent = ''; try { await api(t.sandbox ? 'term/end' : 'term/show', t.sandbox ? { id: t.id } : { id: t.id, board: null }); } catch (x) { err.textContent = x.message; } draw(); } },
+        t.sandbox ? 'Take it back' : 'Stop showing') : null));
+    const people = mine ? mine.people || [] : [];
+    const pick = people.length ? el('select', { 'aria-label': 'Who the sandbox is for' }, ...people.map(p => el('option', { value: p.id }, p.name))) : null;
+    const sandbox = windowOwner && mine && mine.desk && pick ? el('p', {}, el('button', { type: 'button', onclick: async () => {
+      err.textContent = '';
+      const s = cur;
+      let cwd = '';
+      try { const f = await api('code/folder' + q({ place: s.place, id: s.project })); if (f.folder && f.folder.on === 'desk') cwd = f.folder.path; } catch { /* none */ }
+      if (!cwd) { err.textContent = 'Pick this project\u2019s folder on your computer first: Code, then Your computer, then Use this folder.'; return; }
+      const who = people.find(p => String(p.id) === pick.value);
+      if (!confirm(`Open a sandbox for ${who ? who.name : 'them'}? They can type in it. It holds only ${cwd}, with no network, no GPU and no other files. End it with Take it back.`)) return;
+      try { await api('term/sandbox', { board, person: Number(pick.value), cwd, cols: 100, rows: 30, title: s.title }); } catch (x) { err.textContent = x.message; }
+      draw();
+    } }, 'Open a sandbox for'), ' ', pick) : null;
+    box.hidden = !rows.length && !windowOwner && !open.size;      // nothing to watch: say nothing
+    list.replaceChildren(...[
+      el('h3', {}, 'Terminals'),
+      rows.length ? el('ul', {}, ...rows) : el('p', { class: 'locked-hint' }, windowOwner ? 'None shown. Open the Terminal and press Show in the room, or open a sandbox for a friend.' : 'None shown right now.'),
+      sandbox,
+      el('p', { class: 'locked-hint' }, 'A terminal shown here comes from its owner\u2019s Loyd as plain text over your connection to it. It isn\u2019t sealed like the talk.')].filter(Boolean));
+    return true;
+  };
+  if (!await draw()) return;
+  const tick = setInterval(async () => { if (!box.isConnected || !await draw()) clearInterval(tick); }, 10000);
+}
+globalThis.roomTerminals = roomTerminals;

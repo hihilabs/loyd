@@ -446,3 +446,25 @@ body.notes-page #notes { position: fixed; inset: 0; margin: 0; width: 100vw; hei
 .note-body ul.boxes input { appearance: none; width: 16px; height: 16px; border: 1.5px solid var(--faint); border-radius: 3px; background: var(--bg); display: grid; place-content: center; flex: none; }
 .note-body ul.boxes input:checked { background: var(--pink); border-color: var(--pink); }
 .note-body ul.boxes input:checked::after { content: ""; width: 4px; height: 8px; border: solid var(--on-pink); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+/* ── Claude at work in a room (work.js) ── */
+.room-claude { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; background: var(--bg); }
+.room-claude h3 { margin: 0 0 6px !important; } .room-claude h3 .open-tag { margin-left: 4px; }
+.room-claude select { font: inherit; color: var(--text); background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
+.claude-ask textarea { width: 100%; resize: vertical; color: var(--text); }
+.claude-ask .quick { align-items: center; } .claude-ask .meta { font-size: 12px; }
+.claude-steps { margin: 6px 0; padding-left: 1.4em; font-size: 12.5px; color: var(--soft); max-height: 220px; overflow-y: auto; }
+.claude-steps code { color: var(--blue); }
+.claude-job summary { cursor: pointer; } .claude-job .said, .claude-run .said { white-space: pre-wrap; }
+/* terminals shown in a room (gui/live.js roomTerminals) */
+.room-terms { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.room-terms[hidden] { display: none; }
+.room-terms h3 { margin: 0 0 4px; font-size: 0.95em; }
+.room-terms ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.room-terms li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.room-terms select { max-width: 14em; }
+.liveterm.watching { height: min(52vh, 460px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
+/* editing a file on your computer (gui/code.js editBody) */
+.editing { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.src-edit { width: 100%; min-height: 48vh; resize: vertical; box-sizing: border-box; padding: 8px 10px; background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre; tab-size: 4; overflow: auto; }
+.src-edit:focus { outline: 2px solid var(--pink); outline-offset: -1px; }

@@ -1,0 +1,909 @@
+#!/usr/bin/env python3
+"""Claude Code at work in a room (2027-01-01, binsky: "everything is a room", with Claude Code
+working inside it, and "combine as much as possible").
+
+The Loyd window runs in a container; Claude Code is a program on this computer, signed in as you.
+So this small helper runs here, on a unix socket only the window's container is given (the same
+bridge folder as hihi-helpers), and does a few fixed things, nothing else:
+
+  repos     the git repositories in your code folders (HIHI_WORK_DIRS), to tie a project to one
+  work      Claude Code does one job in a repository, on a COPY: a new branch in a worktree of its
+            own, never your checkout. It may read and edit files there, and nothing else: no
+            commands, no web, no MCP servers (claude --restricted). Its steps stream back.
+  diff      what a job changed, file by file (files that usually hold keys stay closed)
+  keep      merge the job's branch into the branch your checkout is on, then tidy the copy away.
+            Only when your checkout has nothing uncommitted, so nothing of yours is mixed in.
+  drop      throw the copy and its branch away
+  jobs      what is open
+            A job can go to Pi instead of Claude Code (the Pi coding agent, `pi`), when it is
+            installed and HIHI_PI_MODEL names a local model (ollama/..., lmstudio/..., llamacpp/...)
+            or HIHI_PI_SUBSCRIPTION=on says you signed Pi in with a plan, not an API key. Pi gets
+            the same fence: read, edit, write, grep, find and ls, no shell, no extensions,
+            skills, MCP or context files, nothing saved, API key variables removed. Pi's file tools
+            take any path, so Pi runs in a bubblewrap jail that holds the copy (and Pi itself,
+            Node and ~/.pi) and nothing else of yours; no bwrap, no Pi.
+  look      the room's code view on your real folders: a folder, a file, or what changed
+            (the window's own codeview.py, run here, only inside your code folders)
+  save      editing in the room: writes one text file back, only inside your code folders,
+            only when it hasn't changed since you opened it, never a key file or hihilabs' code
+  term      the room's live terminal on this computer, as you, starting in one of your code
+            folders. Off until you switch it on in the window (HIHI_DESK_TERMINAL=on in
+            helpers.env). The shell's pseudo-terminal is handed to the window over this socket,
+            so what you type goes straight to it; this helper keeps the shell and ends it.
+  sandbox   the same for one friend in a room: a shell in a bubblewrap jail that holds only
+            that project's folder (read and write), with no network, no GPU, no other files
+            and none of your variables. Needs the terminal switched on and bwrap installed.
+
+hihi-helpers stays look-only; changing code lives here, where it can be read on its own.
+
+Rules it keeps:
+  * only folders inside HIHI_WORK_DIRS (default: ~/Projects, ~/code, ~/src, ~/Documents, the ones
+    that exist), never the whole home or disk, and only git repositories.
+  * hihilabs' own code is never changed from an app: a repository whose remote is hihilabs'
+    hihi.labs (or HIHI_WORK_NEVER) is refused.
+  * allowances only: API key variables are removed before Claude starts, so it uses your
+    claude.ai plan (the same rule as hihi-helpers).
+  * one job at a time; a job stops after HIHI_WORK_TIMEOUT seconds (1200).
+
+  loyd-work            serve (hihi-window starts it)
+  loyd-work check      say what it found
+
+Protocol: one JSON line in, JSON lines out, like hihi-helpers. Stdlib only.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pty
+import re
+import signal
+import secrets
+import selectors
+import shutil
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+import warnings
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_loader("hihi_helpers", importlib.machinery.SourceFileLoader(
+    "hihi_helpers", os.path.join(HERE, "hihi-helpers")))
+helpers = importlib.util.module_from_spec(_spec)
+_was, sys.dont_write_bytecode = sys.dont_write_bytecode, True       # deploy/desktop holds files only
+_spec.loader.exec_module(helpers)
+sys.dont_write_bytecode = _was
+
+HOME = helpers.HOME
+HIHI_HOME = helpers.HIHI_HOME
+MAX_REQUEST = 600_000            # a saved file (EDIT_MOST) with its JSON escapes
+SHOW = 200_000                 # characters of one job's changes
+GIT = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "core.hooksPath=/dev/null"]
+NEVER = re.compile(r"hihilabs/hihi\.labs(\.git)?$|github-hihi-labs:|/hihi\.labs(\.git)?$", re.I)
+CLOSED = re.compile(r"""(?xi)
+    (^|/)( \.env(?!\.(example|sample|template|dist)$)[^/]* | [^/]+\.env | \.netrc | \.pgpass | \.htpasswd | \.npmrc | \.pypirc
+         | \.git-credentials | credentials(\.\w+)? | secrets?\.(json|ya?ml|toml|ini|txt)
+         | [^/]+\.(pem|key|p12|pfx|kdbx|keystore|jks) )$
+  | (^|/)\.(ssh|gnupg|aws)(/|$)
+""")
+SECRETS = helpers.SECRETS
+
+
+class Cant(Exception):
+    """Said to the person as it is."""
+
+
+def settings():
+    return helpers.settings()
+
+
+def roots():
+    given = settings().get("HIHI_WORK_DIRS")
+    want = given.split(":") if given else ["~/Projects", "~/code", "~/src", "~/Documents"]
+    out = []
+    for w in want:
+        p = os.path.realpath(os.path.expanduser(w.strip()))
+        if w.strip() and os.path.isdir(p) and p not in ("/", os.path.realpath(HOME)) and p not in out:
+            out.append(p)
+    return out
+
+
+def jobs_dir():
+    d = os.path.join(HIHI_HOME, "work-copies")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def git(args, cwd, check=True, timeout=60):
+    r = subprocess.run(GIT + args, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                       stdin=subprocess.DEVNULL, env=helpers.clean_env())
+    if check and r.returncode != 0:
+        raise Cant((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "git said no.")
+    return r.stdout
+
+
+def repo(path):
+    """A git repository inside one of the code folders, or Cant."""
+    path = os.path.realpath(os.path.expanduser(str(path or "")))
+    if not any(path == r or path.startswith(r + os.sep) for r in roots()):
+        raise Cant("That folder isn't in your code folders (HIHI_WORK_DIRS).")
+    if not os.path.isdir(os.path.join(path, ".git")):
+        raise Cant("Claude works on a copy of a git repository, and this folder isn't one.")
+    return path
+
+
+def protected(path):
+    """hihilabs' own code is changed only from an editor session, never from an app."""
+    never = settings().get("HIHI_WORK_NEVER")
+    for line in git(["remote", "-v"], path, check=False).splitlines():
+        parts = line.split()
+        if len(parts) > 1 and NEVER.search(parts[1]):
+            return True
+    return bool(never and any(os.path.realpath(os.path.expanduser(n)) == path for n in never.split(":")))
+
+
+def find_repos(most=200):
+    found = []
+    for r in roots():
+        for dirpath, dirs, _files in os.walk(r):
+            depth = dirpath[len(r):].count(os.sep)
+            if ".git" in dirs:
+                found.append({"path": dirpath, "name": os.path.basename(dirpath), "never": protected(dirpath)})
+                dirs[:] = []
+            else:
+                dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "venv", ".venv")]
+            if depth >= 2:
+                dirs[:] = []
+            if len(found) >= most:
+                return found
+    return found
+
+
+# ── jobs ─────────────────────────────────────────────────────────────────────
+
+def _jobs_file():
+    return os.path.join(jobs_dir(), "jobs.json")
+
+
+def jobs():
+    try:
+        with open(_jobs_file()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(all_):
+    tmp = _jobs_file() + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(all_, f)
+    os.replace(tmp, _jobs_file())
+
+
+_jobs_lock = threading.Lock()
+
+
+def _set(jid, **change):
+    with _jobs_lock:
+        all_ = jobs()
+        all_.setdefault(jid, {}).update(change)
+        _save(all_)
+        return all_[jid]
+
+
+def _job(jid):
+    j = jobs().get(str(jid or ""))
+    if not j:
+        raise Cant("That job isn't here any more.")
+    return j
+
+
+def start_copy(path, ask, engine="claude"):
+    """A worktree on a new branch from what the checkout has now."""
+    if protected(path):
+        raise Cant("This is hihilabs' own code. It is changed only from an editor session, never from the app.")
+    jid = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
+    branch = f"loyd/{jid}"
+    copy = os.path.join(jobs_dir(), f"{os.path.basename(path)}-{jid}")
+    base = git(["rev-parse", "HEAD"], path).strip()
+    on = git(["rev-parse", "--abbrev-ref", "HEAD"], path).strip()
+    git(["worktree", "add", "-q", "-b", branch, copy, base], path)
+    return _set(jid, id=jid, repo=path, copy=copy, branch=branch, base=base, on=on, ask=ask[:2000], engine=engine,
+                state="working", started=time.time())
+
+
+PI_LOCAL = re.compile(r"^(ollama|lmstudio|llamacpp|llama\.cpp|vllm|local)/[\w./:@-]+$", re.I)
+PI_TOOLS = "read,edit,write,grep,find,ls"
+
+
+def pi_program():
+    return helpers._program("HIHI_PI", "pi", "~/.local/bin/pi", "~/.npm-global/bin/pi", "~/.bun/bin/pi")
+
+
+def pi_model():
+    """The model Pi may use, or Cant: a local one, or whatever you signed Pi in with on a plan."""
+    model = (settings().get("HIHI_PI_MODEL") or "").strip()
+    if not model:
+        raise Cant("Pi needs a model first: set HIHI_PI_MODEL (for example ollama/qwen3.5:4b) in helpers.env.")
+    if not PI_LOCAL.match(model) and settings().get("HIHI_PI_SUBSCRIPTION", "").lower() not in ("on", "1", "yes", "true"):
+        raise Cant(f"{model} could bill an API. Use a local model (ollama/...), or set HIHI_PI_SUBSCRIPTION=on "
+                   "once Pi is signed in with a plan (pi auth login).")
+    return model
+
+
+def engines():
+    """Who can take a job on this computer."""
+    out = []
+    if helpers.claude_program():
+        out.append({"id": "claude", "name": "Claude Code", "plan": "your claude.ai plan"})
+    if pi_program():
+        try:
+            model = pi_model()
+            out.append({"id": "pi", "name": "Pi", "plan": model if PI_LOCAL.match(model) else f"{model}, on your plan"})
+        except Cant as e:
+            out.append({"id": "pi", "name": "Pi", "off": str(e)})
+    return out
+
+
+def _pi_parts():
+    """What Pi needs to run in its jail: (the program, folders to show it read-only, PATH)."""
+    prog = os.path.realpath(pi_program())
+    ro, path = [], ["/usr/local/bin", "/usr/bin", "/bin"]
+    top = prog
+    while top not in ("/", "") and os.path.basename(top) != "node_modules":
+        top = os.path.dirname(top)
+    ro.append(os.path.dirname(top) if os.path.basename(top) == "node_modules" else os.path.dirname(prog))
+    try:
+        with open(prog, "rb") as f:
+            node_script = b"node" in f.readline(200)
+    except OSError:
+        node_script = False
+    node = shutil.which("node") if node_script else None
+    if node:
+        real = os.path.realpath(node)
+        ro.append(os.path.dirname(os.path.dirname(real)))
+        path.insert(0, os.path.dirname(real))
+    return prog, [r for r in ro if not r.startswith("/usr/")], ":".join(path)
+
+
+def pi_jail(cmd, copy):
+    """Pi's argv inside bubblewrap: the job's copy read and write, Pi, Node and ~/.pi, the network
+    (for the model), and nothing else of yours: no other files, no /run, no GPU."""
+    if not bwrap():
+        raise Cant("Pi runs in a bubblewrap jail here, so it needs bubblewrap (sudo apt install bubblewrap).")
+    prog, ro, path = _pi_parts()
+    home = os.path.realpath(HOME)
+    argv = [bwrap(), "--die-with-parent", "--unshare-all", "--share-net", "--cap-drop", "ALL", "--clearenv",
+            "--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/home"]
+    argv += ["--dir", home]                               # empty: the jail starts from nothing but what is bound
+    for top in ("bin", "sbin", "lib", "lib32", "lib64", "libx32"):
+        p = "/" + top
+        if os.path.islink(p):
+            argv += ["--symlink", os.readlink(p), p]
+        elif os.path.isdir(p):
+            argv += ["--ro-bind", p, p]
+    for e in SANDBOX_ETC + ["resolv.conf", "hosts", "host.conf", "gai.conf"]:
+        argv += ["--ro-bind-try", "/etc/" + e, "/etc/" + e]
+    for r in ro:
+        argv += ["--ro-bind", r, r]
+    argv += ["--bind-try", os.path.join(home, ".pi"), os.path.join(home, ".pi"),   # its sign-in and models
+             "--bind", copy, copy, "--chdir", copy,
+             "--setenv", "HOME", home, "--setenv", "PATH", path, "--setenv", "LANG", "C.UTF-8", "--setenv", "TERM", "dumb",
+             "--", prog] + cmd[1:]
+    return argv
+
+
+def pi_cmd():
+    return [pi_program(), "--mode", "json", "--no-session", "--tools", PI_TOOLS, "--no-extensions", "--no-skills",
+            "--no-mcp", "--no-context-files", "--no-prompt-templates", "--no-themes", "--model", pi_model(),
+            "--", "Do the job written above, in this folder."], helpers.clean_env()
+
+
+def pi_read(line, seen):
+    """One line of Pi's --mode json stream -> the same events as claude_read."""
+    try:
+        m = json.loads(line)
+    except ValueError:
+        return
+    kind = m.get("type")
+    if kind == "tool_execution_start":
+        yield {"kind": "tool", "name": str(m.get("toolName") or "tool").capitalize(), "args": m.get("args") or {}}
+    elif kind == "message_end":
+        msg = m.get("message") or {}
+        if msg.get("role") == "assistant":
+            parts = msg.get("content") or []
+            text = "".join(c.get("text", "") for c in parts if isinstance(c, dict) and c.get("type") == "text") if isinstance(parts, list) else str(parts)
+            if text.strip():
+                seen["said"] = text.strip()
+            if msg.get("stopReason") == "error" or msg.get("errorMessage"):
+                seen["failed"] = str(msg.get("errorMessage") or "it stopped with an error")
+    elif kind == "auto_retry_end" and m.get("success") is False:
+        seen["failed"] = str(m.get("finalError") or "it gave up")
+    elif kind == "message_update":
+        ev = m.get("assistantMessageEvent") or {}
+        if ev.get("type") == "error":
+            seen["failed"] = str(ev.get("error") or ev.get("reason") or "error")
+    elif kind in ("agent_end", "agent_settled") and not seen.get("done"):
+        if kind == "agent_end" and m.get("willRetry"):          # it tries again; wait for that
+            return
+        seen["done"] = True
+        if seen.get("failed") and not seen.get("said"):
+            yield {"kind": "error", "text": f"Pi: {seen['failed']}"[:2000]}
+        else:
+            yield {"kind": "answer", "text": seen.get("said") or "Pi finished without saying what it did."}
+
+
+def claude_cmd():
+    deny = [f"Read({p})" for p in SECRETS] + [f"Edit({p})" for p in SECRETS] + [f"Write({p})" for p in SECRETS]
+    cmd = [helpers.claude_program(), "-p", "--output-format", "stream-json", "--verbose",
+           "--restricted",                       # file tools stay in the copy; nothing that runs code
+           "--tools", "Read,Glob,Grep,Edit,Write",
+           "--strict-mcp-config",                # no MCP servers, so no account connectors
+           "--permission-mode", "acceptEdits",   # edits in the copy go ahead; anything else is denied
+           "--permission-prompts", "none",
+           "--settings", json.dumps({"permissions": {"deny": deny}})]
+    if settings().get("HIHI_CLAUDE_MODEL"):
+        cmd += ["--model", settings()["HIHI_CLAUDE_MODEL"]]
+    return cmd, helpers.clean_env()
+
+
+PROMPT = ("You are working on a copy of the person's project, on a branch of its own, for the Loyd window. "
+          "Do the job below by reading and editing files here. You can't run commands. Keep the change "
+          "small and focused on the job. When you are done, say in a few plain sentences what you changed "
+          "and anything they should check.\n\nThe job:\n")
+
+
+def run_claude(j, emit, gone, most):
+    pi = j.get("engine") == "pi"
+    cmd, env = pi_cmd() if pi else claude_cmd()
+    if not cmd[0]:
+        raise Cant("Pi isn't installed on this computer." if pi else "Claude Code isn't installed on this computer.")
+    if pi:
+        cmd = pi_jail(cmd, j["copy"])
+    read = pi_read if pi else helpers.claude_read
+    who = "Pi" if pi else "Claude"
+    with tempfile.TemporaryFile() as given:              # the job goes in on stdin, not in `ps`
+        given.write((PROMPT + j["ask"] + "\n\n").encode())      # Pi puts its own line right after it
+        given.seek(0)
+        try:
+            proc = subprocess.Popen(cmd, cwd=j["copy"], env=env, stdin=given, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True)
+        except OSError as e:
+            raise Cant(f"Claude didn't start: {e.strerror}")
+    seen, t0, buf, last = {}, time.time(), {"out": b"", "err": b""}, []
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, "out")
+    sel.register(proc.stderr, selectors.EVENT_READ, "err")
+    try:
+        while sel.get_map():
+            if gone():
+                return {"kind": "error", "text": "Stopped."}
+            if time.time() - t0 > most:
+                return {"kind": "error", "text": f"{who} took over {most // 60:.0f} minutes, so it was stopped."}
+            for key, _ in sel.select(timeout=0.5):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    chunk = b"\n"
+                *lines, buf[key.data] = (buf[key.data] + chunk).split(b"\n")
+                for raw in lines:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line:
+                        continue
+                    if key.data == "err":
+                        last = (last + [helpers.COLOUR.sub("", line)])[-5:]
+                        continue
+                    for ev in read(line, seen):
+                        if ev["kind"] == "tool":
+                            emit(ev)
+                        else:
+                            seen["end"] = ev
+        proc.wait(timeout=30)
+        return seen.get("end") or {"kind": "error", "text": f"{who}: " + (" ".join(last) or f"ended with code {proc.returncode}")}
+    finally:
+        sel.close()
+        helpers.stop(proc)
+        proc.stdout.close()
+        proc.stderr.close()
+
+
+def changes(j):
+    """What the job changed against where it started, as the code view shows changes."""
+    copy = j["copy"]
+    if not os.path.isdir(copy):
+        raise Cant("The job's copy is gone.")
+    git(["add", "-A", "--", "."], copy)                 # new files count too (only in the copy)
+    names = [n for n in git(["diff", "--cached", "--name-only", "-z", j["base"]], copy).split("\0") if n]
+    stat = {}
+    for line in git(["diff", "--cached", "--numstat", "-z", j["base"]], copy).split("\0"):
+        parts = line.split("\t")
+        if len(parts) == 3:
+            stat[parts[2]] = parts[:2]
+    files, used, cut = [], 0, False
+    for n in names:
+        if CLOSED.search(n):
+            files.append({"name": n, "plus": 0, "minus": 0, "text": None})
+            continue
+        text = git(["diff", "--cached", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", j["base"], "--", n], copy)
+        if used + len(text) > SHOW:
+            cut = True
+            text = text[:max(0, SHOW - used)]
+        used += len(text)
+        plus, minus = stat.get(n, ["0", "0"])
+        files.append({"name": n, "plus": int(plus) if plus.isdigit() else 0, "minus": int(minus) if minus.isdigit() else 0, "text": text})
+    return {"files": files, "new": [], "cut": cut, "path": copy}
+
+
+def keep(j):
+    """Commit the job in its copy, then merge its branch into the checkout's branch."""
+    path, copy = j["repo"], j["copy"]
+    if protected(path):
+        raise Cant("This is hihilabs' own code. It is changed only from an editor session.")
+    if git(["status", "--porcelain", "--untracked-files=no"], path).strip():
+        raise Cant("Your checkout has changes that aren't committed. Commit or put them aside first, so they don't get mixed in.")
+    on = git(["rev-parse", "--abbrev-ref", "HEAD"], path).strip()
+    if on == "HEAD":
+        raise Cant("Your checkout isn't on a branch, so there is nothing to keep it on.")
+    git(["add", "-A", "--", "."], copy)
+    if git(["diff", "--cached", "--name-only", j["base"]], copy).strip():
+        msg = "Claude in the Loyd window: " + " ".join(j["ask"].split())[:200]
+        git(["-c", "user.name=Claude (Loyd window)", "-c", "user.email=loyd@localhost", "-c", "commit.gpgsign=false",
+             "commit", "-q", "--no-verify", "-m", msg], copy)
+    else:
+        raise Cant("Claude didn't change anything, so there is nothing to keep.")
+    r = subprocess.run(GIT + ["-c", "commit.gpgsign=false", "merge", "--no-ff", "--no-edit", "-m", f"Keep {j['branch']}: {' '.join(j['ask'].split())[:120]}", j["branch"]],
+                       cwd=path, capture_output=True, text=True, env=helpers.clean_env(), stdin=subprocess.DEVNULL, timeout=60)
+    if r.returncode != 0:
+        said = (r.stdout + r.stderr).strip()
+        git(["merge", "--abort"], path, check=False)
+        if "CONFLICT" in said or "conflict" in said:
+            raise Cant("It doesn't merge cleanly with what your checkout has now. Nothing was changed; the copy is still there.")
+        raise Cant("git didn't merge it: " + (said.splitlines()[-1] if said else "no reason given") + " Nothing was changed.")
+    drop(j, branch_too=True)
+    return _set(j["id"], state="kept", kept_on=on, ended=time.time())
+
+
+def drop(j, branch_too=True):
+    path = j["repo"]
+    git(["worktree", "remove", "--force", j["copy"]], path, check=False)
+    shutil.rmtree(j["copy"], ignore_errors=True)
+    git(["worktree", "prune"], path, check=False)
+    if branch_too:
+        git(["branch", "-D", j["branch"]], path, check=False)
+    return _set(j["id"], state=j.get("state") if j.get("state") == "kept" else "dropped", ended=time.time())
+
+
+# ── the code view on your folders ────────────────────────────────────────────
+# The window's codeview.py, loaded here with its shell pointed at this computer. It only looks,
+# and only inside the code folders.
+
+def _codeview():
+    root = os.path.dirname(os.path.dirname(HERE))
+    fake_tools = types.SimpleNamespace(shell_start=lambda script, readonly=False: (subprocess.Popen(
+        ["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=roots()[0] if roots() else HOME, env=helpers.clean_env(), start_new_session=True), None))
+    fake_audit = types.SimpleNamespace(record=lambda *a, **k: None)
+    saved = {n: sys.modules.get(n) for n in ("tools", "audit", "secretguard")}
+    was, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        sys.modules["tools"], sys.modules["audit"] = fake_tools, fake_audit
+        sys.modules.pop("secretguard", None)
+        sys.path.insert(0, root)
+        spec = importlib.util.spec_from_file_location("loyd_codeview", os.path.join(root, "codeview.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    finally:
+        sys.path.remove(root)
+        sys.dont_write_bytecode = was
+        for n, m in saved.items():
+            if m is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = m
+
+
+_cv = None
+
+
+def inside(path):
+    """The real path, when it is inside one of the code folders; else Cant."""
+    real = os.path.realpath(os.path.expanduser(str(path or "")))
+    if not any(real == r or real.startswith(r + os.sep) for r in roots()):
+        raise Cant("That isn't in your code folders (HIHI_WORK_DIRS), so the room can't show it.")
+    return real
+
+
+def look(what, path):
+    global _cv
+    if _cv is None:
+        _cv = _codeview()
+    path = str(path or "") or (roots()[0] if roots() else "")
+    if not path:
+        raise Cant("You have no code folders here yet (~/Projects, ~/code, ~/src or ~/Documents, or HIHI_WORK_DIRS).")
+    inside(path)
+    fn = {"folder": _cv.folder, "file": _cv.file, "changes": _cv.changes}.get(what)
+    if not fn:
+        raise Cant("The code view asked for something it doesn't have.")
+    try:
+        got = fn(types.SimpleNamespace(kind="local", name="this computer"), path, "desk")
+    except _cv.Cant as e:
+        raise Cant(str(e))
+    if what != "file":
+        inside(got["path"])                               # where it ended up, links followed
+    else:
+        got.update(_editable(path, got))
+    got["roots"] = roots()
+    return got
+
+
+EDIT_MOST = 180_000                                       # bytes: fits one request to the window (256 KB)
+
+
+def _editable(path, got):
+    """Whether the room may edit this file, and the fingerprint a save must match."""
+    real = inside(path)
+    why = None
+    if got.get("text") is None or got.get("cut"):
+        why = "Only whole text files are edited here."
+    elif protected(os.path.dirname(real)):
+        why = "This is hihilabs' own code. It is changed only from an editor session."
+    if why:
+        return {"editable": False, "why": why}
+    try:
+        with open(real, "rb") as f:
+            raw = f.read(EDIT_MOST + 1)
+        raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {"editable": False, "why": "Only plain UTF-8 text files are edited here."}
+    if len(raw) > EDIT_MOST:
+        return {"editable": False, "why": "That file is too big to edit here."}
+    import hashlib
+    return {"editable": True, "sha": hashlib.sha256(raw).hexdigest()}
+
+
+def save(path, text, was):
+    """Writes text to a file that is still what you opened (was: its fingerprint then)."""
+    import hashlib
+    global _cv
+    if _cv is None:
+        _cv = _codeview()
+    if not isinstance(text, str) or not isinstance(was, str):
+        raise Cant("Nothing to save.")
+    real = inside(path)
+    if _cv.closed(real) or _cv.closed(str(path)):
+        raise Cant("Kept closed: this kind of file usually holds keys or passwords.")
+    if protected(os.path.dirname(real)):
+        raise Cant("This is hihilabs' own code. It is changed only from an editor session, never from the app.")
+    if not os.path.isfile(real) or os.path.islink(path):
+        raise Cant("Only a file that is already there is edited here.")
+    body = text.encode("utf-8")
+    if len(body) > EDIT_MOST:
+        raise Cant("That is too big to save here.")
+    with open(real, "rb") as f:
+        now = f.read(EDIT_MOST + 1)
+    if hashlib.sha256(now).hexdigest() != was:
+        raise Cant("The file changed since you opened it, so nothing was saved. Open it again to see what's there now.")
+    mode = os.stat(real).st_mode & 0o7777
+    tmp = os.path.join(os.path.dirname(real), f".{os.path.basename(real)}.loyd-{secrets.token_hex(3)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(body)
+        os.replace(tmp, real)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return {"path": str(path), "size": len(body), "sha": hashlib.sha256(body).hexdigest(), "saved": True}
+
+
+# ── the live terminal on this computer ───────────────────────────────────────
+TERMS = {}                                                # id -> {"pid", "code", "cwd", "at"}
+SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSW|CREDENTIAL|COOKIE", re.I)   # as secretguard.py
+TERM_MOST = 6
+
+
+def terminal_on():
+    return settings().get("HIHI_DESK_TERMINAL", "").lower() in ("on", "1", "yes", "true")
+
+
+def set_terminal(on):
+    """Writes HIHI_DESK_TERMINAL into helpers.env, keeping every other line as it was."""
+    f = os.path.join(helpers.HIHI_HOME, "helpers.env")   # where settings() reads it
+    try:
+        with open(f) as fh:
+            lines = [ln for ln in fh.read().splitlines() if not ln.strip().startswith("HIHI_DESK_TERMINAL=")]
+    except OSError:
+        lines = []
+    lines.append(f"HIHI_DESK_TERMINAL={'on' if on else 'off'}")
+    os.makedirs(helpers.HIHI_HOME, exist_ok=True)
+    tmp = f + ".tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    os.replace(tmp, f)
+    if not on:
+        for tid in list(TERMS):
+            end_term(tid)
+    return terminal_on()
+
+
+def _reap(tid, pid):
+    try:
+        _, status = os.waitpid(pid, 0)
+        code = os.waitstatus_to_exitcode(status)
+    except ChildProcessError:
+        code = -1
+    TERMS.get(tid, {})["code"] = code
+
+
+SANDBOX_ETC = ["alternatives", "bash.bashrc", "inputrc", "localtime", "terminfo", "ssl", "ca-certificates",
+               "nsswitch.conf", "ld.so.cache", "ld.so.conf", "ld.so.conf.d", "vim", "nanorc", "gitconfig",
+               "mime.types", "magic", "profile.d", "environment"]
+
+
+def bwrap():
+    return shutil.which("bwrap") or ""
+
+
+def sandbox_argv(folder):
+    """A jail with only `folder`, mounted at /home/friend/<its name>. No network, a bare /dev (no GPU),
+    no /run (no desktop, no sockets), nothing of /home or /root, a fresh /tmp, and no inherited environment."""
+    name = re.sub(r"[^\w.-]", "_", os.path.basename(folder)) or "project"
+    inside_ = f"/home/friend/{name}"
+    # No --new-session: the jail keeps this pseudo-terminal as its own, so Ctrl-C works. Nothing outside
+    # reads that terminal (the window holds its other end), so typing pushed into it reaches only the jail.
+    argv = [bwrap(), "--die-with-parent", "--unshare-all", "--cap-drop", "ALL", "--clearenv",
+            "--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--tmpfs", "/home", "--dir", "/home/friend", "--bind", folder, inside_, "--chdir", inside_]
+    for top in ("bin", "sbin", "lib", "lib32", "lib64", "libx32"):
+        p = "/" + top
+        if os.path.islink(p):
+            argv += ["--symlink", os.readlink(p), p]
+        elif os.path.isdir(p):
+            argv += ["--ro-bind", p, p]
+    for e in SANDBOX_ETC:
+        argv += ["--ro-bind-try", "/etc/" + e, "/etc/" + e]
+    argv += ["--setenv", "HOME", "/home/friend", "--setenv", "USER", "friend", "--setenv", "TERM", "xterm-256color",
+             "--setenv", "COLORTERM", "truecolor", "--setenv", "LANG", "C.UTF-8",
+             "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "PS1", "sandbox:\\w$ ",
+             "--hostname", "sandbox", "--", "/bin/bash", "--noprofile", "--norc", "-i"]
+    return argv
+
+
+def open_term(cwd, cols, rows, sandbox=False):
+    """A login shell on a new pseudo-terminal; -> (id, the terminal's master end).
+    sandbox: the friend's jail instead (see sandbox_argv)."""
+    if not terminal_on():
+        raise Cant("The terminal on this computer is off. Switch it on in the room first.")
+    live = [t for t in TERMS.values() if t.get("code") is None]
+    if len(live) >= TERM_MOST:
+        raise Cant(f"{TERM_MOST} terminals are open on this computer already. End one first.")
+    start = inside(cwd or (roots()[0] if roots() else ""))
+    if not os.path.isdir(start):
+        raise Cant("That folder isn't there any more.")
+    if sandbox:
+        if start in roots():
+            raise Cant("A sandbox holds one project's folder, not all of your code folders. Pick the project's folder first.")
+        if protected(start):
+            raise Cant("This is hihilabs' own code. It is changed only from an editor session, so it gets no sandbox.")
+        if not bwrap():
+            raise Cant("Sandboxes need bubblewrap on this computer (sudo apt install bubblewrap).")
+        argv = sandbox_argv(start)
+    else:
+        shell = os.environ.get("SHELL") or "/bin/bash"
+        if not os.access(shell, os.X_OK):
+            shell = "/bin/sh"
+        argv = [shell, "-l"] if os.path.basename(shell) in ("bash", "zsh", "sh", "fish", "dash") else [shell]
+    env = helpers.clean_env()                             # no metered keys, as for Claude
+    for k in list(env):                                   # nor Loyd's or this helper's settings, nor
+        if k.startswith(("HIHI_", "LOYD_")) or SECRET_NAME.search(k):     # anything named like a secret
+            env.pop(k)
+    env.update(TERM="xterm-256color", COLORTERM="truecolor", LOYD_TERMINAL="1")
+    env.setdefault("LANG", "C.UTF-8")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid, fd = pty.fork()
+    if pid == 0:                                          # the child: only exec from here on
+        try:
+            for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGPIPE, signal.SIGTSTP, signal.SIGTTIN,
+                        signal.SIGTTOU, signal.SIGXFSZ, signal.SIGHUP, signal.SIGTERM, signal.SIGCHLD):
+                signal.signal(sig, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_SETMASK, [])
+            os.chdir(start)
+            os.execvpe(argv[0], argv, env)
+        except BaseException:
+            os._exit(127)
+    try:
+        import fcntl, struct, termios
+        c, r = max(20, min(int(cols or 100), 500)), max(5, min(int(rows or 30), 200))
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", r, c, 0, 0))
+    except (OSError, ValueError, TypeError):
+        pass
+    tid = secrets.token_urlsafe(9)
+    TERMS[tid] = {"pid": pid, "code": None, "cwd": start, "at": time.time(), "sandbox": sandbox}
+    threading.Thread(target=_reap, args=(tid, pid), daemon=True).start()
+    return tid, fd
+
+
+def end_term(tid):
+    t = TERMS.get(str(tid or ""))
+    if not t or t.get("code") is not None:
+        return
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        try:
+            os.killpg(t["pid"], sig)
+        except OSError:
+            pass
+
+    def hard():
+        if t.get("code") is None:
+            try:
+                os.killpg(t["pid"], signal.SIGKILL)
+            except OSError:
+                pass
+    threading.Timer(3, hard).start()
+
+
+# ── the socket ───────────────────────────────────────────────────────────────
+
+_one_at_a_time = threading.Lock()
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.connection.settimeout(30)
+        try:
+            req = json.loads(self.rfile.readline(MAX_REQUEST))
+            op = req.get("op")
+        except (OSError, ValueError, AttributeError):
+            return
+
+        def emit(event):
+            try:
+                self.wfile.write(json.dumps(event).encode() + b"\n")
+                self.wfile.flush()
+            except OSError:
+                pass
+
+        def gone():
+            try:
+                import select
+                if not select.select([self.connection], [], [], 0)[0]:
+                    return False
+                return self.connection.recv(1, socket.MSG_PEEK) == b""
+            except OSError:
+                return True
+
+        try:
+            if op == "save":
+                return emit(save(req.get("path"), req.get("text"), req.get("was")))
+            if op == "look":
+                return emit(look(str(req.get("what") or ""), req.get("path")))
+            if op == "desk":
+                return emit({"roots": roots(), "terminal": terminal_on()})
+            if op == "desk_set":
+                return emit({"roots": roots(), "terminal": set_terminal(req.get("terminal") is True)})
+            if op in ("term", "sandbox"):
+                tid, fd = open_term(req.get("cwd"), req.get("cols"), req.get("rows"), sandbox=op == "sandbox")
+                try:
+                    socket.send_fds(self.connection, [json.dumps({"kind": "term", "id": tid, "cwd": TERMS[tid]["cwd"]}).encode() + b"\n"], [fd])
+                finally:
+                    os.close(fd)                              # the window holds it now
+                return
+            if op == "term_end":
+                end_term(req.get("id"))
+                return emit({"ok": True})
+            if op == "term_code":
+                t = TERMS.get(str(req.get("id") or ""))
+                return emit({"code": t.get("code") if t else -1, "known": bool(t)})
+            if op == "repos":
+                return emit({"repos": find_repos(), "roots": roots(), "claude": bool(helpers.claude_program()), "engines": engines()})
+            if op == "jobs":
+                want = str(req.get("repo") or "")
+                return emit({"jobs": [j for j in jobs().values() if not want or j.get("repo") == want]})
+            if op == "diff":
+                return emit(changes(_job(req.get("id"))))
+            if op == "keep":
+                return emit({"job": keep(_job(req.get("id")))})
+            if op == "drop":
+                return emit({"job": drop(_job(req.get("id")))})
+            if op == "work":
+                ask = req.get("ask")
+                if not isinstance(ask, str) or not ask.strip():
+                    raise Cant("What should Claude do?")
+                path = repo(req.get("repo"))
+                engine = "pi" if req.get("engine") == "pi" else "claude"
+                if engine == "pi":
+                    if not pi_program():
+                        raise Cant("Pi isn't installed on this computer.")
+                    pi_model()                                   # allowances only, or Cant
+                elif not helpers.claude_program():
+                    raise Cant("Claude Code isn't installed on this computer.")
+                if not _one_at_a_time.acquire(blocking=False):
+                    raise Cant("Claude is already on a job. Try again when it's done.")
+                try:
+                    j = start_copy(path, ask.strip(), engine)
+                    emit({"kind": "started", "job": j})
+                    end = run_claude(j, emit, gone, int(settings().get("HIHI_WORK_TIMEOUT") or 1200))
+                    d = changes(j)
+                    j = _set(j["id"], state="done" if end["kind"] == "answer" else "failed", said=end.get("text", "")[:4000],
+                             files=len(d["files"]), ended=time.time())
+                    emit({"kind": "done", "job": j, "end": end, "changes": d})
+                finally:
+                    _one_at_a_time.release()
+                return
+            emit({"kind": "error", "text": "The work helper didn't understand that."})
+        except Cant as e:
+            emit({"kind": "error", "text": str(e)})
+        except (subprocess.SubprocessError, OSError) as e:
+            emit({"kind": "error", "text": f"That didn't work: {e}"})
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def socket_path():
+    return settings().get("HIHI_WORK_SOCKET") or os.path.join(os.path.dirname(helpers.socket_path()), "work.sock")
+
+
+def listen(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    probe = socket.socket(socket.AF_UNIX)
+    try:
+        probe.connect(path)
+        return None                                     # another copy is already serving
+    except OSError:
+        pass
+    finally:
+        probe.close()
+    if os.path.exists(path):
+        os.unlink(path)
+    old = os.umask(0o177)                               # the socket is yours alone
+    try:
+        return Server(path, Handler)
+    finally:
+        os.umask(old)
+
+
+def follow_updates(every=5.0):
+    me = os.path.abspath(__file__)
+    was = os.path.getmtime(me)
+    while True:
+        time.sleep(every)
+        try:
+            now = os.path.getmtime(me)
+        except OSError:
+            continue
+        if now != was and not any(t.get("code") is None for t in TERMS.values()) and _one_at_a_time.acquire(blocking=False):
+            os.execv(sys.executable, [sys.executable, me])
+
+
+def main(argv):
+    if argv == ["check"]:
+        print("code folders: " + (", ".join(roots()) or "none (set HIHI_WORK_DIRS)"))
+        print(f"claude:       {helpers.claude_program() or 'not found'}")
+        print(f"terminal:     {'on' if terminal_on() else 'off (switch it on in a room)'}")
+        for r in find_repos():
+            print(f"  {r['path']}{'  (hihilabs: never changed from here)' if r['never'] else ''}")
+        return 0
+    if argv:
+        print("usage: loyd-work [check]", file=sys.stderr)
+        return 2
+    srv = listen(socket_path())
+    if srv:
+        threading.Thread(target=follow_updates, daemon=True).start()
+        with srv:
+            srv.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
