@@ -14,6 +14,7 @@ scrolls. Private is your main colour with dots, shared is your second colour wit
 read apart by texture as well as colour (the Loyd window shows the same strips, plus a plain green
 one for a solo project). The Rooms list groups rooms the same way, Private then Shared, with the
 texture on each card's edge.
+Settings says which Loyd app this is ("Loyd app 0.32") under its title, from the next build on.
 0.33: **A room's terminal, from the Rooms screen.** Every room has a Terminal tab. It lists the
 terminals shown in the room: tap one to watch it, or to type in the sandbox its owner opened for you
 (the whole screen, with Esc, Tab, Ctrl and arrow keys above the keyboard). For a room of your own it
