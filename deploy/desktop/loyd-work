@@ -15,6 +15,12 @@ bridge folder as hihi-helpers), and does a few fixed things, nothing else:
             Only when your checkout has nothing uncommitted, so nothing of yours is mixed in.
   drop      throw the copy and its branch away
   jobs      what is open
+  look      the room's code view on your real folders: a folder, a file, or what changed
+            (the window's own codeview.py, run here, only inside your code folders)
+  term      the room's live terminal on this computer, as you, starting in one of your code
+            folders. Off until you switch it on in the window (HIHI_DESK_TERMINAL=on in
+            helpers.env). The shell's pseudo-terminal is handed to the window over this socket,
+            so what you type goes straight to it; this helper keeps the shell and ends it.
 
 hihi-helpers stays look-only; changing code lives here, where it can be read on its own.
 
@@ -36,7 +42,9 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import pty
 import re
+import signal
 import secrets
 import selectors
 import shutil
@@ -47,6 +55,8 @@ import sys
 import tempfile
 import threading
 import time
+import types
+import warnings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_loader("hihi_helpers", importlib.machinery.SourceFileLoader(
@@ -329,6 +339,171 @@ def drop(j, branch_too=True):
     return _set(j["id"], state=j.get("state") if j.get("state") == "kept" else "dropped", ended=time.time())
 
 
+# ── the code view on your folders ────────────────────────────────────────────
+# The window's codeview.py, loaded here with its shell pointed at this computer. It only looks,
+# and only inside the code folders.
+
+def _codeview():
+    root = os.path.dirname(os.path.dirname(HERE))
+    fake_tools = types.SimpleNamespace(shell_start=lambda script, readonly=False: (subprocess.Popen(
+        ["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=roots()[0] if roots() else HOME, env=helpers.clean_env(), start_new_session=True), None))
+    fake_audit = types.SimpleNamespace(record=lambda *a, **k: None)
+    saved = {n: sys.modules.get(n) for n in ("tools", "audit", "secretguard")}
+    was, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        sys.modules["tools"], sys.modules["audit"] = fake_tools, fake_audit
+        sys.modules.pop("secretguard", None)
+        sys.path.insert(0, root)
+        spec = importlib.util.spec_from_file_location("loyd_codeview", os.path.join(root, "codeview.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    finally:
+        sys.path.remove(root)
+        sys.dont_write_bytecode = was
+        for n, m in saved.items():
+            if m is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = m
+
+
+_cv = None
+
+
+def inside(path):
+    """The real path, when it is inside one of the code folders; else Cant."""
+    real = os.path.realpath(os.path.expanduser(str(path or "")))
+    if not any(real == r or real.startswith(r + os.sep) for r in roots()):
+        raise Cant("That isn't in your code folders (HIHI_WORK_DIRS), so the room can't show it.")
+    return real
+
+
+def look(what, path):
+    global _cv
+    if _cv is None:
+        _cv = _codeview()
+    path = str(path or "") or (roots()[0] if roots() else "")
+    if not path:
+        raise Cant("You have no code folders here yet (~/Projects, ~/code, ~/src or ~/Documents, or HIHI_WORK_DIRS).")
+    inside(path)
+    fn = {"folder": _cv.folder, "file": _cv.file, "changes": _cv.changes}.get(what)
+    if not fn:
+        raise Cant("The code view asked for something it doesn't have.")
+    try:
+        got = fn(types.SimpleNamespace(kind="local", name="this computer"), path, "desk")
+    except _cv.Cant as e:
+        raise Cant(str(e))
+    if what != "file":
+        inside(got["path"])                               # where it ended up, links followed
+    got["roots"] = roots()
+    return got
+
+
+# ── the live terminal on this computer ───────────────────────────────────────
+TERMS = {}                                                # id -> {"pid", "code", "cwd", "at"}
+SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSW|CREDENTIAL|COOKIE", re.I)   # as secretguard.py
+TERM_MOST = 6
+
+
+def terminal_on():
+    return settings().get("HIHI_DESK_TERMINAL", "").lower() in ("on", "1", "yes", "true")
+
+
+def set_terminal(on):
+    """Writes HIHI_DESK_TERMINAL into helpers.env, keeping every other line as it was."""
+    f = os.path.join(helpers.HIHI_HOME, "helpers.env")   # where settings() reads it
+    try:
+        with open(f) as fh:
+            lines = [ln for ln in fh.read().splitlines() if not ln.strip().startswith("HIHI_DESK_TERMINAL=")]
+    except OSError:
+        lines = []
+    lines.append(f"HIHI_DESK_TERMINAL={'on' if on else 'off'}")
+    os.makedirs(helpers.HIHI_HOME, exist_ok=True)
+    tmp = f + ".tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    os.replace(tmp, f)
+    if not on:
+        for tid in list(TERMS):
+            end_term(tid)
+    return terminal_on()
+
+
+def _reap(tid, pid):
+    try:
+        _, status = os.waitpid(pid, 0)
+        code = os.waitstatus_to_exitcode(status)
+    except ChildProcessError:
+        code = -1
+    TERMS.get(tid, {})["code"] = code
+
+
+def open_term(cwd, cols, rows):
+    """A login shell on a new pseudo-terminal; -> (id, the terminal's master end)."""
+    if not terminal_on():
+        raise Cant("The terminal on this computer is off. Switch it on in the room first.")
+    live = [t for t in TERMS.values() if t.get("code") is None]
+    if len(live) >= TERM_MOST:
+        raise Cant(f"{TERM_MOST} terminals are open on this computer already. End one first.")
+    start = inside(cwd or (roots()[0] if roots() else ""))
+    if not os.path.isdir(start):
+        raise Cant("That folder isn't there any more.")
+    shell = os.environ.get("SHELL") or "/bin/bash"
+    if not os.access(shell, os.X_OK):
+        shell = "/bin/sh"
+    argv = [shell, "-l"] if os.path.basename(shell) in ("bash", "zsh", "sh", "fish", "dash") else [shell]
+    env = helpers.clean_env()                             # no metered keys, as for Claude
+    for k in list(env):                                   # nor Loyd's or this helper's settings, nor
+        if k.startswith(("HIHI_", "LOYD_")) or SECRET_NAME.search(k):     # anything named like a secret
+            env.pop(k)
+    env.update(TERM="xterm-256color", COLORTERM="truecolor", LOYD_TERMINAL="1")
+    env.setdefault("LANG", "C.UTF-8")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid, fd = pty.fork()
+    if pid == 0:                                          # the child: only exec from here on
+        try:
+            for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGPIPE, signal.SIGTSTP, signal.SIGTTIN,
+                        signal.SIGTTOU, signal.SIGXFSZ, signal.SIGHUP, signal.SIGTERM, signal.SIGCHLD):
+                signal.signal(sig, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_SETMASK, [])
+            os.chdir(start)
+            os.execvpe(argv[0], argv, env)
+        except BaseException:
+            os._exit(127)
+    try:
+        import fcntl, struct, termios
+        c, r = max(20, min(int(cols or 100), 500)), max(5, min(int(rows or 30), 200))
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", r, c, 0, 0))
+    except (OSError, ValueError, TypeError):
+        pass
+    tid = secrets.token_urlsafe(9)
+    TERMS[tid] = {"pid": pid, "code": None, "cwd": start, "at": time.time()}
+    threading.Thread(target=_reap, args=(tid, pid), daemon=True).start()
+    return tid, fd
+
+
+def end_term(tid):
+    t = TERMS.get(str(tid or ""))
+    if not t or t.get("code") is not None:
+        return
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        try:
+            os.killpg(t["pid"], sig)
+        except OSError:
+            pass
+
+    def hard():
+        if t.get("code") is None:
+            try:
+                os.killpg(t["pid"], signal.SIGKILL)
+            except OSError:
+                pass
+    threading.Timer(3, hard).start()
+
+
 # ── the socket ───────────────────────────────────────────────────────────────
 
 _one_at_a_time = threading.Lock()
@@ -360,6 +535,25 @@ class Handler(socketserver.StreamRequestHandler):
                 return True
 
         try:
+            if op == "look":
+                return emit(look(str(req.get("what") or ""), req.get("path")))
+            if op == "desk":
+                return emit({"roots": roots(), "terminal": terminal_on()})
+            if op == "desk_set":
+                return emit({"roots": roots(), "terminal": set_terminal(req.get("terminal") is True)})
+            if op == "term":
+                tid, fd = open_term(req.get("cwd"), req.get("cols"), req.get("rows"))
+                try:
+                    socket.send_fds(self.connection, [json.dumps({"kind": "term", "id": tid, "cwd": TERMS[tid]["cwd"]}).encode() + b"\n"], [fd])
+                finally:
+                    os.close(fd)                              # the window holds it now
+                return
+            if op == "term_end":
+                end_term(req.get("id"))
+                return emit({"ok": True})
+            if op == "term_code":
+                t = TERMS.get(str(req.get("id") or ""))
+                return emit({"code": t.get("code") if t else -1, "known": bool(t)})
             if op == "repos":
                 return emit({"repos": find_repos(), "roots": roots(), "claude": bool(helpers.claude_program())})
             if op == "jobs":
@@ -434,7 +628,7 @@ def follow_updates(every=5.0):
             now = os.path.getmtime(me)
         except OSError:
             continue
-        if now != was and _one_at_a_time.acquire(blocking=False):
+        if now != was and not any(t.get("code") is None for t in TERMS.values()) and _one_at_a_time.acquire(blocking=False):
             os.execv(sys.executable, [sys.executable, me])
 
 
@@ -442,6 +636,7 @@ def main(argv):
     if argv == ["check"]:
         print("code folders: " + (", ".join(roots()) or "none (set HIHI_WORK_DIRS)"))
         print(f"claude:       {helpers.claude_program() or 'not found'}")
+        print(f"terminal:     {'on' if terminal_on() else 'off (switch it on in a room)'}")
         for r in find_repos():
             print(f"  {r['path']}{'  (hihilabs: never changed from here)' if r['never'] else ''}")
         return 0

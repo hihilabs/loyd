@@ -23,7 +23,10 @@
 })();
 
 const LIVE = new Map();                 // session key -> { s, box, term, fit, id, at, out, busy, ended }
-const liveOk = s => !!(s && me && me.live && !me.hosted && (places.get(s.place) || {}).kind === 'local' && window.Terminal);
+// On your computer through the window's helper once you switch it on (deploy/desktop/loyd-work),
+// else on Loyd's own machine when changing things is on there.
+const deskTerm = () => !!(me && me.desk && me.desk.terminal);
+const liveOk = s => !!(s && me && !me.hosted && window.Terminal && (deskTerm() || (me.live && (places.get(s.place) || {}).kind === 'local')));
 const isLive = s => liveOk(s) && s.mode === 'sh';
 
 function liveTheme() {
@@ -82,21 +85,23 @@ function drawLiveBar(L) {
   const s = L.s, p = places.get(s.place) || {};
   L.bar.replaceChildren(
     el('span', { class: 'open-tag', title: 'A real shell on this computer: what you type runs at once' }, 'Live'),
-    el('span', { class: 'meta' }, ` ${p.acts || p.name}${L.cwd ? ' · ' + L.cwd : ''}`),
+    el('span', { class: 'meta' }, ` ${L.on === 'desk' ? 'your computer' : p.acts || p.name}${L.cwd ? ' · ' + L.cwd : ''}`),
     el('span', { class: 'grow' }),
     L.ended ? el('button', { type: 'button', class: 'go', onclick: () => { L.term.reset(); startLive(L); } }, 'Start again')
       : el('button', { type: 'button', title: 'End this shell and whatever runs in it', onclick: () => endLive(s) }, 'End'));
 }
 
 // Where a project's terminal opens: its folder (from the code view), else where its shell was.
+// On your computer it is one of your code folders; the helper starts in the first one.
 async function liveFolder(s) {
+  const desk = deskTerm();
   if (s.project) {
     try {
       const r = await api('code/folder' + q({ place: s.place, id: s.project }));
-      if (r.folder && r.folder.on === s.place) return r.folder.path;
+      if (r.folder && r.folder.on === (desk ? 'desk' : s.place)) return { on: desk ? 'desk' : '', cwd: r.folder.path };
     } catch { /* no folder kept */ }
   }
-  return s.cwd || '';
+  return desk ? { on: 'desk', cwd: '' } : { on: '', cwd: s.cwd || '' };
 }
 async function startLive(L) {
   const s = L.s;
@@ -104,8 +109,9 @@ async function startLive(L) {
   L.busy = true; L.ended = false; L.at = 0;
   try { L.fit.fit(); } catch { /* hidden */ }
   try {
-    const r = await api('term/open', { place: s.place, tab: s.key, title: s.title, cwd: await liveFolder(s), cols: L.term.cols, rows: L.term.rows });
-    L.id = r.id; L.cwd = r.cwd; L.replay = !r.new;       // a shell that ran before: its old output is only shown
+    const where = await liveFolder(s);
+    const r = await api('term/open', { place: s.place, on: where.on, tab: s.key, title: s.title, cwd: where.cwd, cols: L.term.cols, rows: L.term.rows });
+    L.id = r.id; L.cwd = r.cwd; L.on = r.on; L.replay = !r.new;       // a shell that ran before: its old output is only shown
     if (r.cols !== L.term.cols || r.rows !== L.term.rows) api('term/size', { id: r.id, cols: L.term.cols, rows: L.term.rows }).catch(() => {});
   } catch (x) {
     L.busy = false; L.ended = true;

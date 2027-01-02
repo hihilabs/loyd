@@ -91,7 +91,7 @@ Every path uses the same tools, the same y/N on writes and the same audit log.
 | `gui.py`, `gui/` | the Loyd window: projects here, in Hi Hi and on other Loyds, with a terminal, for desktop and phone |
 | `codeview.py`, `gui/code.js` | the window's code view: a folder, a file, or what changed, on any machine open to Loyd; looks only |
 | `liveterm.py`, `gui/live.js` | the live terminal in a room: a real shell on this computer (xterm.js, `gui/xterm*`, MIT), for an operator with changing things on |
-| `deploy/desktop/loyd-work`, `gui/work.js` | Claude Code at work in a room: one job at a time on a copy (a worktree on its own branch) of a repository in your code folders; See changes, Keep or Drop. Runs on this computer as you, beside hihi-helpers; never hihilabs' code |
+| `deploy/desktop/loyd-work`, `gui/work.js` | Claude Code at work in a room: one job at a time on a copy (a worktree on its own branch) of a repository in your code folders; See changes, Keep or Drop. Also the room's code view and live terminal on your real code folders ("Your computer"; the terminal is off until you switch it on, and its pseudo-terminal is handed to the window over the socket). Runs on this computer as you, beside hihi-helpers; never hihilabs' code |
 | `services.py` | task services in the window (Connect a service): Google Tasks and Todoist lists as projects, one shape for adding more |
 | `profiles.py`, `profiles/` | device profiles |
 | `gpuload.py` | "is the GPU busy?" without counting Loyd's own model |
