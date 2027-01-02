@@ -64,11 +64,41 @@ function hello() {
       : 'Pick a file. This folder isn\'t in a git repository.');
 }
 function fileBody(r) {
-  const name = el('h3', {}, r.path.split('/').pop(), ' ', el('span', { class: 'meta' }, size(r.size)));
+  const edit = code.on === 'desk' && r.editable ? el('button', { type: 'button', title: 'Change this file on your computer', onclick: () => drawCode('', editBody(r)) }, 'Edit') : null;
+  const name = el('h3', {}, r.path.split('/').pop(), ' ', el('span', { class: 'meta' }, size(r.size)), ' ', edit,
+    code.on === 'desk' && r.editable === false && r.why ? el('span', { class: 'meta' }, ' ' + r.why) : null);
   if (r.text === null) return el('div', {}, name, el('p', { class: 'meta' }, 'Not a text file, so there is nothing to read here.'));
   const lines = r.text.replace(/\n$/, '').split('\n').length;
   return el('div', {}, name, r.cut && el('p', { class: 'meta' }, 'A long file: this is the first part.'),
     el('div', { class: 'src', tabIndex: 0 }, el('pre', { class: 'no', 'aria-hidden': 'true' }, Array.from({ length: lines }, (_, i) => i + 1).join('\n')), el('pre', {}, r.text)));
+}
+// Editing a file on your computer (Your computer only, through the helper). Save writes it only if
+// nobody changed it since it was opened; Cancel leaves it as it was.
+function editBody(r) {
+  const c = code;
+  const area = el('textarea', { class: 'src-edit', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': `Editing ${r.path}` });
+  area.value = r.text;
+  const err = el('p', { class: 'err', role: 'alert' });
+  const saved = el('span', { class: 'meta', 'aria-live': 'polite' });
+  area.addEventListener('keydown', e => {
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); area.setRangeText('    ', area.selectionStart, area.selectionEnd, 'end'); }
+    if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); }
+  });
+  const save = async () => {
+    err.textContent = ''; saved.textContent = 'Saving\u2026';
+    try {
+      const got = await api('code/save', { on: 'desk', path: r.path, text: area.value, was: r.sha });
+      r.sha = got.sha; r.text = area.value; r.size = got.size;
+      saved.textContent = 'Saved.';
+    } catch (x) { saved.textContent = ''; err.textContent = x.message; }
+  };
+  requestAnimationFrame(() => area.focus());
+  return el('div', { class: 'editing' },
+    el('h3', {}, r.path.split('/').pop(), ' ', el('span', { class: 'open-tag' }, 'Editing'), ' ',
+      el('button', { type: 'button', class: 'go', onclick: save }, 'Save'), ' ',
+      el('button', { type: 'button', onclick: () => { if (area.value === r.text || confirm('Leave without saving?')) { if (code === c) drawCode('', fileBody(r)); } } }, 'Done'), ' ', saved),
+    el('p', { class: 'meta' }, 'On your computer, as you. It saves only if the file hasn\u2019t changed since you opened it. Changes shows what you did.'),
+    err, area);
 }
 const diffLine = t => el('span', { class: t[0] === '+' ? 'add' : t[0] === '-' ? 'del' : t.startsWith('@@') ? 'at' : '' }, t + '\n');
 function changeBody(r) {
