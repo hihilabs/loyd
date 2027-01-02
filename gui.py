@@ -1526,6 +1526,125 @@ def project_folder(place, pid, new=None):
         return every.get(key)
 
 
+# ── Claude Code at work in a room (deploy/desktop/loyd-work) ─────────────────
+# binsky 2027-01-01: Claude Code working inside a room. The work helper on the computer does the
+# job on a copy (a branch in a worktree of its own); the room shows its steps, what it changed, and
+# Keep or Throw away. Only an operator; never a hosted copy (it would spend the host's plan).
+
+def work_socket(timeout=5.0):
+    path = os.getenv("LOYD_GUI_WORK", "") or (os.path.join(os.path.dirname(os.getenv("LOYD_GUI_HELPERS", "")), "work.sock")
+                                              if os.getenv("LOYD_GUI_HELPERS") else "")
+    if not path or tools.HOSTED:
+        raise OSError("no work helper")
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(timeout)
+    try:
+        s.connect(path)
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
+def work_here():
+    """Is the work helper running on this computer? (A connect, nothing asked.)"""
+    try:
+        work_socket(0.5).close()
+        return True
+    except OSError:
+        return False
+
+
+def work_ask(req, timeout=60):
+    """One request to the work helper, one answer back (or Oops)."""
+    try:
+        with work_socket(timeout) as s:
+            s.sendall(json.dumps(req).encode() + b"\n")
+            with s.makefile("rb") as f:
+                got = json.loads(f.readline(2_000_000) or b"{}")
+    except (OSError, ValueError):
+        raise Oops("The work helper on your computer isn't answering. Open the window again from Loyd.", 503)
+    if got.get("kind") == "error":
+        raise Oops(str(got.get("text") or "The work helper said no."))
+    return got
+
+
+def project_repo(place, pid, new=None):
+    """Which git repository on your computer a project's Claude jobs go in: {"repo"} or None."""
+    key = f"{place}/{pid}"
+    with _prefs_lock:
+        every = _load("gui-work.json", {})
+        if new is not None:
+            every[key] = new
+            _save("gui-work.json", every)
+        return every.get(key)
+
+
+class WorkRun:
+    """One Claude job, as the room watches it: the helper's events, kept for the page to read."""
+    all = {}
+    lock = threading.Lock()
+
+    def __init__(self, user, place, pid, repo, ask):
+        self.id, self.user, self.place, self.pid, self.repo, self.ask = secrets.token_urlsafe(9), user, place, pid, repo, ask
+        self.events, self.done, self.news, self.t0 = [], False, threading.Condition(), time.time()
+        self.stop = threading.Event()
+        with WorkRun.lock:
+            for old in [r for r in WorkRun.all.values() if r.done and time.time() - r.t0 > 86400]:
+                del WorkRun.all[old.id]
+            WorkRun.all[self.id] = self
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def add(self, ev):
+        with self.news:
+            self.events.append(ev)
+            self.news.notify_all()
+
+    def run(self):
+        actor, outcome = f"gui:{self.user}", "error"
+        try:
+            with work_socket(30) as s:
+                s.sendall(json.dumps({"op": "work", "repo": self.repo, "ask": self.ask}).encode() + b"\n")
+                s.settimeout(0.5)
+                buf = b""
+                while not self.stop.is_set():
+                    try:
+                        chunk = s.recv(65536)
+                    except socket.timeout:
+                        continue
+                    if not chunk:
+                        break
+                    *lines, buf = (buf + chunk).split(b"\n")
+                    for line in lines:
+                        ev = json.loads(line)
+                        if ev.get("kind") == "tool":
+                            ev = {"kind": "tool", "name": str(ev.get("name")), "args": _brief_args(ev.get("args"))}
+                        elif ev.get("kind") == "done":
+                            outcome = "ok" if (ev.get("end") or {}).get("kind") == "answer" else "error"
+                        self.add(ev)
+                if self.stop.is_set():
+                    self.add({"kind": "error", "text": "Stopped. The copy stays until you throw it away."})
+        except (OSError, ValueError):
+            self.add({"kind": "error", "text": "The work helper on your computer isn't answering. Open the window again from Loyd."})
+        finally:
+            audit.record(actor, "claude_work", {"repo": self.repo, "ask": self.ask[:200]}, outcome, 0, time.time() - self.t0, False)
+            with self.news:
+                self.done = True
+                self.news.notify_all()
+
+    def since(self, at, wait):
+        with self.news:
+            self.news.wait_for(lambda: self.done or len(self.events) > at, wait)
+            return {"events": self.events[at:], "at": len(self.events), "done": self.done and len(self.events) >= at}
+
+
+def _brief_args(args):
+    """What a step touched, for the room to show: paths and patterns, never whole file contents."""
+    args = args if isinstance(args, dict) else {}
+    keep = {k: str(v)[:300] for k, v in args.items() if k in ("file_path", "path", "pattern", "glob", "query")}
+    return keep
+
+
 def newest_app(folder=None):
     """The newest Loyd app this box serves (gui/my-hihi-<version>.apk): the app offers it when it is
     newer than itself. None when there is none."""
@@ -1884,7 +2003,7 @@ class Handler(BaseHTTPRequestHandler):
             "user": ident["user"], "operator": ident["operator"], "model": os.getenv("OLLAMA_AI_MODEL", "qwen3.5:4b"),
             "gpu": os.getenv("LOYD_GPU_NAME", "") or ("" if os.getenv("LOYD_GPU", "cpu") == "cpu" else os.getenv("LOYD_GPU")),
             "changes": tools.mode() == "operator", "hosted": tools.HOSTED, "ideas": localbrain.enabled(),
-            "live": liveterm.may(ident["operator"]) is None,
+            "live": liveterm.may(ident["operator"]) is None, "work": ident["operator"] and work_here(),
             "helpers": helpers() if ident["operator"] else [], "prefs": prefs(ident["user"]),
             "keeps": localbrain.enabled(),
             "week": myweek.project_id() if localbrain.enabled() and ident["operator"] else None,
@@ -2141,6 +2260,78 @@ class Handler(BaseHTTPRequestHandler):
     def term_end(self, b, ident):
         self._term(b.get("id"), ident).end()
         self._send({"ok": True})
+
+    # Claude at work in a room (loyd-work on the computer)
+    def _worker(self, ident):
+        self._operator(ident)
+        if tools.HOSTED:
+            raise Oops("A hosted copy has no computer of yours for Claude to work on.", 403)
+
+    def work_repos(self, _q, ident):
+        self._worker(ident)
+        self._send(work_ask({"op": "repos"}))
+
+    def work_tie(self, q, ident):
+        self._worker(ident)
+        self._send({"tie": project_repo(self.server.places.get(q.get("place")).id, self._pid(q.get("id")))})
+
+    def work_tie_set(self, b, ident):
+        self._worker(ident)
+        place, pid = self.server.places.get(b.get("place")), self._pid(b.get("id"))
+        repo = str(b.get("repo") or "")
+        known = {r["path"]: r for r in work_ask({"op": "repos"}).get("repos", [])}
+        if repo not in known:
+            raise Oops("That repository isn't in your code folders.")
+        self._send({"tie": project_repo(place.id, pid, {"repo": repo, "name": known[repo]["name"], "never": known[repo]["never"]})})
+
+    def work_start(self, b, ident):
+        self._worker(ident)
+        place, pid = self.server.places.get(b.get("place")), self._pid(b.get("id"))
+        tie = project_repo(place.id, pid)
+        if not tie:
+            raise Oops("Pick which repository on your computer this project's code is in first.")
+        ask = str(b.get("ask") or "").strip()
+        if not ask or len(ask) > 4000:
+            raise Oops("Say in a few lines what Claude should do (up to 4000 characters).")
+        with WorkRun.lock:
+            if any(not r.done for r in WorkRun.all.values()):
+                raise Oops("Claude is already on a job. Wait for it, or stop it.", 429)
+        run = WorkRun(ident["user"], place.id, pid, tie["repo"], ask)
+        self._send({"run": run.id})
+
+    def _run(self, v, ident):
+        r = WorkRun.all.get(str(v or ""))
+        if not r or r.user != ident["user"]:
+            raise Oops("That job isn't running here any more.", 404)
+        return r
+
+    def work_run(self, q, ident):
+        self._worker(ident)
+        self._send(self._run(q.get("run"), ident).since(max(0, self._pid(q.get("at") or 0)), 20))
+
+    def work_stop(self, b, ident):
+        self._worker(ident)
+        self._run(b.get("run"), ident).stop.set()
+        self._send({"ok": True})
+
+    def work_jobs(self, q, ident):
+        self._worker(ident)
+        tie = project_repo(self.server.places.get(q.get("place")).id, self._pid(q.get("id")))
+        running = [{"run": r.id, "ask": r.ask} for r in WorkRun.all.values() if not r.done and r.user == ident["user"]]
+        jobs = work_ask({"op": "jobs", "repo": tie["repo"]}).get("jobs", []) if tie else []
+        self._send({"tie": tie, "jobs": sorted(jobs, key=lambda j: j.get("started") or 0, reverse=True)[:20], "running": running})
+
+    def work_diff(self, q, ident):
+        self._worker(ident)
+        self._send(work_ask({"op": "diff", "id": str(q.get("job") or "")}))
+
+    def work_keep(self, b, ident):
+        self._worker(ident)
+        self._send(work_ask({"op": "keep", "id": str(b.get("job") or "")}))
+
+    def work_drop(self, b, ident):
+        self._worker(ident)
+        self._send(work_ask({"op": "drop", "id": str(b.get("job") or "")}))
 
     def jobs(self, _q, ident):
         with Job.lock:
@@ -2575,13 +2766,17 @@ GETS = {"/api/today": Handler.today, "/api/ideas": Handler.ideas, "/api/reminder
         "/api/room": Handler.room, "/api/rooms": Handler.room_list, "/api/log": Handler.window_log,
         "/api/services/wait": Handler.service_wait, "/api/code": Handler.code, "/api/code/file": Handler.code_file,
         "/api/code/changes": Handler.code_changes, "/api/code/folder": Handler.code_folder,
-        "/api/term": Handler.term_read, "/api/notes": Handler.note_list, "/api/note": Handler.note_get}
+        "/api/term": Handler.term_read, "/api/notes": Handler.note_list, "/api/note": Handler.note_get,
+        "/api/work/repos": Handler.work_repos, "/api/work/tie": Handler.work_tie,
+        "/api/work/run": Handler.work_run, "/api/work/jobs": Handler.work_jobs, "/api/work/diff": Handler.work_diff}
 OAUTH = {"/oauth/google": Handler.oauth_google}
 POSTS = {"/api/login": Handler.login, "/api/logout": Handler.logout, "/api/tool": Handler.tool,
          "/api/shell": Handler.shell, "/api/chat": Handler.chat, "/api/answer": Handler.answer,
          "/api/stop": Handler.stop, "/api/places": Handler.add_place, "/api/places/remove": Handler.remove_place,
          "/api/code/folder": Handler.code_folder_set, "/api/term/open": Handler.term_open, "/api/term/write": Handler.term_write,
-         "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
+         "/api/term/size": Handler.term_size, "/api/term/end": Handler.term_end, "/api/work/tie": Handler.work_tie_set,
+         "/api/work/start": Handler.work_start, "/api/work/stop": Handler.work_stop, "/api/work/keep": Handler.work_keep,
+         "/api/work/drop": Handler.work_drop, "/api/services/start": Handler.service_start, "/api/services/finish": Handler.service_finish,
          "/api/phone": Handler.phone, "/api/boards/code": Handler.board_code, "/api/phone/sync": Handler.phone_sync, "/api/job/stop": Handler.job_stop,
          "/api/chats/clear": Handler.chats_clear, "/api/prefs": Handler.prefs, "/api/week/log": Handler.week_log,
          "/api/weather/set": Handler.weather_set, "/api/room": Handler.room_set,
